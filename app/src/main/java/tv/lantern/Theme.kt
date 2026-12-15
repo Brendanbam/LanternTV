@@ -10,11 +10,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -40,6 +42,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,18 +58,15 @@ val glassLight = Color(0x14FFFFFF)
 val activePillBg = Color(0xFFF8FAFC)
 val amberHighlight = Color(0xFFFFC15E)
 val textSecondary = Color(0xFF94A3B8)
-val textMuted = Color(0xFF64748B)
+val textMuted = Color(0xFF7C8EA6)
 val liveRed = Color(0xFFEF4444)
 val emeraldLive = Color(0xFF34D399)
 
 // Backward-compatible aliases
 val navy = obsidian
-val card = surfaceElevated
 val amber = Color(0xFFF5A623)
 val cream = Color(0xFFF8FAFC)
-val mint = amberHighlight
 val muted = textSecondary
-val line = Color(0xFF1A2030)
 
 val round = RoundedCornerShape(12.dp)
 val roundLg = RoundedCornerShape(18.dp)
@@ -129,6 +129,7 @@ fun Modifier.cinemaFocusable(
     shape: Shape = round,
     selected: Boolean = false,
     showIdleBorder: Boolean = false,
+    backgroundColor: Color = Color.Unspecified,
     onFocused: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ): Modifier = composed {
@@ -163,6 +164,7 @@ fun Modifier.cinemaFocusable(
             } else Modifier
         )
         .clip(shape)
+        .then(if (backgroundColor != Color.Unspecified) Modifier.background(backgroundColor, shape) else Modifier)
         .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)
         .onFocusChanged {
             focused = it.isFocused
@@ -175,7 +177,7 @@ fun Modifier.cinemaFocusable(
                     indication = null,
                     onClick = onClick,
                 )
-            } else Modifier
+            } else Modifier.focusable()
         )
 }
 
@@ -195,23 +197,22 @@ fun GlassCard(
 ) {
     Column(
         modifier =
-            modifier
-                .background(backgroundColor, shape)
-                .then(
-                    if (onClick != null) {
-                        Modifier.cinemaFocusable(
-                            shape = shape,
-                            selected = selected,
-                            showIdleBorder = hairline,
-                            onFocused = onFocused,
-                            onClick = onClick,
-                        )
-                    } else {
-                        Modifier.clip(shape).then(
-                            if (hairline) Modifier.border(0.75.dp, glassBorder, shape) else Modifier
-                        )
-                    }
-                ),
+            modifier.then(
+                if (onClick != null) {
+                    Modifier.cinemaFocusable(
+                        shape = shape,
+                        selected = selected,
+                        showIdleBorder = hairline,
+                        backgroundColor = backgroundColor,
+                        onFocused = onFocused,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier.clip(shape)
+                        .background(backgroundColor, shape)
+                        .then(if (hairline) Modifier.border(0.75.dp, glassBorder, shape) else Modifier)
+                }
+            ),
         content = content,
     )
 }
@@ -299,14 +300,63 @@ fun CinemaSearchBar(
         }
         if (value.isNotEmpty()) {
             Box(
-                Modifier.size(26.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x22FFFFFF))
-                    .clickable { onValueChange("") },
+                Modifier.size(34.dp)
+                    .cinemaFocusable(
+                        shape = CircleShape,
+                        backgroundColor = Color(0x22FFFFFF),
+                        onClick = { onValueChange("") },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
-                CinemaIcon("close", tint = cream, size = 12.dp)
+                CinemaIcon("close", tint = cream, size = 14.dp)
             }
+        }
+    }
+}
+
+/**
+ * Concept #1 frosted-glass text input field for Sign-In and Settings dialogs.
+ */
+@Composable
+fun CinemaTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            color = if (focused) amber else textSecondary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Box(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(round)
+                .background(glassLight)
+                .then(
+                    if (focused) Modifier.border(1.5.dp, amber.copy(alpha = 0.85f), round)
+                    else Modifier.border(0.75.dp, glassBorder, round)
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                keyboardOptions = keyboardOptions,
+                visualTransformation = visualTransformation,
+                textStyle = TextStyle(color = cream, fontSize = 15.sp, fontWeight = FontWeight.Normal),
+                cursorBrush = SolidColor(amber),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+            )
         }
     }
 }
@@ -478,7 +528,7 @@ fun MicroBadge(
             Text(
                 text = text,
                 color = fg,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

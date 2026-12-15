@@ -10,9 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,9 +20,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -137,11 +137,14 @@ private fun artworkFrame(m: Item): ArtworkFrame {
 
 @Composable
 private fun ArtworkCredit(match: ArtworkMatch, mod: Modifier) {
-    val browser = LocalUriHandler.current
-    Surface(mod, shape = round, color = navy.copy(alpha = .95f)) {
-        TextButton(onClick = { runCatching { browser.openUri(match.creditUrl) } }) {
-            Text(match.source, color = cream)
-        }
+    Surface(mod, shape = RoundedCornerShape(6.dp), color = obsidian.copy(alpha = 0.78f)) {
+        Text(
+            text = match.source,
+            color = textSecondary,
+            fontSize = 11.sp,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
     }
 }
 
@@ -194,6 +197,6 @@ fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
                 T(label.uppercase(), 16, true, cream.copy(alpha = 0.92f), lines = 3)
             }
         }
-        frame.match?.let { ArtworkCredit(it, Modifier.align(Alignment.TopEnd).padding(4.dp)) }
+        frame.match?.let { ArtworkCredit(it, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
     }
 }

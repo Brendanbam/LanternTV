@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
@@ -45,15 +46,17 @@ fun Main.SaveToList(item: Item) {
 }
 
 @Composable
-fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
+fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp) {
     val account = provider?.account
     val catalog = p.catalog
-    val continuing = libraryState.continuing(catalog, account)
-    val saved = libraryState.bookmarks(catalog, account)
+    val continuing = remember(catalog, account, p.revision) { libraryState.continuing(catalog, account) }
+    val saved = remember(catalog, account, p.revision) { libraryState.bookmarks(catalog, account) }
     val latest = remember(catalog) { catalog.sortedByDescending { it.addedAt } }
-    val movies = latest.asSequence().filter { it.show.isBlank() }.take(14).toList()
+    val movies = remember(latest) { latest.asSequence().filter { it.show.isBlank() }.take(14).toList() }
     val shows =
-        latest.asSequence().filter { it.show.isNotBlank() }.distinctBy { it.show }.take(14).toList()
+        remember(latest) {
+            latest.asSequence().filter { it.show.isNotBlank() }.distinctBy { it.show }.take(14).toList()
+        }
     val favorites =
         remember(channels, p.revision) {
             channels.asSequence().filter { p.flag("star" + it.id) }.take(12).toList()
@@ -85,7 +88,15 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
         remember(now, favoriteGame) {
             favoriteGame?.let { m -> now.firstOrNull { verified(m, it) } }
         }
-    val later = listings.filter { it.program.start > clock }
+    val later = remember(listings, clock) { listings.filter { it.program.start > clock } }
+    val tonight =
+        remember(later) {
+            later.filter {
+                java.time.Instant.ofEpochMilli(it.program.start)
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .hour >= 18
+            }
+        }
     val upcomingSpecials =
         remember(later, favIds) { highlights(later.filter { it.program.special }, favIds) }
     val todayFeaturedEvents =
@@ -106,12 +117,12 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
         if (savedOnly) {
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = hPad, end = hPad, top = if (wide) 74.dp else 0.dp),
+                    Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column {
-                        T("PERSONAL LIBRARY", 11, true, amber)
+                        T("PERSONAL LIBRARY", 12, true, amber)
                         T("My List", if (wide) 36 else 28, true)
                     }
                     B("‹  Home") { go(HOME_PAGE) }
@@ -119,18 +130,23 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
             }
             if (saved.isEmpty()) {
                 item {
-                    GlassCard(Modifier.fillMaxWidth().padding(horizontal = hPad).padding(24.dp)) {
-                        T("Your list is empty", 20, true)
-                        Spacer(Modifier.height(6.dp))
-                        T("Open any movie or TV show and tap + My List to build your cinema queue.", 16, false, textSecondary)
-                        Spacer(Modifier.height(14.dp))
-                        B("Browse Movies", true) { go(1) }
+                    GlassCard(Modifier.fillMaxWidth(), hairline = true) {
+                        Column(Modifier.padding(24.dp)) {
+                            T("Your list is empty", 20, true)
+                            Spacer(Modifier.height(6.dp))
+                            T("Open any movie or TV show and tap + My List to build your cinema queue.", 16, false, textSecondary)
+                            Spacer(Modifier.height(14.dp))
+                            B("Browse Movies", true) { go(1) }
+                        }
                     }
                 }
             } else {
-                items(saved.chunked(columns)) { chunk ->
+                items(
+                    saved.chunked(columns),
+                    key = { chunk -> chunk.joinToString("|") { it.id } },
+                ) { chunk ->
                     Row(
-                        Modifier.padding(horizontal = hPad, vertical = 4.dp),
+                        Modifier.padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         chunk.forEach { item ->
@@ -169,7 +185,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                 val (_, nextProg) = schedule(spot.channel)
                 Box(
                     Modifier.fillMaxWidth()
-                        .heightIn(min = 320.dp, max = 420.dp)
+                        .heightIn(min = 320.dp)
                         .background(surfaceElevated)
                 ) {
                     BroadcastArt(spot, Modifier.matchParentSize())
@@ -197,7 +213,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                     Column(
                         Modifier.align(Alignment.BottomStart)
                             .fillMaxWidth(if (wide) 0.68f else 1f)
-                            .padding(start = hPad, end = hPad, top = 74.dp, bottom = 26.dp),
+                            .padding(start = hPad, end = hPad, top = overlayTopInset, bottom = 26.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(
@@ -227,7 +243,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                 val ratingStr = formatRating(feature.rating)
                 Box(
                     Modifier.fillMaxWidth()
-                        .heightIn(min = 320.dp, max = 420.dp)
+                        .heightIn(min = 320.dp)
                         .background(surfaceElevated)
                 ) {
                     Art(feature, Modifier.matchParentSize(), Alignment.CenterEnd)
@@ -255,7 +271,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                     Column(
                         Modifier.align(Alignment.BottomStart)
                             .fillMaxWidth(if (wide) 0.66f else 1f)
-                            .padding(start = hPad, end = hPad, top = 74.dp, bottom = 26.dp),
+                            .padding(start = hPad, end = hPad, top = overlayTopInset, bottom = 26.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
@@ -265,7 +281,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                             T(
                                 if (resume) "CONTINUE WATCHING"
                                 else if (feature.show.isBlank()) "FEATURED MOVIE" else "FEATURED SERIES",
-                                11,
+                                12,
                                 true,
                                 amberHighlight,
                                 lines = 1,
@@ -299,10 +315,15 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                     }
                 }
             } else {
-                GlassCard(Modifier.fillMaxWidth().padding(24.dp)) {
-                    T("What would you like to watch?", 24, true)
-                    Spacer(Modifier.height(4.dp))
-                    T("Browse your live channels, movies, and shows.", 16, false, textSecondary)
+                GlassCard(
+                    Modifier.fillMaxWidth().padding(start = hPad, end = hPad, top = overlayTopInset),
+                    hairline = true,
+                ) {
+                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        T("What would you like to watch?", 24, true)
+                        T("Browse your live channels, movies, and shows.", 16, false, textSecondary)
+                        B("Browse Live TV", true) { go(0) }
+                    }
                 }
             }
         }
@@ -318,7 +339,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                         T("Jump Back In", 22, true, cream)
                         T("Resume where you left off", 14, false, textMuted)
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         items(recent.take(3), key = { "recent-${it.id}" }) { ch ->
                             val chScrub = scrubbedChannel(ch)
                             val (nowProg, _) = schedule(ch)
@@ -398,7 +422,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                         LivePulseDot(8.dp, amber)
                         T("Live & Today's Featured Events", 20, true, cream)
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
                         items(todayFeaturedEvents, key = { "${it.channel.id}-${it.program.start}" }) { a ->
                             val isLiveNow = a.program.start <= clock && a.program.stop > clock
                             val chScrub = scrubbedChannel(a.channel)
@@ -406,7 +433,6 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                                 modifier = Modifier.width(if (wide) 316.dp else 280.dp),
                                 shape = roundLg,
                                 hairline = true,
-                                onClick = { tune(a.channel) },
                             ) {
                                 Column(
                                     Modifier.padding(14.dp),
@@ -450,8 +476,12 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                                     ) {
                                         Box(
                                             Modifier.weight(1f)
-                                                .cinemaFocusable(shape = pill, selected = true, onClick = { tune(a.channel) })
-                                                .background(amber, pill)
+                                                .cinemaFocusable(
+                                                    shape = pill,
+                                                    selected = true,
+                                                    backgroundColor = amber,
+                                                    onClick = { tune(a.channel) },
+                                                )
                                                 .padding(vertical = 8.dp),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -512,7 +542,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
             item {
                 Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     T("Favorite Channels", 22, true, cream)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         items(favorites, key = { it.id }) { channel ->
                             val chScrub = scrubbedChannel(channel)
                             val (nowProg, _) = schedule(channel)
@@ -564,12 +597,6 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
         }
         if (specials.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Trending Events", specials) } }
         if (later.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Coming Up Today", later) } }
-        val tonight =
-            later.filter {
-                java.time.Instant.ofEpochMilli(it.program.start)
-                    .atZone(java.time.ZoneId.systemDefault())
-                    .hour >= 18
-            }
         if (tonight.isNotEmpty() && tonight.size != later.size) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Tonight", tonight) } }
         if (now.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Live Now", now) } }
         if (saved.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { HomeShelf("My List", saved, wide, action = ::openLibraryItem) } }
@@ -581,15 +608,17 @@ private fun Main.HomeShelf(
     title: String,
     entries: List<Item>,
     wide: Boolean,
-    progress: Boolean = false,
     action: (Item) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         T(title, 20, true, cream)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        LazyRow(
+            contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             items(entries, key = { it.id }) { m ->
                 val clean = scrubbed(m)
-                val cardWidth = if (progress) (if (wide) 220.dp else 180.dp) else (if (wide) 156.dp else 132.dp)
+                val cardWidth = if (wide) 156.dp else 132.dp
                 val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }
                 val ratingStr = formatRating(m.rating)
                 val yearStr = m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
@@ -606,8 +635,8 @@ private fun Main.HomeShelf(
                         Modifier.fillMaxWidth()
                             .cinemaFocusable(shape = round, onClick = { action(m) })
                     ) {
-                        LibraryArtwork(m, if (progress) 1.65f else 2f / 3f, clean.title)
-                        if (!progress && qualityBadge != null) {
+                        LibraryArtwork(m, 2f / 3f, clean.title)
+                        if (qualityBadge != null) {
                             Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                                 MicroBadge(qualityBadge, accent = true)
                             }
@@ -615,13 +644,8 @@ private fun Main.HomeShelf(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         T(clean.title, 14, true, cream, lines = 1)
-                        if (progress) {
-                            if (m.show.isNotBlank()) {
-                                T("S${m.season} · E${m.episode}", 12, false, textSecondary, lines = 1)
-                            }
-                            Bar(p.ratio(m))
-                        } else if (metaLine.isNotBlank()) {
-                            T(metaLine, 12, false, textSecondary, lines = 1)
+                        if (metaLine.isNotBlank()) {
+                            T(metaLine, 13, false, textSecondary, lines = 1)
                         }
                     }
                 }

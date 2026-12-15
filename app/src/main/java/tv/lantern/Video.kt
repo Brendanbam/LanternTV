@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
@@ -20,15 +21,26 @@ import kotlinx.coroutines.delay
 fun Main.Video(expanded: Boolean) {
     val m = p.current
     val local = p.destination == ""
+    fun step(n: Int) {
+        if (m.live && local && channels.isNotEmpty()) {
+            tune(
+                channels[
+                    Math.floorMod(
+                        channels.indexOfFirst { it.id == m.id } + n,
+                        channels.size,
+                    )]
+            )
+        }
+    }
     var controls by remember(expanded, m) { mutableStateOf(true) }
     var guide by remember { mutableStateOf(false) }
     if (guide) PickChannel("Now & Next", channels) { guide = false }
     var surf by remember(m.id) { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(surf) { surf = false }
     val ex = p.player
-    val keep = LocalKeep()
-    DisposableEffect(keep) {
-        keep.keepScreenOn = true
+    val keep = localKeep()
+    DisposableEffect(keep, p.playing, p.failed) {
+        keep.keepScreenOn = p.playing && !p.failed
         onDispose { keep.keepScreenOn = false }
     }
     LaunchedEffect(controls, p.playing, sheet, guide, surf, m.id) {
@@ -37,7 +49,39 @@ fun Main.Video(expanded: Boolean) {
             controls = false
         }
     }
-    Box(Modifier.fillMaxSize().clip(round).background(Color.Black)) {
+    Box(
+        Modifier.fillMaxSize()
+            .then(if (!expanded) Modifier.clip(round) else Modifier)
+            .background(Color.Black)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (ev.nativeKeyEvent.keyCode) {
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        p.toggle()
+                        controls = true
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_CHANNEL_UP -> {
+                        if (m.live) step(1)
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                        if (m.live) step(-1)
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                    android.view.KeyEvent.KEYCODE_ENTER,
+                    android.view.KeyEvent.KEYCODE_DPAD_UP,
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (expanded && !controls && !surf) {
+                            controls = true
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+    ) {
         if (!local || ex == null || p.status != "") Art(m, Modifier.matchParentSize())
         if (ex != null) {
             val size = p.text("size", "Large")
@@ -45,12 +89,17 @@ fun Main.Video(expanded: Boolean) {
                 factory = { c ->
                     PlayerView(c).apply {
                         useController = false
+                        isFocusable = false
+                        isFocusableInTouchMode = false
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     }
                 },
                 modifier = Modifier.matchParentSize(),
                 update = { v ->
                     if (v.player !== ex) v.player = ex
+                    v.subtitleView?.setBottomPaddingFraction(
+                        if (expanded && (controls || !p.playing)) 0.22f else 0.08f
+                    )
                     v.subtitleView?.setFixedTextSize(
                         TypedValue.COMPLEX_UNIT_SP,
                         when (size) {
@@ -118,6 +167,12 @@ fun Main.Video(expanded: Boolean) {
                             { drag = it },
                             Modifier.weight(1f),
                             valueRange = 0f..p.length.toFloat(),
+                            colors =
+                                SliderDefaults.colors(
+                                    thumbColor = activePillBg,
+                                    activeTrackColor = amber,
+                                    inactiveTrackColor = glassLight,
+                                ),
                             onValueChangeFinished = {
                                 drag?.let { p.seek(it.toLong()) }
                                 drag = null
@@ -151,15 +206,6 @@ fun Main.Video(expanded: Boolean) {
                                 p.toggle()
                             }
                             if (m.live && local && channels.isNotEmpty()) {
-                                fun step(n: Int) {
-                                    tune(
-                                        channels[
-                                            Math.floorMod(
-                                                channels.indexOfFirst { it.id == m.id } + n,
-                                                channels.size,
-                                            )]
-                                    )
-                                }
                                 B("Channels") { surf = true }
                                 B("Channel −") { step(-1) }
                                 B("Channel +") { step(1) }
@@ -228,7 +274,7 @@ fun Main.Video(expanded: Boolean) {
                     cream,
                     Modifier.align(Alignment.TopEnd)
                         .padding(16.dp)
-                        .background(navy.copy(.86f), round)
+                        .background(obsidian.copy(.86f), round)
                         .padding(12.dp),
                 )
             }
@@ -237,7 +283,7 @@ fun Main.Video(expanded: Boolean) {
             Column(
                 Modifier.align(Alignment.Center)
                     .clip(round)
-                    .background(navy.copy(.93f))
+                    .background(obsidian.copy(.93f))
                     .padding(12.dp),
                 verticalArrangement = gap,
             ) {
@@ -245,6 +291,7 @@ fun Main.Video(expanded: Boolean) {
                 if (p.failed)
                     B(if (p.status.startsWith("Check")) "Watch on tablet" else "Try again", true) {
                         p.plan.tries = 0
+                        p.triedFailoverIds.clear()
                         p.prepare()
                     }
             }
@@ -266,7 +313,7 @@ fun Main.Video(expanded: Boolean) {
     }
 }
 
-@Composable private fun LocalKeep() = androidx.compose.ui.platform.LocalView.current
+@Composable private fun localKeep() = androidx.compose.ui.platform.LocalView.current
 
 @Composable
 fun Main.Tracks(audio: Boolean) {

@@ -23,7 +23,8 @@ fun Logo(url: String?, size: Int = 40) {
             produceState<android.graphics.Bitmap?>(null, url) { value = ArtworkCache.load(url) }
         }
     image?.let {
-        Image(it.asImageBitmap(), null, Modifier.size(size.dp), contentScale = ContentScale.Fit)
+        val img = remember(it) { it.asImageBitmap() }
+        Image(img, null, Modifier.size(size.dp), contentScale = ContentScale.Fit)
     }
 }
 
@@ -108,9 +109,10 @@ fun Main.PickChannel(
                 } else {
                     LazyColumn(
                         Modifier.heightIn(max = 380.dp),
+                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(filtered) { ch ->
+                        items(filtered, key = { it.id }) { ch ->
                             val chScrub = scrubbedChannel(ch)
                             val info = schedule(ch)
                             GlassCard(
@@ -179,69 +181,8 @@ fun Main.scoreFeed(): List<Match> {
                 listOf("Sports One"),
             ),
         )
-    var board by remember { mutableStateOf<List<Match>>(emptyList()) }
-    LaunchedEffect(Unit) {
-        val paths = leagues.keys.toList()
-        val limit = kotlinx.coroutines.sync.Semaphore(3)
-        scoreNote = "Checking scores…"
-        val cache = mutableMapOf<String, List<Match>>()
-        var cycle = 0
-        val unavailable = mutableSetOf<String>()
-        while (isActive) {
-            if (!p.foreground) {
-                delay(1000)
-                continue
-            }
-            val cycleStart = System.currentTimeMillis()
-
-            coroutineScope {
-                paths
-                    .filter {
-                        cycle % 6 == 0 ||
-                            it in unavailable ||
-                            cache[it]?.any { m ->
-                                m.live || m.state == "pre" && m.start <= cycleStart + 60000
-                            } == true
-                    }
-                    .map { l ->
-                        launch {
-                            limit.acquire()
-                            try {
-                                val results =
-                                    withContext(Dispatchers.IO) {
-                                        parseBoard(
-                                            sportsReader(l, null),
-                                            l,
-                                            System.currentTimeMillis(),
-                                        )
-                                    }
-                                unavailable.remove(l)
-                                cache[l] = results
-                                board = cache.values.flatten()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                unavailable.add(l)
-                                cache.remove(l)
-                                board = cache.values.flatten()
-                            } finally {
-                                limit.release()
-                            }
-                        }
-                    }
-                    .joinAll()
-            }
-            scoreNote =
-                if (cache.isEmpty()) "Scores unavailable"
-                else
-                    "ESPN · " +
-                        localTime(System.currentTimeMillis()) +
-                        if (unavailable.isNotEmpty()) " · Partial results" else ""
-            cycle++
-            delay((30000 - (System.currentTimeMillis() - cycleStart)).coerceAtLeast(5000))
-        }
-    }
-    return board
+    LaunchedEffect(Unit) { ensureScorePolling() }
+    return liveMatches
 }
 
 @Composable
@@ -261,22 +202,24 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
     }
     val hidden = p.flag("hideScores")
     val sorted =
-        matches
-            .filter { m ->
-                when (mode) {
-                    "Live" -> m.live
-                    "My teams" -> m.sides.any { p.flag("team:" + it.name) }
-                    "All" -> true
-                    else -> m.league == mode
+        remember(matches, mode, hidden, selected) {
+            matches
+                .filter { m ->
+                    when (mode) {
+                        "Live" -> m.live
+                        "My teams" -> m.sides.any { p.flag("team:" + it.name) }
+                        "All" -> true
+                        else -> m.league == mode
+                    }
                 }
-            }
-            .sortedWith(
-                compareByDescending<Match> { it.live }
-                    .thenByDescending { m -> m.sides.any { p.flag("team:" + it.name) } }
-                    .thenByDescending { !hidden && it.close }
-                    .thenBy { it.state == "post" }
-                    .thenBy { it.start }
-            )
+                .sortedWith(
+                    compareByDescending<Match> { it.live }
+                        .thenByDescending { m -> m.sides.any { p.flag("team:" + it.name) } }
+                        .thenByDescending { !hidden && it.close }
+                        .thenBy { it.state == "post" }
+                        .thenBy { it.start }
+                )
+        }
     options?.let { (game, list) ->
         PickChannel(
             title = game.name,
@@ -354,8 +297,11 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                     textSecondary,
                 )
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(sorted) { m ->
+        LazyRow(
+            contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(sorted, key = { "${it.league}|${it.eventId}|${it.name}" }) { m ->
                 val net = m.networks.joinToString(" / ")
                 val exact =
                     remember(m, now) {
@@ -380,11 +326,10 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                 }
                 val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
                 GlassCard(
-                    modifier = Modifier.width(310.dp),
+                    modifier = Modifier.width(304.dp),
                     shape = roundLg,
                     selected = false,
                     hairline = true,
-                    onClick = action,
                 ) {
                     Column(
                         Modifier.padding(16.dp),
@@ -459,8 +404,11 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (m.eventId != "" && m.league in leagues) {
                                     Box(
-                                        Modifier.cinemaFocusable(shape = round, onClick = { box = m })
-                                            .background(glassLight, round)
+                                        Modifier.cinemaFocusable(
+                                            shape = pill,
+                                            backgroundColor = glassLight,
+                                            onClick = { box = m },
+                                        )
                                             .padding(horizontal = 10.dp, vertical = 7.dp)
                                     ) {
                                         T("Game stats", 12, true, cream, lines = 1)
@@ -468,11 +416,11 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                                 }
                                 Box(
                                     Modifier.cinemaFocusable(
-                                        shape = round,
+                                        shape = pill,
                                         selected = m.live,
+                                        backgroundColor = if (m.live) amber else glassLight,
                                         onClick = action,
                                     )
-                                        .background(if (m.live) amber else glassLight, round)
                                         .padding(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
                                     T(
@@ -511,8 +459,14 @@ fun Skeleton() {
 fun Main.EventRow(label: String, entries: List<Airing>) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         T(label, 22, true, cream)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(entries.distinctBy { it.program.label to it.program.start }.take(60)) { a ->
+        LazyRow(
+            contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(
+                entries.distinctBy { it.program.label to it.program.start }.take(60),
+                key = { "${it.channel.id}|${it.program.start}|${it.program.label}" },
+            ) { a ->
                 val live = a.program.start <= clock
                 val chScrub = scrubbedChannel(a.channel)
                 GlassCard(
@@ -547,7 +501,7 @@ fun Main.EventRow(label: String, entries: List<Airing>) {
                         if (live)
                             Bar(
                                 ((clock - a.program.start).toFloat() /
-                                        (a.program.stop - a.program.start))
+                                        (a.program.stop - a.program.start).coerceAtLeast(1L))
                                     .coerceIn(0f, 1f)
                             )
                         T(

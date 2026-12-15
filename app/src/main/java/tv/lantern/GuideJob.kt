@@ -46,6 +46,7 @@ object GuideSync {
         if (scheduler.getPendingJob(802) == null)
             scheduler.schedule(
                 JobInfo.Builder(802, ComponentName(c, GuideJob::class.java))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPeriodic(PERIOD)
                     .setPersisted(true)
                     .build()
@@ -74,7 +75,11 @@ object GuideSync {
             }
             val result = temp.inputStream().use { guide(it, now) }
             require(result.isNotEmpty())
-            check(temp.renameTo(target))
+            java.nio.file.Files.move(
+                temp.toPath(),
+                target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
             return result
         } finally {
             temp.delete()
@@ -105,7 +110,7 @@ object GuideSync {
                     http.connectTimeout = 10000
                     http.readTimeout = 20000
                     http.useCaches = false
-                    if (ref == XGUIDE) require(http.responseCode == 200)
+                    require(http.responseCode == 200)
                     http.inputStream
                 } else {
                     val uri = Uri.parse(source)

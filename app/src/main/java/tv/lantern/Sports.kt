@@ -61,7 +61,10 @@ fun games(root: JSONObject) =
         .sortedByDescending { it.live }
 
 fun gameStats(root: JSONObject): GameStats {
-    val comp = root.getJSONObject("header").getJSONArray("competitions").getJSONObject(0)
+    val header = root.optJSONObject("header") ?: throw IllegalArgumentException("Missing header")
+    val comps = header.optJSONArray("competitions")
+    val comp = comps?.takeIf { it.length() > 0 }?.optJSONObject(0)
+        ?: throw IllegalArgumentException("Missing competition")
     val score =
         comp.rows("competitors").joinToString("    ") {
             it.getJSONObject("team").optString("abbreviation") + "  " + it.optString("score", "–")
@@ -131,16 +134,7 @@ fun gameStats(root: JSONObject): GameStats {
 }
 
 object SportsFeed {
-    private fun pathFor(league: String): String =
-        (leagues +
-                mapOf(
-                    "MLS" to "soccer/usa.1",
-                    "EPL" to "soccer/eng.1",
-                    "F1" to "racing/f1",
-                    "NASCAR" to "racing/nascar-premier",
-                    "UFC" to "mma/ufc",
-                ))
-            .getValue(league)
+    private fun pathFor(league: String): String = leagues.getValue(league)
 
     private fun fetchJson(url: String): JSONObject {
         val conn = URL(url).openConnection() as HttpsURLConnection
@@ -148,6 +142,7 @@ object SportsFeed {
             conn.connectTimeout = 8000
             conn.readTimeout = 12000
             conn.useCaches = false
+            require(conn.responseCode == 200)
             return conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
         } finally {
             conn.disconnect()
@@ -172,6 +167,7 @@ object SportsFeed {
 fun Main.StatsPanel(
     mod: Modifier,
     match: Match? = null,
+    embedded: Boolean = false,
     close: () -> Unit = { statsOpen = false },
 ) {
     var league by remember { mutableStateOf(match?.league ?: p.text("league", "NFL")) }
@@ -214,13 +210,9 @@ fun Main.StatsPanel(
             delay(if (selected == null || failed) 60000 else 30000)
         }
     }
-    GlassCard(
-        modifier = mod,
-        shape = roundLg,
-        backgroundColor = glassSurface,
-    ) {
+    val body: @Composable ColumnScope.() -> Unit = {
         Column(
-            Modifier.fillMaxSize().padding(14.dp),
+            Modifier.fillMaxSize().padding(if (embedded) 0.dp else 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -243,16 +235,16 @@ fun Main.StatsPanel(
                         Modifier.weight(1f, false),
                     )
                 }
-                B("Close") { close() }
+                if (!embedded) B("Close") { close() }
             }
             H {
                 if (game != null) {
-                    B("‹ Games") { game = null }
-                    B("Team", !players) { players = false }
-                    B("Players", players) { players = true }
+                    Chip("‹ Games") { game = null }
+                    Chip("Team", !players) { players = false }
+                    Chip("Players", players) { players = true }
                 } else
                     leagues.keys.forEach { l ->
-                        B(l, league == l) {
+                        Chip(l, league == l) {
                             league = l
                             p.save("league", l)
                         }
@@ -268,11 +260,15 @@ fun Main.StatsPanel(
             )
             if (failed) B("Retry", true) { reload++ }
             key(league, game, players) {
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    Modifier.weight(1f),
+                    contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (game == null) {
                         if (options.isEmpty() && !busy && !failed)
                             item { T("No games listed. Try another league.", 15, false, textSecondary) }
-                        items(options) { g ->
+                        items(options, key = { it.id }) { g ->
                             GlassCard(
                                 Modifier.fillMaxWidth(),
                                 shape = round,
@@ -302,7 +298,7 @@ fun Main.StatsPanel(
                         val rows = if (players) data?.players else data?.teams
                         if (rows.isNullOrEmpty() && !busy && !failed)
                             item { T("Stats aren’t available for this game yet.", 15, false, textSecondary) }
-                        items(rows.orEmpty()) { r ->
+                        items(rows.orEmpty(), key = { r -> "${r.title}|${r.values}" }) { r ->
                             if (r.values == "") {
                                 T(r.title, 17, true, amberHighlight, Modifier.padding(top = 6.dp))
                             } else if (players) {
@@ -331,5 +327,16 @@ fun Main.StatsPanel(
                 }
             }
         }
+    }
+    if (embedded) {
+        Column(modifier = mod, content = body)
+    } else {
+        GlassCard(
+            modifier = mod,
+            shape = roundLg,
+            backgroundColor = glassSurface,
+            hairline = true,
+            content = body,
+        )
     }
 }

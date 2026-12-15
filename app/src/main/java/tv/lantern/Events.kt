@@ -45,11 +45,11 @@ data class Airing(val channel: Item, val program: Program, val sport: Boolean)
 
 val sportsPattern =
     Regex(
-        """(?i)\b(nfl|nba|mlb|nhl|football|basketball|baseball|hockey|golf|tennis|ufc|boxing|nascar|formula 1|f1|racing|wwe|ncaa|olympics|playoffs|super bowl|world series|vs|espn|sports)\b"""
+        """(?i)\b(nfl|nba|mlb|nhl|football|basketball|baseball|hockey|golf|tennis|ufc|boxing|nascar|formula 1|f1|racing|wwe|ncaa|olympics|playoffs|super bowl|world series|espn|sports)\b"""
     )
 val eventPattern =
     Regex(
-        """(?i)\b(awards?|vmas?|grammys?|oscars?|emmys?|tonys?|bet awards?|cma awards?|acm awards?|billboard|peoples? choice|met gala|halftime|red carpet|live show|state of the union|town hall|election|championship|draft|all-star|home run derby|wrestlemania|ppv|main event|fight night|concert|premiere|finale|debate|inauguration|parade|special|festival|live from|countdown|gala|golden globes|new year.s eve|telethon)\b"""
+        """(?i)\b(awards?|vmas?|grammys?|oscars?|emmys?|tonys?|bet awards?|cma awards?|acm awards?|billboard|peoples? choice|met gala|halftime|red carpet|live show|state of the union|town hall|election|championship|draft|all-star|home run derby|wrestlemania|ppv|main event|fight night|concert|debate|inauguration|parade|(?:tv|holiday|comedy|live|music|awards?) special|festival|live from|gala|golden globes|new year.s eve|telethon)\b"""
     )
 
 fun events(channels: List<Item>, guide: Map<String, List<Program>>, now: Long): List<Airing> {
@@ -230,22 +230,32 @@ private fun networkAliases(network: String): List<String> {
             "NBCSP" -> listOf("nbc sports philadelphia", "nbcs philadelphia", "nbcsp")
             "NBCSW" -> listOf("nbc sports washington", "nbcs washington", "nbcsw")
             "NBCSCH" -> listOf("nbc sports chicago", "nbcs chicago", "nbcsch")
-            "SN", "SN1", "SNW", "SNO", "SNP", "SNE" -> listOf("sportsnet")
+            "SN", "SN1", "SNW", "SNO", "SNP", "SNE" -> return listOf("sportsnet")
             "SPECTRUM SPORTSNET", "SPSN" -> listOf("spectrum sports", "spectrum sportsnet")
             "FDSN", "BALLY" -> listOf("fanduel sports", "bally sports")
-            "YES" -> listOf("yes network")
-            "USA" -> listOf("usa network")
+            "YES" -> return listOf("yes network")
+            "USA" -> return listOf("usa network")
             else -> emptyList()
         }
     val rawWord = network.trim().lowercase()
     return (aliases + listOfNotNull(rawWord.takeIf { it.length >= 2 })).distinct()
 }
 
-private fun teamTerms(game: Match): List<List<String>> =
+private val genericNicknames =
+    setOf(
+        "heat", "wild", "jazz", "nets", "jets", "reds", "suns", "kings", "bears", "magic",
+        "stars", "blues", "flames", "wings", "spurs", "bulls", "hawks", "bucks", "lions",
+        "rams", "colts", "browns", "giants", "rockets", "thunder",
+    )
+
+private fun teamTerms(game: Match, allowGenericSingle: Boolean = true): List<List<String>> =
     game.sides.mapNotNull { side ->
         val full = words(side.name).trim()
         if (full.length <= 3) return@mapNotNull null
-        val nick = full.substringAfterLast(' ').takeIf { it.length >= 4 }
+        val nick =
+            full.substringAfterLast(' ').takeIf {
+                it.length >= 4 && (allowGenericSingle || it !in genericNicknames)
+            }
         listOfNotNull(full, nick).distinct()
     }
 
@@ -283,14 +293,15 @@ fun matchGameChannels(game: Match, now: List<Airing>, channels: List<Item>): Lis
         addAll(tier2)
     }
 
-    // 3. Single team on a sports/league channel
-    if (teams.isNotEmpty()) {
+    // 3. Single team on a sports/league channel (exclude generic nicknames to avoid false matches)
+    val distinctiveTeams = teamTerms(game, allowGenericSingle = false)
+    if (distinctiveTeams.isNotEmpty()) {
         val leagueWord = words(game.league).trim()
         val tier3 =
             validChannels.filter { c ->
                 val meta = c.title + " " + c.genre + " " + c.now
                 val text = words(meta)
-                val hasTeam = teams.any { terms -> terms.any { t -> " $t " in text } }
+                val hasTeam = distinctiveTeams.any { terms -> terms.any { t -> " $t " in text } }
                 val isSportsChannel =
                     (leagueWord.length >= 2 && " $leagueWord " in text) ||
                         sportsPattern.containsMatchIn(meta)

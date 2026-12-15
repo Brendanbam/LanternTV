@@ -96,7 +96,7 @@ private fun Main.BottomNavigation() {
                 onClick = { go(tab.page) },
                 icon = { CinemaIcon(tab.icon, tint = if (active) obsidian else textSecondary, size = 20.dp) },
                 label = { T(tab.label, 12, active, if (active) cream else textSecondary, lines = 2) },
-                colors = NavigationBarItemDefaults.colors(indicatorColor = amber),
+                colors = NavigationBarItemDefaults.colors(indicatorColor = activePillBg),
             )
         }
     }
@@ -115,17 +115,22 @@ private fun Main.TopGlassNavBar(
         // Left: Lantern Brand Emblem
         Box(
             Modifier.size(40.dp)
-                .cinemaFocusable(shape = CircleShape, onClick = { go(HOME_PAGE) })
-                .background(glassPillBg, CircleShape)
-                .border(0.75.dp, glassBorder, CircleShape),
+                .cinemaFocusable(
+                    shape = CircleShape,
+                    showIdleBorder = true,
+                    backgroundColor = glassPillBg,
+                    onClick = { go(HOME_PAGE) },
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            LanternIcon()
+            Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) { LanternIcon() }
         }
 
         // Center: Floating Frosted-Glass Pill Bar
         Row(
-            Modifier.horizontalScroll(rememberScrollState())
+            Modifier.weight(1f, fill = false)
+                .padding(horizontal = 12.dp)
+                .horizontalScroll(rememberScrollState())
                 .clip(pill)
                 .background(glassPillBg)
                 .border(0.75.dp, glassBorder, pill)
@@ -140,8 +145,12 @@ private fun Main.TopGlassNavBar(
                     else dest.label
                 Row(
                     Modifier.defaultMinSize(minHeight = 36.dp)
-                        .cinemaFocusable(shape = pill, selected = isActive, onClick = { go(dest.page) })
-                        .background(if (isActive) activePillBg else Color.Transparent, pill)
+                        .cinemaFocusable(
+                            shape = pill,
+                            selected = isActive,
+                            backgroundColor = if (isActive) activePillBg else Color.Transparent,
+                            onClick = { go(dest.page) },
+                        )
                         .padding(horizontal = 16.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -167,8 +176,12 @@ private fun Main.TopGlassNavBar(
         ) {
             Box(
                 Modifier.size(40.dp)
-                    .cinemaFocusable(shape = CircleShape, showIdleBorder = true, onClick = onSearch)
-                    .background(glassPillBg, CircleShape),
+                    .cinemaFocusable(
+                        shape = CircleShape,
+                        showIdleBorder = true,
+                        backgroundColor = glassPillBg,
+                        onClick = onSearch,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 CinemaIcon("search", cream, 18.dp)
@@ -179,9 +192,9 @@ private fun Main.TopGlassNavBar(
                         shape = CircleShape,
                         selected = p.destination.isNotEmpty(),
                         showIdleBorder = true,
+                        backgroundColor = if (p.destination.isNotEmpty()) amber else glassPillBg,
                         onClick = { openTv() },
-                    )
-                    .background(if (p.destination.isNotEmpty()) amber else glassPillBg, CircleShape),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 CinemaIcon("cast", if (p.destination.isNotEmpty()) obsidian else cream, 18.dp)
@@ -192,9 +205,9 @@ private fun Main.TopGlassNavBar(
                         shape = CircleShape,
                         selected = page == 3,
                         showIdleBorder = true,
+                        backgroundColor = if (page == 3) activePillBg else glassPillBg,
                         onClick = { go(3) },
-                    )
-                    .background(if (page == 3) activePillBg else glassPillBg, CircleShape),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 CinemaIcon("settings", if (page == 3) obsidian else cream, 18.dp)
@@ -216,13 +229,24 @@ fun Main.Lantern() {
                 AmbientLanternBackdrop(accent = amber, enabled = ambientEnabled)
 
                 if (!initialized) {
-                    T(
-                        if (connecting) loginStatus else "Lantern TV",
-                        30,
-                        true,
-                        amber,
+                    Column(
                         Modifier.align(Alignment.Center),
-                    )
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        LanternIcon()
+                        T(
+                            if (connecting && loginStatus.isNotBlank()) loginStatus else "Lantern TV",
+                            26,
+                            true,
+                            amber,
+                        )
+                        CircularProgressIndicator(
+                            color = amber,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
                     return@BoxWithConstraints
                 }
                 val savedScreens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -257,6 +281,8 @@ fun Main.Lantern() {
                     page == HOME_PAGE ||
                         (page == 1 && detail != null) ||
                         (page == 2 && show != "" && p.catalog.any { it.show == show && it.seriesId.isEmpty() })
+                val topInset = (74f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+                val overlayTopInset = if (useTopPill) topInset else 20.dp
 
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
@@ -279,25 +305,52 @@ fun Main.Lantern() {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Box(
-                                        Modifier.size(38.dp)
-                                            .cinemaFocusable(shape = CircleShape, onClick = { spotlightSearch = true })
-                                            .background(glassLight, CircleShape),
+                                        Modifier.size(40.dp)
+                                            .cinemaFocusable(
+                                                shape = CircleShape,
+                                                selected = page == LIST_PAGE,
+                                                showIdleBorder = true,
+                                                backgroundColor = if (page == LIST_PAGE) activePillBg else glassPillBg,
+                                                onClick = { go(LIST_PAGE) },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CinemaIcon("list", if (page == LIST_PAGE) obsidian else cream, 18.dp)
+                                    }
+                                    Box(
+                                        Modifier.size(40.dp)
+                                            .cinemaFocusable(
+                                                shape = CircleShape,
+                                                showIdleBorder = true,
+                                                backgroundColor = glassPillBg,
+                                                onClick = { spotlightSearch = true },
+                                            ),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         CinemaIcon("search", cream, 18.dp)
                                     }
                                     Box(
-                                        Modifier.size(38.dp)
-                                            .cinemaFocusable(shape = CircleShape, selected = p.destination.isNotEmpty(), onClick = { openTv() })
-                                            .background(if (p.destination.isNotEmpty()) amber else glassLight, CircleShape),
+                                        Modifier.size(40.dp)
+                                            .cinemaFocusable(
+                                                shape = CircleShape,
+                                                selected = p.destination.isNotEmpty(),
+                                                showIdleBorder = true,
+                                                backgroundColor = if (p.destination.isNotEmpty()) amber else glassPillBg,
+                                                onClick = { openTv() },
+                                            ),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         CinemaIcon("cast", if (p.destination.isNotEmpty()) obsidian else cream, 18.dp)
                                     }
                                     Box(
-                                        Modifier.size(38.dp)
-                                            .cinemaFocusable(shape = CircleShape, selected = page == 3, onClick = { go(3) })
-                                            .background(if (page == 3) activePillBg else glassLight, CircleShape),
+                                        Modifier.size(40.dp)
+                                            .cinemaFocusable(
+                                                shape = CircleShape,
+                                                selected = page == 3,
+                                                showIdleBorder = true,
+                                                backgroundColor = if (page == 3) activePillBg else glassPillBg,
+                                                onClick = { go(3) },
+                                            ),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         CinemaIcon("settings", if (page == 3) obsidian else cream, 18.dp)
@@ -313,7 +366,7 @@ fun Main.Lantern() {
                                 .padding(
                                     start = if (useTopPill && !isFullBleedPage) 24.dp else if (!useTopPill && !isFullBleedPage) 16.dp else 0.dp,
                                     end = if (useTopPill && !isFullBleedPage) 24.dp else if (!useTopPill && !isFullBleedPage) 16.dp else 0.dp,
-                                    top = if (useTopPill && !isFullBleedPage) 74.dp else 0.dp,
+                                    top = if (useTopPill && !isFullBleedPage) topInset else 0.dp,
                                 )
                         ) {
                             if (full) {
@@ -359,7 +412,7 @@ fun Main.Lantern() {
                                                     }
                                                 }
                                             } else Live(wide)
-                                        1 -> Library(false, wide)
+                                        1 -> Library(false, wide, overlayTopInset)
                                         2 ->
                                             if (loadingEpisodes) Skeleton()
                                             else if (
@@ -368,11 +421,11 @@ fun Main.Lantern() {
                                                         it.show == show && it.seriesId.isEmpty()
                                                     }
                                             )
-                                                Series(wide)
-                                            else Library(true, wide)
+                                                Series(wide, overlayTopInset)
+                                            else Library(true, wide, overlayTopInset)
                                         3 -> Settings(wide)
-                                        HOME_PAGE -> OpenHome(false, wide)
-                                        LIST_PAGE -> OpenHome(true, wide)
+                                        HOME_PAGE -> OpenHome(false, wide, overlayTopInset)
+                                        LIST_PAGE -> OpenHome(true, wide, overlayTopInset)
                                         SPORTS_PAGE -> OpenSports(wide)
                                         else -> Unit
                                     }
@@ -527,9 +580,9 @@ fun Main.Live(wide: Boolean) {
                                 .cinemaFocusable(
                                     shape = RoundedCornerShape(10.dp),
                                     selected = active,
+                                    backgroundColor = if (active) activePillBg else Color.Transparent,
                                     onClick = { statsOpen = isStats },
                                 )
-                                .background(if (active) activePillBg else Color.Transparent, RoundedCornerShape(10.dp))
                                 .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -539,7 +592,7 @@ fun Main.Live(wide: Boolean) {
                 }
 
                 if (statsOpen) {
-                    StatsPanel(Modifier.fillMaxSize())
+                    StatsPanel(Modifier.fillMaxSize(), embedded = true)
                 } else {
                     CinemaSearchBar(
                         value = channelSearch,
@@ -554,19 +607,21 @@ fun Main.Live(wide: Boolean) {
                         }
                     }
                     val rows =
-                        channels.filter {
-                            (!fav || p.flag("star" + it.id)) &&
-                                it.title.contains(channelSearch.trim(), true) &&
-                                (filter == "All" ||
-                                    (if (filter == "Sports")
-                                        sportsPattern.containsMatchIn(
-                                            it.genre + " " + it.title + " " + it.now
-                                        )
-                                    else
-                                        (it.genre + " " + it.title + " " + it.now).contains(
-                                            filter.removeSuffix("s"),
-                                            true,
-                                        )))
+                        remember(channels, fav, channelSearch, filter, p.revision) {
+                            channels.filter {
+                                (!fav || p.flag("star" + it.id)) &&
+                                    it.title.contains(channelSearch.trim(), true) &&
+                                    (filter == "All" ||
+                                        (if (filter == "Sports")
+                                            sportsPattern.containsMatchIn(
+                                                it.genre + " " + it.title + " " + it.now
+                                            )
+                                        else
+                                            (it.genre + " " + it.title + " " + it.now).contains(
+                                                filter.removeSuffix("s"),
+                                                true,
+                                            )))
+                            }
                         }
                     if (rows.isEmpty()) {
                         T(
@@ -580,6 +635,7 @@ fun Main.Live(wide: Boolean) {
                     }
                     LazyColumn(
                         Modifier.weight(1f),
+                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(rows, key = { it.id }) { m ->
@@ -677,12 +733,17 @@ fun Main.Live(wide: Boolean) {
 }
 
 @Composable
-fun Main.Hero(m: Item, series: Boolean = false, details: Boolean = false) {
+fun Main.Hero(
+    m: Item,
+    series: Boolean = false,
+    details: Boolean = false,
+    overlayTopInset: Dp = 76.dp,
+) {
     val clean = scrubbed(m)
     val fullBleedTop = series || details
     Box(
         Modifier.fillMaxWidth()
-            .heightIn(min = if (fullBleedTop) 320.dp else 260.dp, max = if (fullBleedTop) 420.dp else 360.dp)
+            .heightIn(min = if (fullBleedTop) 320.dp else 260.dp)
             .then(if (fullBleedTop) Modifier else Modifier.clip(roundLg))
             .background(surfaceElevated)
     ) {
@@ -713,7 +774,7 @@ fun Main.Hero(m: Item, series: Boolean = false, details: Boolean = false) {
                 .padding(
                     start = 24.dp,
                     end = 24.dp,
-                    top = if (fullBleedTop) 76.dp else 24.dp,
+                    top = if (fullBleedTop) overlayTopInset else 24.dp,
                     bottom = 24.dp,
                 )
                 .widthIn(max = 580.dp),
@@ -735,7 +796,7 @@ fun Main.Hero(m: Item, series: Boolean = false, details: Boolean = false) {
                 if (!series && !details) {
                     T(
                         if (p.progress(m) > 0) "CONTINUE WATCHING" else "FEATURED",
-                        11,
+                        12,
                         true,
                         amberHighlight,
                         lines = 1,
@@ -787,7 +848,7 @@ fun Main.Hero(m: Item, series: Boolean = false, details: Boolean = false) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Main.Library(series: Boolean, wide: Boolean) {
+fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val kind = if (series) "series" else "vod"
     val activeCategory = selectedVodCategories[kind]
     val categories = if (provider != null) vodCategories[kind].orEmpty() else emptyList()
@@ -841,24 +902,30 @@ fun Main.Library(series: Boolean, wide: Boolean) {
             mutableStateOf("All")
         }
     val list =
-        p.catalog
-            .filter { it.show.isNotBlank() == series }
-            .let { if (series) it.distinctBy { m -> m.show } else it }
+        remember(p.catalog, series) {
+            p.catalog
+                .filter { it.show.isNotBlank() == series }
+                .let { if (series) it.distinctBy { m -> m.show } else it }
+        }
     var sort by androidx.compose.runtime.saveable.rememberSaveable(series) { mutableIntStateOf(0) }
     val alphabetical = sort == 1
     val matches =
-        list.filter {
-            (if (series) it.displayShow else it.displayTitle).contains(q.trim(), true) &&
-                (genre == "All" || it.genre == genre)
+        remember(list, q, genre, series) {
+            list.filter {
+                (if (series) it.displayShow else it.displayTitle).contains(q.trim(), true) &&
+                    (genre == "All" || it.genre == genre)
+            }
         }
     val visible =
-        if (sort == 2) matches.sortedByDescending { it.releaseYear }
-        else if (sort == 3) matches.sortedByDescending { it.addedAt }
-        else if (alphabetical)
-            matches.sortedBy {
-                (if (series) it.displayShow else it.displayTitle).lowercase(java.util.Locale.ROOT)
-            }
-        else matches
+        remember(matches, sort, series) {
+            if (sort == 2) matches.sortedByDescending { it.releaseYear }
+            else if (sort == 3) matches.sortedByDescending { it.addedAt }
+            else if (alphabetical)
+                matches.sortedBy {
+                    (if (series) it.displayShow else it.displayTitle).lowercase(java.util.Locale.ROOT)
+                }
+            else matches
+        }
     val selected = detail
     val columns = if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
     val scroll = rememberLazyListState()
@@ -868,10 +935,14 @@ fun Main.Library(series: Boolean, wide: Boolean) {
         if (lastFilter != filter) scroll.scrollToItem(0)
         lastFilter = filter
     }
-    LazyColumn(state = scroll, verticalArrangement = gap) {
+    LazyColumn(
+        state = scroll,
+        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
+        verticalArrangement = gap,
+    ) {
         if (list.isEmpty() && (kind in sectionsLoading || connecting || refreshingCatalog == kind))
             item { Skeleton() }
-        if (selected != null && !series) item { Hero(selected, details = true) }
+        if (selected != null && !series) item { Hero(selected, details = true, overlayTopInset = overlayTopInset) }
         else {
             stickyHeader {
                 Column(
@@ -978,7 +1049,10 @@ fun Main.Library(series: Boolean, wide: Boolean) {
                     catalogErrors[kind]?.let { T(it, 16, false, muted) }
                     B("Refresh library") { refreshCatalog(kind) }
                 }
-            items(visible.chunked(columns)) { chunk ->
+            items(
+                visible.chunked(columns),
+                key = { chunk -> chunk.joinToString("|") { it.id } },
+            ) { chunk ->
                 Row(
                     Modifier.padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1014,7 +1088,7 @@ fun Main.Library(series: Boolean, wide: Boolean) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 T(clean.title, 14, true, cream, lines = 1)
                                 if (metaLine.isNotBlank()) {
-                                    T(metaLine, 12, false, textSecondary, lines = 1)
+                                    T(metaLine, 13, false, textSecondary, lines = 1)
                                 }
                             }
                         }
@@ -1027,19 +1101,20 @@ fun Main.Library(series: Boolean, wide: Boolean) {
 }
 
 @Composable
-fun Main.Series(wide: Boolean) {
+fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val m = upNext() ?: return
-    val episodes = p.catalog.filter { it.show == show }
-    val seasons = episodes.map { it.season }.distinct().sorted()
+    val episodes = remember(p.catalog, show) { p.catalog.filter { it.show == show } }
+    val seasons = remember(episodes) { episodes.map { it.season }.distinct().sorted() }
     val selected = if (season in seasons) season else m.season
     val n = if (wide) 3 else 2
+    val hPad = if (wide) 24.dp else 16.dp
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
-        item { Hero(m, series = true) }
+        item { Hero(m, series = true, overlayTopInset = overlayTopInset) }
         item {
-            H(Modifier.padding(horizontal = 24.dp)) {
+            H(Modifier.padding(horizontal = hPad)) {
                 T("Episodes", 22, true, cream)
                 seasons.forEach { i ->
                     Chip("Season $i", selected == i) {
@@ -1049,9 +1124,12 @@ fun Main.Series(wide: Boolean) {
                 }
             }
         }
-        items(episodes.filter { it.season == selected }.chunked(n)) { row ->
+        items(
+            episodes.filter { it.season == selected }.chunked(n),
+            key = { row -> row.joinToString("|") { it.id } },
+        ) { row ->
             Row(
-                Modifier.padding(horizontal = 24.dp),
+                Modifier.padding(horizontal = hPad),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 row.forEach { e ->
@@ -1196,7 +1274,7 @@ fun Main.Settings(wide: Boolean) {
                     val ambientOn = p.flag("ambientGlow", true)
                     val largeOn = p.flag("largeMenus", false)
                     Panel("Warm Cinema & Readability", Modifier.fillMaxWidth()) {
-                        Setting("Smart IPTV Title Scrubber", checked = cleanOn) {
+                        Setting("Clean up channel & movie titles", checked = cleanOn) {
                             p.save("cleanTitles", !cleanOn)
                         }
                         Column(
@@ -1287,11 +1365,11 @@ fun Main.Settings(wide: Boolean) {
                                 runCatching { browser.openUri("https://www.tvmaze.com") }
                             }
                             Setting(
-                                "Xtream Codes",
+                                "TV Provider (Xtream Codes)",
                                 if (provider != null) "Connected" else "Sign in",
                             ) {
                                 if (p.destination == "") sheet = LOGIN
-                                else p.notice = "Return to tablet first."
+                                else p.notice = "Back to tablet first."
                             }
                             Setting("Provider setup", if (importing) "Reading…" else "") {
                                 if (p.destination == "") sheet = "Provider setup"
@@ -1371,10 +1449,10 @@ fun Main.Settings(wide: Boolean) {
 
 @Composable
 fun PinField(pin: String, update: (String) -> Unit) {
-    OutlinedTextField(
-        pin,
-        { update(it.filter(Char::isDigit).take(4)) },
-        label = { Text("4-digit PIN") },
+    CinemaTextField(
+        value = pin,
+        onValueChange = { update(it.filter(Char::isDigit).take(4)) },
+        label = "4-digit PIN",
         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
     )
 }
@@ -1410,13 +1488,12 @@ fun Main.Sheet() {
                         "Paste your authorized XMLTV link. Lantern will refresh it every 6 hours.",
                         16,
                     )
-                    OutlinedTextField(
-                        link,
-                        { link = it },
-                        singleLine = true,
+                    CinemaTextField(
+                        value = link,
+                        onValueChange = { link = it },
+                        label = "HTTP or HTTPS guide address",
                         visualTransformation =
                             androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        label = { Text("HTTP or HTTPS guide address") },
                     )
                     if (isWebAddress(link.trim()))
                         B("Save and refresh", true) {
@@ -1521,11 +1598,10 @@ fun Main.Sheet() {
                     if (m == null) {
                         T("Choose the exact movie or episode.", 16)
                         var query by remember { mutableStateOf("") }
-                        OutlinedTextField(
-                            query,
-                            { query = it },
-                            label = { Text("Search loaded titles") },
-                            singleLine = true,
+                        CinemaTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            label = "Search loaded titles",
                         )
                         val matches =
                             p.catalog
@@ -1581,19 +1657,17 @@ fun Main.Editor(m: Item) {
         var b by remember(m, k, marker) { mutableStateOf(marker?.let { stamp(it.end) } ?: "") }
         T(if (k == "intro") "Intro" else "Credits", 18, true)
         Row(horizontalArrangement = gap) {
-            OutlinedTextField(
-                a,
-                { a = it },
-                Modifier.weight(1f),
-                label = { Text("Start") },
-                singleLine = true,
+            CinemaTextField(
+                value = a,
+                onValueChange = { a = it },
+                label = "Start",
+                modifier = Modifier.weight(1f),
             )
-            OutlinedTextField(
-                b,
-                { b = it },
-                Modifier.weight(1f),
-                label = { Text("End") },
-                singleLine = true,
+            CinemaTextField(
+                value = b,
+                onValueChange = { b = it },
+                label = "End",
+                modifier = Modifier.weight(1f),
             )
         }
         H {

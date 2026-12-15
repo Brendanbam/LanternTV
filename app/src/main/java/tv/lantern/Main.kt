@@ -40,6 +40,74 @@ class Main : ComponentActivity() {
     var importing by mutableStateOf(false)
     var initialized by mutableStateOf(false)
     var clock by mutableLongStateOf(System.currentTimeMillis())
+    val scheduleCache = mutableStateMapOf<java.time.LocalDate, List<Match>>()
+    var liveMatches by mutableStateOf<List<Match>>(emptyList())
+    private var scorePollingStarted = false
+
+    fun ensureScorePolling() {
+        if (scorePollingStarted) return
+        scorePollingStarted = true
+        lifecycleScope.launch {
+            val paths = leagues.keys.toList()
+            val limit = kotlinx.coroutines.sync.Semaphore(3)
+            scoreNote = "Checking scores…"
+            val cache = mutableMapOf<String, List<Match>>()
+            var cycle = 0
+            val unavailable = mutableSetOf<String>()
+            while (isActive) {
+                if (!p.foreground) {
+                    delay(1000)
+                    continue
+                }
+                val cycleStart = System.currentTimeMillis()
+                coroutineScope {
+                    paths
+                        .filter {
+                            cycle % 6 == 0 ||
+                                it in unavailable ||
+                                cache[it]?.any { m ->
+                                    m.live || m.state == "pre" && m.start <= cycleStart + 60000
+                                } == true
+                        }
+                        .map { l ->
+                            launch {
+                                limit.acquire()
+                                try {
+                                    val results =
+                                        withContext(Dispatchers.IO) {
+                                            parseBoard(
+                                                sportsReader(l, null),
+                                                l,
+                                                System.currentTimeMillis(),
+                                            )
+                                        }
+                                    unavailable.remove(l)
+                                    cache[l] = results
+                                    liveMatches = cache.values.flatten()
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    unavailable.add(l)
+                                    cache.remove(l)
+                                    liveMatches = cache.values.flatten()
+                                } finally {
+                                    limit.release()
+                                }
+                            }
+                        }
+                        .joinAll()
+                }
+                scoreNote =
+                    if (cache.isEmpty()) "Scores unavailable"
+                    else
+                        "ESPN · " +
+                            localTime(System.currentTimeMillis()) +
+                            if (unavailable.isNotEmpty()) " · Partial results" else ""
+                cycle++
+                delay((30000 - (System.currentTimeMillis() - cycleStart)).coerceAtLeast(5000))
+            }
+        }
+    }
     private var kind = ""
     private val picker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -131,7 +199,11 @@ class Main : ComponentActivity() {
                                     "catalog" -> FileCatalog(temp).titles()
                                     else -> error("Unexpected file type")
                                 }
-                            check(temp.renameTo(file(key)))
+                            java.nio.file.Files.move(
+                                temp.toPath(),
+                                file(key).toPath(),
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            )
                             parsed
                         }
                     @Suppress("UNCHECKED_CAST")
@@ -198,12 +270,12 @@ class Main : ComponentActivity() {
                 if (demo) HOME_PAGE
                 else
                     p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
-                        it in 0..LIST_PAGE
+                        it in 0..SPORTS_PAGE
                     } ?: HOME_PAGE
             show =
                 if (vod == null) p.text("show", "Harbor Patrol")
                 else p.text("show").takeIf { s -> vod.any { it.show == s } } ?: ""
-            season = p.text("season", "2").toInt()
+            season = p.text("season", "2").toIntOrNull() ?: 2
             full = !demo && !m.live && p.flag("full")
             initialized = true
             if (page == 0 && !full) liveChannel() else if (full) p.start(m) else p.current = m
@@ -313,6 +385,7 @@ class Main : ComponentActivity() {
                 ?: all.firstOrNull()
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         kind = state?.getString("kind").orEmpty()
@@ -338,13 +411,15 @@ class Main : ComponentActivity() {
         }
         lifecycleScope.launch {
             while (isActive) {
-                if (initialized) {
-                    p.tick()
-                    if (p.failed && p.status.startsWith("Check")) {
-                        if (p.current.live) page = 0 else full = true
+                if (p.foreground) {
+                    if (initialized) {
+                        p.tick()
+                        if (p.failed && p.status.startsWith("Check")) {
+                            if (p.current.live) page = 0 else full = true
+                        }
                     }
+                    if (System.currentTimeMillis() - clock >= 15000) clock = System.currentTimeMillis()
                 }
-                if (System.currentTimeMillis() - clock >= 15000) clock = System.currentTimeMillis()
                 delay(250)
             }
         }

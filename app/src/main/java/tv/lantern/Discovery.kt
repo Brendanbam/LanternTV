@@ -26,9 +26,11 @@ fun recentChannels(history: String, channels: List<Item>): List<Item> {
     return history.split(",").mapNotNull { byId[it] }
 }
 
+private val finderTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("EEE h:mm a")
+
 @Composable
 fun BroadcastArt(entry: Airing, mod: Modifier) {
-    Box(mod.background(navy), contentAlignment = Alignment.CenterEnd) {
+    Box(mod.background(obsidian), contentAlignment = Alignment.CenterEnd) {
         val url = entry.program.image
         val image by
             key(url) {
@@ -38,13 +40,15 @@ fun BroadcastArt(entry: Airing, mod: Modifier) {
             }
         val art = image
         when {
-            art != null ->
+            art != null -> {
+                val img = remember(art) { art.asImageBitmap() }
                 Image(
-                    art.asImageBitmap(),
+                    img,
                     null,
                     Modifier.matchParentSize(),
                     contentScale = ContentScale.Crop,
                 )
+            }
             entry.channel.local -> Art(entry.channel, Modifier.matchParentSize())
             else -> Box(Modifier.padding(16.dp)) { Logo(entry.channel.artworkUrl, 132) }
         }
@@ -162,8 +166,14 @@ fun Main.Finder(close: () -> Unit) {
                         T("No matches. Try fewer words or load another category.", 16, false, textSecondary)
                     else
                         key(query, scope) {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(hits.orEmpty()) { hit ->
+                            LazyColumn(
+                                contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(
+                                    hits.orEmpty(),
+                                    key = { h -> "${h.item.id}|${h.program?.start ?: 0L}|${h.program?.label.orEmpty()}" },
+                                ) { hit ->
                                     val ch = hit.item
                                     val pr = hit.program
                                     val upcoming = pr != null && pr.start > now
@@ -210,10 +220,7 @@ fun Main.Finder(close: () -> Unit) {
                                                                 "  ·  " +
                                                                 java.time.Instant.ofEpochMilli(pr.start)
                                                                     .atZone(java.time.ZoneId.systemDefault())
-                                                                    .format(
-                                                                        java.time.format.DateTimeFormatter
-                                                                            .ofPattern("EEE h:mm a")
-                                                                    )
+                                                                    .format(finderTimeFormatter)
                                                         ch.live -> schedule(ch).first.let { if (it == "No guide") "Live broadcast" else it }
                                                         ch.show.isNotBlank() -> "TV Show"
                                                         else -> "Movie"
@@ -245,22 +252,29 @@ fun Main.Surf(close: () -> Unit) {
             "Recent" -> recentChannels(p.text("recentChannels"), channels)
             else -> channels
         }
-    Column(
-        Modifier.fillMaxWidth().background(obsidian.copy(alpha = 0.94f)).border(1.dp, glassBorder).padding(14.dp),
-        verticalArrangement = gap,
+    GlassCard(
+        Modifier.fillMaxWidth().padding(8.dp),
+        shape = roundLg,
+        backgroundColor = glassSurface,
+        hairline = true,
     ) {
-        H {
-            B("Close") { close() }
-            listOf("All", "Favorites", "Recent").forEach { f -> B(f, f == mode) { mode = f } }
-        }
-        if (rows.isEmpty()) T("Star a channel to add it here.", 16, false, textSecondary)
-        else
-            key(mode) {
-                val scroll =
-                    rememberLazyListState(
-                        rows.indexOfFirst { it.id == p.current.id }.coerceAtLeast(0)
-                    )
-                LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = gap) {
+            H {
+                Chip("Close") { close() }
+                listOf("All", "Favorites", "Recent").forEach { f -> Chip(f, f == mode) { mode = f } }
+            }
+            if (rows.isEmpty()) T("Star a channel to add it here.", 16, false, textSecondary)
+            else
+                key(mode) {
+                    val scroll =
+                        rememberLazyListState(
+                            rows.indexOfFirst { it.id == p.current.id }.coerceAtLeast(0)
+                        )
+                    LazyRow(
+                        state = scroll,
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                     items(rows, key = { it.id }) { ch ->
                         val active = ch.id == p.current.id
                         val chScrub = scrubbedChannel(ch)
@@ -291,5 +305,6 @@ fun Main.Surf(close: () -> Unit) {
                     }
                 }
             }
+        }
     }
 }

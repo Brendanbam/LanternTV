@@ -158,7 +158,12 @@ fun Main.connect(
             p.finished = false
             p.status = ""
             p.current = channels.firstOrNull() ?: Demo.channels.first().copy(url = "")
-            page = if (resumeView) p.text("page", "4").toIntOrNull() ?: HOME_PAGE else HOME_PAGE
+            page =
+                if (resumeView)
+                    p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
+                        it in 0..SPORTS_PAGE
+                    } ?: HOME_PAGE
+                else HOME_PAGE
             full = false
             initialized = true
             p.save("page", page.toString())
@@ -316,12 +321,10 @@ fun Main.Login() {
     )
     @Composable
     fun field(label: String, v: String, kind: KeyboardType, set: (String) -> Unit) {
-        OutlinedTextField(
-            v,
-            set,
-            Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text(label) },
+        CinemaTextField(
+            value = v,
+            onValueChange = set,
+            label = label,
             keyboardOptions = KeyboardOptions(keyboardType = kind, autoCorrectEnabled = false),
             visualTransformation =
                 if (kind == KeyboardType.Password) PasswordVisualTransformation()

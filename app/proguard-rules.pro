@@ -1,0 +1,4 @@
+-keep class tv.lantern.CastOptionsProvider { *; }
+-keep class com.google.android.gms.cast.** { *; }
+-keep class androidx.media3.** { *; }
+-dontwarn com.google.android.gms.cast.**

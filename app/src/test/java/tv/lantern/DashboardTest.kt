@@ -118,4 +118,28 @@ https://example.invalid/abc
         )
         assertTrue(matchGameChannels(noMatchGame, emptyList(), listOf(diy, ae, sep)).isEmpty())
     }
+
+    @Test
+    fun avoidsFalsePositivesInSportsEventsAndNetworkAliases() {
+        val now = 1_700_000_000_000L
+        val usaGame =
+            Match(
+                league = "NHL",
+                name = "Rangers at Devils",
+                sides = listOf(Side("New York Rangers", "NYR"), Side("New Jersey Devils", "NJD")),
+                state = "in",
+                detail = "10:00 - 1st",
+                start = now,
+                networks = listOf("USA"),
+            )
+        val usaNetwork = Item("US| USA Network HD", "https://example.invalid/1", 0, true, "u1")
+        val usaCnn = Item("USA| CNN HD", "https://example.invalid/2", 0, true, "u2")
+        val matched = matchGameChannels(usaGame, emptyList(), listOf(usaCnn, usaNetwork))
+        assertEquals(listOf(usaNetwork.id), matched.map { it.id })
+
+        assertFalse(sportsPattern.containsMatchIn("Alien vs. Predator"))
+        assertFalse(eventPattern.containsMatchIn("Law & Order: Special Victims Unit"))
+        assertTrue(eventPattern.containsMatchIn("MTV Video Music Awards"))
+        assertTrue(eventPattern.containsMatchIn("Holiday Special Live"))
+    }
 }

@@ -48,7 +48,7 @@ private fun Main.weeklyScheduleForDay(
         return sample to false
     }
 
-    val cache = remember { mutableStateMapOf<LocalDate, List<Match>>() }
+    val cache = scheduleCache
     var loadingDay by remember { mutableStateOf<LocalDate?>(null) }
 
     LaunchedEffect(selectedDay) {
@@ -66,7 +66,7 @@ private fun Main.weeklyScheduleForDay(
                         try {
                             val parsed =
                                 withContext(Dispatchers.IO) {
-                                    parseSchedule(SportsFeed.readDate(l, ymd), l)
+                                    parseSchedule(SportsFeed.readDate(l, ymd), l, selectedDay, selectedDay)
                                 }
                             perLeague[l] = parsed
                             cache[selectedDay] = perLeague.values.flatten().sortedBy { it.start }
@@ -182,15 +182,18 @@ private fun Main.WeeklyScheduleSection(demo: Boolean) {
                 )
             }
         } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val wideCard = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+            LazyRow(
+                contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 items(filtered, key = { "${it.league}-${it.name}-${it.start}" }) { m ->
                     val net = m.networks.joinToString(" / ")
                     val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
                     GlassCard(
-                        modifier = Modifier.width(310.dp),
+                        modifier = Modifier.width(if (wideCard) 310.dp else 284.dp),
                         shape = roundLg,
                         hairline = true,
-                        onClick = { remind(m.name, net.ifBlank { m.league }, m.start, m.start + 10800000) },
                     ) {
                         Column(
                             Modifier.padding(16.dp),
@@ -383,7 +386,10 @@ fun Main.OpenSports(wide: Boolean) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     T("Sports Channels", 20, true, cream)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         items(sportsChannels, key = { it.id }) { ch ->
                             val chScrub = scrubbedChannel(ch)
                             val (nowProg, _) = schedule(ch)
@@ -409,7 +415,7 @@ fun Main.OpenSports(wide: Boolean) {
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             if (ch.artworkUrl != null) Logo(ch.artworkUrl, 28)
-                                            else T(chScrub.title.take(3).uppercase(), 11, true, cream, lines = 1)
+                                            else T(chScrub.title.take(3).uppercase(), 12, true, cream, lines = 1)
                                         }
                                         chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
                                     }

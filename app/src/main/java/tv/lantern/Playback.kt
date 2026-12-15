@@ -179,7 +179,10 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                     plan.rebufferMs,
                 )
                 .build()
-        val builder = ExoPlayer.Builder(ctx).setLoadControl(load)
+        val builder =
+            ExoPlayer.Builder(ctx)
+                .setLoadControl(load)
+                .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
         if (testMode && !steady) {
             val normal = androidx.media3.datasource.DefaultDataSource.Factory(ctx)
             val slow =
@@ -221,6 +224,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 override fun onPlaybackStateChanged(state: Int) {
                     if (player !== p) return
                     when (state) {
+                        Player.STATE_IDLE -> Unit
                         Player.STATE_READY -> {
                             started = true
                             bufferSince = 0
@@ -246,7 +250,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                                             player === p &&
                                                 p.playbackState == Player.STATE_BUFFERING
                                         ) {
-                                            position = p.currentPosition
+                                            if (!current.live) position = p.currentPosition
                                             prepare()
                                         }
                                     }
@@ -271,7 +275,10 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
             )
             if (current.live) p.repeatMode = Player.REPEAT_MODE_ONE
         }
-        p.setMediaItem(b.build(), position.coerceAtLeast(0))
+        p.setMediaItem(
+            b.build(),
+            if (current.live) androidx.media3.common.C.TIME_UNSET else position.coerceAtLeast(0),
+        )
         p.prepare()
         p.playWhenReady = !pauseRequested
     }
@@ -349,7 +356,8 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         val v = text(kind + m.id)
         if (v == "off") return null
         if (v.isEmpty()) return if (kind == "intro") m.intro else m.credits
-        return v.split(",").let { Span(it.first().toLong(), it.last().toLong()) }
+        return runCatching { v.split(",").let { Span(it.first().toLong(), it.last().toLong()) } }
+            .getOrNull()
     }
 
     fun active(): Pair<String, Span>? {
@@ -402,7 +410,24 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 seekable = !current.live && p.isCurrentMediaItemSeekable
                 if (now - readySince > 30000 && playing) plan.tries = 0
                 if (flag("autoBuffer", true) && plan.level > 0 && playing && now - readySince > 180_000L) {
-                    if (plan.stepDown()) readySince = now
+                    if (plan.stepDown()) {
+                        readySince = now
+                        p.trackSelectionParameters =
+                            if (plan.level >= 1) {
+                                p.trackSelectionParameters
+                                    .buildUpon()
+                                    .setMaxVideoBitrate(1800000)
+                                    .setMaxVideoSize(1280, 720)
+                                    .build()
+                            } else {
+                                save("steady" + current.id, false)
+                                p.trackSelectionParameters
+                                    .buildUpon()
+                                    .clearVideoSizeConstraints()
+                                    .setMaxVideoBitrate(Int.MAX_VALUE)
+                                    .build()
+                            }
+                    }
                 }
             }
             if (

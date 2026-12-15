@@ -407,7 +407,7 @@ class Xtream(
         val data = JSONObject(fetch(account.api("get_series_info&series_id=" + m.seriesId)))
         val info = data.optJSONObject("info")
         if (!m.englishVod && info != null && info.countryKey() && !usTitle(info)) throw NoUS()
-        val all = data.getJSONObject("episodes")
+        val all = data.optJSONObject("episodes") ?: throw NoUS()
         return all.keys()
             .asSequence()
             .flatMap { key ->

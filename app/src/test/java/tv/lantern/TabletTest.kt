@@ -33,10 +33,15 @@ abstract class Capture {
         assertNull(p.player)
         a.libraryState.toggle(p.catalog.first(), null)
         val dir = File("build/captures").apply { mkdirs() }
+        if (prefix == "Large") {
+            p.save("largeMenus", true)
+            idle(100)
+        }
         val unique = mutableSetOf<Int>()
         listOf(
                 HOME_PAGE to "Home",
                 LIST_PAGE to "MyList",
+                SPORTS_PAGE to "Sports",
                 0 to "Live",
                 1 to "Movies",
                 2 to "Shows",
@@ -54,7 +59,7 @@ abstract class Capture {
                 unique.add(File(dir, "$prefix-$name.png").readBytes().contentHashCode())
                 bitmap.recycle()
             }
-        assertEquals(6, unique.size)
+        assertEquals(7, unique.size)
         if (prefix == "Large") {
             p.save("size", "Extra large")
             a.watch(p.catalog.first(), 0)
@@ -150,6 +155,16 @@ class PortraitTest : Capture() {
     @Test
     fun portrait() {
         runTablet("Portrait")
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-port-mdpi")
+class PhoneTest : Capture() {
+    @Test
+    fun phone() {
+        runTablet("Phone")
     }
 }
 
