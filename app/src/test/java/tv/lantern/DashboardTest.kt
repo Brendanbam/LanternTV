@@ -1,0 +1,68 @@
+package tv.lantern
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class DashboardTest {
+    val ch = Item("US | FOX HD", "", 0, true, "x")
+    val time = java.time.Instant.parse("2026-12-14T15:00:00Z").toEpochMilli()
+
+    @Test
+    fun scoreboard() {
+        val root =
+            JSONObject(
+                """{"events":[{"date":"2026-12-14T14:00Z","name":"Detroit Lions at Green Bay Packers","status":{"type":{"state":"in","shortDetail":"Q3"}},"competitions":[{"broadcasts":[{"names":["FOX"]}],"competitors":[{"team":{"displayName":"Detroit Lions"},"score":"24"},{"team":{"displayName":"Green Bay Packers"},"score":"17"}]}]}]}"""
+            )
+        val m = parseBoard(root, "NFL", time).single()
+        assertTrue(m.close)
+        assertEquals("24", m.sides.first().points)
+        assertEquals(listOf(ch), networkOptions(m, listOf(ch, ch.copy(title = "FOX2"))))
+        fun air(title: String) = Airing(ch, Program(time, time + 10000, title), true)
+        assertTrue(verified(m, air("NFL Football: Lions vs Packers")))
+        assertFalse(verified(m, air("Lions vs Packers highlights")))
+        assertFalse(verified(m, air("Lions vs Cowboys")))
+        assertFalse(verified(m, air("NFL Football")))
+    }
+
+    @Test
+    fun guideEvents() {
+        val list =
+            events(
+                listOf(ch),
+                mapOf(
+                    "x" to
+                        listOf(
+                            Program(time - 10, time, "Oscars"),
+                            Program(time, time + 100, "MTV VMAs"),
+                            Program(time + 100, time + 200, "UFC 300"),
+                            Program(time + 90000000, time + 90000100, "Emmys"),
+                        )
+                ),
+                time,
+            )
+        assertEquals(2, list.size)
+        assertTrue(eventPattern.containsMatchIn(list.first().program.name))
+        assertTrue(list.last().sport)
+    }
+
+    @Test
+    fun channelArt() {
+        val c =
+            playlist(
+                    """#EXTM3U
+#EXTINF:-1 tvg-id="ABC" tvg-country="US" tvg-logo="https://example.invalid/image" group-title="Sports",Test
+https://example.invalid/abc
+"""
+                        .byteInputStream()
+                )
+                .single()
+        assertEquals("Sports", c.genre)
+        assertEquals("https://example.invalid/image", c.artworkUrl)
+    }
+}

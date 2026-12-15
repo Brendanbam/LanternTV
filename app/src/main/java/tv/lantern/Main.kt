@@ -1,0 +1,383 @@
+package tv.lantern
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.*
+import androidx.lifecycle.lifecycleScope
+import java.io.File
+import kotlinx.coroutines.*
+
+class Main : ComponentActivity() {
+    var scoreNote by mutableStateOf("Checking scores…")
+    lateinit var p: Playback
+    lateinit var libraryState: LibraryState
+    var vodCategories by mutableStateOf<Map<String, List<VodCategory>>>(emptyMap())
+    var selectedVodCategories by mutableStateOf<Map<String, VodCategory>>(emptyMap())
+    var refreshingCatalog by mutableStateOf<String?>(null)
+    var catalogErrors by mutableStateOf<Map<String, String>>(emptyMap())
+    var vodLoads by mutableStateOf<Map<String, CatalogLoad?>>(emptyMap())
+    var provider by mutableStateOf<Xtream?>(null)
+    var loginStatus by mutableStateOf("")
+    var sectionsLoading by mutableStateOf(emptySet<String>())
+    var connecting by mutableStateOf(false)
+    var loadingEpisodes by mutableStateOf(false)
+    var tv: Television? = null
+    var channels by mutableStateOf(Demo.channels)
+    var programs by mutableStateOf<Map<String, List<Program>>>(emptyMap())
+    var page by mutableIntStateOf(0)
+    internal var sportsReader: (String, String?) -> org.json.JSONObject = SportsFeed::read
+    var statsOpen by mutableStateOf(false)
+    var full by mutableStateOf(false)
+    var detail by mutableStateOf<Item?>(null)
+    var show by mutableStateOf("Harbor Patrol")
+    var season by mutableIntStateOf(2)
+    var sheet by mutableStateOf("")
+    var editing by mutableStateOf<Item?>(null)
+    var importing by mutableStateOf(false)
+    var initialized by mutableStateOf(false)
+    var clock by mutableLongStateOf(System.currentTimeMillis())
+    private var kind = ""
+    private val picker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null && kind.isNotEmpty()) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                ingest(kind, uri)
+            }
+        }
+
+    fun choose(type: String) {
+        kind = type
+        picker.launch(arrayOf("*/*"))
+    }
+
+    fun file(key: String) = File(filesDir, key)
+
+    var syncing by mutableStateOf(false)
+    var lastGuide by mutableLongStateOf(0L)
+
+    fun sync(source: String? = null) {
+        if (syncing || (connecting && provider == null)) return
+        if (source == null && p.text("guideUri").isBlank()) return
+        syncing = true
+        lifecycleScope.launch {
+            runCatching {
+                    val result =
+                        withContext(Dispatchers.IO) {
+                            GuideSync.refresh(applicationContext, source)
+                                ?: if (lastGuide != p.prefs.getLong("guideOK", 0))
+                                    file("guide").inputStream().use {
+                                        guide(it, System.currentTimeMillis())
+                                    }
+                                else null
+                        }
+                    if (result != null) {
+                        programs = result
+                        lastGuide = p.prefs.getLong("guideOK", 0)
+                        clock = System.currentTimeMillis()
+                        GuideSync.schedule(applicationContext)
+                        if (source != null)
+                            p.notice = "Guide updated. Automatic refresh every 6 hours."
+                    }
+                }
+                .onFailure {
+                    if (source != null || provider != null)
+                        p.notice = "Couldn’t update the guide. Previous listings kept."
+                }
+            syncing = false
+        }
+    }
+
+    fun ingest(key: String, uri: Uri) {
+        if (key == "guide") {
+            sync(uri.toString())
+            return
+        }
+        if (importing) return
+        if (p.destination.isNotEmpty()) {
+            p.notice = "Return to the tablet before importing."
+            return
+        }
+        importing = true
+        lifecycleScope.launch {
+            runCatching {
+                    val temp = file("incoming")
+                    val result =
+                        withContext(Dispatchers.IO) {
+                            contentResolver.openInputStream(uri)!!.use { src ->
+                                temp.outputStream().use { dst ->
+                                    val buf = ByteArray(32768)
+                                    var count = 0
+                                    while (true) {
+                                        val n = src.read(buf)
+                                        if (n < 0) break
+                                        count += n
+                                        require(count <= 64 * 1024 * 1024)
+                                        dst.write(buf, 0, n)
+                                    }
+                                }
+                            }
+                            val parsed: Any =
+                                when (key) {
+                                    "playlist" -> playlist(temp.inputStream())
+                                    "catalog" -> FileCatalog(temp).titles()
+                                    else -> error("Unexpected file type")
+                                }
+                            check(temp.renameTo(file(key)))
+                            parsed
+                        }
+                    @Suppress("UNCHECKED_CAST")
+                    when (key) {
+                        "playlist" -> {
+                            channels = result as List<Item>
+                            p.save("demoLive", false)
+                            p.release()
+                            p.current = channels.first()
+                            p.save("channel", p.current.id)
+                            p.save("current", p.current.id)
+                            p.length = 0
+                            p.position = 0
+                        }
+                        "catalog" -> {
+                            p.catalog = result as List<Item>
+                            p.save("demoVod", false)
+                            show = ""
+                            detail = null
+                        }
+                    }
+                    p.notice =
+                        when (key) {
+                            "playlist" -> "${channels.size} US channels added."
+                            "catalog" -> "${p.catalog.size} US titles added."
+                            else -> "Guide updated for ${programs.size} channels."
+                        }
+                }
+                .onFailure {
+                    file("incoming").delete()
+                    p.notice =
+                        if (it is NoUS)
+                            "No US entries found. Check country tags. Previous library kept."
+                        else
+                            "Couldn’t read that file. Check the format, times and stream addresses."
+                }
+            importing = false
+        }
+    }
+
+    fun restore(demo: Boolean = false) {
+        lifecycleScope.launch {
+            val (live, vod) =
+                withContext(Dispatchers.IO) {
+                    val live =
+                        if (demo || p.flag("demoLive")) null
+                        else runCatching { playlist(file("playlist").inputStream()) }.getOrNull()
+                    val vod =
+                        if (demo || p.flag("demoVod")) null
+                        else runCatching { FileCatalog(file("catalog")).titles() }.getOrNull()
+                    live to vod
+                }
+            channels = live ?: Demo.channels
+            p.catalog = vod ?: Demo.titles()
+            if (vod == null && !p.flag("seed")) {
+                p.save("p" + p.catalog.first().id, 18000L)
+                Demo.titles()
+                    .filter { it.season == 1 || (it.season == 2 && it.episode < 3) }
+                    .forEach { p.save("done" + it.id, true) }
+                p.save("seed", true)
+            }
+            val m = (channels + p.catalog).find { it.id == p.text("current") } ?: channels.first()
+            page =
+                if (demo) HOME_PAGE
+                else
+                    p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
+                        it in 0..LIST_PAGE
+                    } ?: HOME_PAGE
+            show =
+                if (vod == null) p.text("show", "Harbor Patrol")
+                else p.text("show").takeIf { s -> vod.any { it.show == s } } ?: ""
+            season = p.text("season", "2").toInt()
+            full = !demo && !m.live && p.flag("full")
+            initialized = true
+            if (page == 0 && !full) liveChannel() else if (full) p.start(m) else p.current = m
+            if (p.text("guideUri").isNotBlank()) {
+                GuideSync.schedule(applicationContext)
+                programs =
+                    withContext(Dispatchers.IO) {
+                        runCatching { file("guide").inputStream().use { guide(it, clock) } }
+                            .getOrDefault(emptyMap())
+                    }
+                lastGuide = p.prefs.getLong("guideOK", 0)
+                sync()
+            }
+        }
+    }
+
+    fun liveChannel() {
+        if (channels.isEmpty()) return
+        val m = channels.find { it.id == p.text("channel") } ?: channels.first()
+        if (p.destination.isNotEmpty()) return
+        if (p.current != m || p.player == null) p.start(m)
+        else if (!p.pauseRequested) p.player?.play()
+    }
+
+    fun go(n: Int) {
+        if (n == 0 && p.destination.isNotEmpty() && !p.current.live) {
+            p.notice = "Use Back to tablet before changing programs."
+            return
+        }
+        full = false
+        statsOpen = false
+        page = n
+        detail = null
+        sheet = ""
+        if (n == 0) liveChannel()
+        else if (p.destination.isEmpty()) {
+            p.checkpoint()
+            p.release()
+            p.counter = 0
+        }
+        p.save("page", n.toString())
+        p.save("full", false)
+    }
+
+    fun closePlayer() {
+        val openedMovie = detail
+        go(page)
+        detail = openedMovie
+    }
+
+    fun watch(m: Item, from: Long = p.progress(m), cast: Boolean = false) {
+        if (p.destination.isNotEmpty()) {
+            p.notice = "Use Back to tablet before changing programs."
+            return
+        }
+        p.start(m, from)
+        full = true
+        p.save("full", true)
+        if (cast) sheet = "Watch on TV"
+    }
+
+    fun openTv() {
+        if (p.current.url.isBlank() && detail == null && show.isBlank()) {
+            p.notice = "Choose a program first."
+            return
+        }
+        if (p.destination.isNotEmpty()) {
+            if (!p.current.live) full = true else page = 0
+            tv?.back()
+            return
+        }
+        if (detail != null && !full) {
+            watch(detail!!, cast = true)
+            return
+        }
+        if (page == 2 && !full && show != "") {
+            upNext()?.let {
+                watch(it, cast = true)
+                return
+            }
+        }
+        if (page == 1 && !full) {
+            val movie =
+                p.catalog.firstOrNull { it.id == p.text("movie") && it.show == "" }
+                    ?: p.catalog.firstOrNull { it.show == "" }
+            if (movie != null) {
+                watch(movie, cast = true)
+                return
+            }
+        }
+        if (p.player == null && !p.failed) {
+            if (p.current.live) go(0) else watch(p.current)
+        }
+        sheet = "Watch on TV"
+    }
+
+    fun upNext(): Item? {
+        val all =
+            p.catalog
+                .filter { it.show == show }
+                .sortedWith(compareBy({ it.season }, { it.episode }))
+        val last = all.find { it.id == p.text("episode" + show) }
+        return if (last != null && !p.flag("done" + last.id)) last
+        else
+            last?.let { p.next(it) }
+                ?: all.firstOrNull { !p.flag("done" + it.id) }
+                ?: all.firstOrNull()
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        kind = state?.getString("kind").orEmpty()
+        p = Playback(this, lifecycleScope)
+        libraryState = LibraryState(p)
+        p.onStarted = { m -> libraryState.started(m, provider?.account) }
+        androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
+        setContent { Lantern() }
+        if (Vault.saved(this)) connect(null, true, restoreLogin = true)
+        else {
+            if (p.text("guideUri") == XGUIDE) {
+                p.prefs.edit().remove("guideUri").remove("guideOK").remove("guideTry").apply()
+                file("guide").delete()
+            }
+            restore()
+        }
+        lifecycleScope.launch {
+            while (isActive) {
+                delay(60000)
+                if (initialized && p.foreground) sync()
+            }
+        }
+        lifecycleScope.launch {
+            while (isActive) {
+                if (initialized) {
+                    p.tick()
+                    if (p.failed && p.status.startsWith("Check")) {
+                        if (p.current.live) page = 0 else full = true
+                    }
+                }
+                if (System.currentTimeMillis() - clock >= 15000) clock = System.currentTimeMillis()
+                delay(250)
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        out.putString("kind", kind)
+        super.onSaveInstanceState(out)
+    }
+
+    override fun onStop() {
+        p.foreground = false
+        p.checkpoint()
+        if (p.destination.isEmpty()) p.release()
+        super.onStop()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        p.foreground = true
+        if (initialized) sync()
+        if (
+            initialized &&
+                (full || (page == 0 && channels.isNotEmpty())) &&
+                p.player == null &&
+                !p.failed &&
+                !p.finished
+        )
+            p.prepare()
+    }
+
+    override fun onDestroy() {
+        tv?.close()
+        p.release()
+        super.onDestroy()
+    }
+}

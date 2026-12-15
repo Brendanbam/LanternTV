@@ -1,0 +1,397 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
+package tv.lantern
+
+import android.content.Context
+import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.runtime.*
+import androidx.media3.common.*
+import androidx.media3.exoplayer.*
+import kotlinx.coroutines.*
+
+class Playback(val ctx: Context, val scope: CoroutineScope) {
+    val prefs = ctx.getSharedPreferences("lantern", 0)
+    var revision by mutableIntStateOf(0)
+
+    fun flag(key: String, default: Boolean = false): Boolean {
+        revision
+        return prefs.getBoolean(key, default)
+    }
+
+    fun text(key: String, default: String = ""): String {
+        revision
+        return prefs.getString(key, default) ?: default
+    }
+
+    fun save(key: String, value: Any) {
+        val e = prefs.edit()
+        when (value) {
+            is Boolean -> e.putBoolean(key, value)
+            is Long -> e.putLong(key, value)
+            else -> e.putString(key, value.toString())
+        }
+        e.apply()
+        revision++
+    }
+
+    fun progress(m: Item) = prefs.getLong("p" + m.id, 0L)
+
+    fun ratio(m: Item): Float {
+        revision
+        return if (flag("done" + m.id)) 1f
+        else
+            (progress(m).toFloat() / prefs.getLong("d" + m.id, 48000L).coerceAtLeast(1)).coerceIn(
+                0f,
+                1f,
+            )
+    }
+
+    var catalog by mutableStateOf(Demo.titles())
+    var current by mutableStateOf(Demo.channels.first())
+    var player by mutableStateOf<ExoPlayer?>(null)
+    var position by mutableLongStateOf(0)
+    var length by mutableLongStateOf(0)
+    var playing by mutableStateOf(false)
+    var seekable by mutableStateOf(false)
+    var notice by mutableStateOf("")
+    var status by mutableStateOf("")
+    var failed by mutableStateOf(false)
+    var testMode by mutableStateOf(false)
+    var plan = BufferPlan()
+    var retry: Job? = null
+    var started = false
+    var foreground = true
+    var pauseRequested = false
+    var bufferSince = 0L
+    var readySince = 0L
+    var counter by mutableIntStateOf(0)
+    var cancelled = false
+    var deadline = 0L
+    var undo by mutableStateOf<Span?>(null)
+    var undoUntil = 0L
+    var ignored = mutableSetOf<Span>()
+    var remote: TvRoute? = null
+    var destination by mutableStateOf("")
+    var finished by mutableStateOf(false)
+    var lastWrite = 0L
+
+    fun next(m: Item = current) =
+        if (m.show.isEmpty()) null
+        else
+            catalog
+                .filter { it.show == m.show }
+                .sortedWith(compareBy({ it.season }, { it.episode }))
+                .zipWithNext()
+                .find { it.first.id == m.id }
+                ?.second
+
+    fun checkpoint() {
+        if (!current.live && length > 0) {
+            prefs
+                .edit()
+                .putLong("p" + current.id, if (finished) 0 else position)
+                .putLong("d" + current.id, length)
+                .putBoolean("done" + current.id, finished)
+                .apply()
+        }
+    }
+
+    fun release() {
+        retry?.cancel()
+        val old = player
+        player = null
+        old?.release()
+        playing = false
+    }
+
+    fun handOff() {
+        if (!current.live) player?.currentPosition?.takeIf { it > 0 }?.let { position = it }
+        checkpoint()
+        release()
+        status = ""
+    }
+
+    fun returnToTablet(confirmed: Boolean, remotePosition: Long? = null) {
+        if (!current.live && remotePosition != null && remotePosition > 0) position = remotePosition
+        checkpoint()
+        destination = ""
+        if (!confirmed) {
+            release()
+            status = "Check that the TV has stopped."
+            failed = true
+            notice = "Couldn’t confirm the TV stopped. Stop it there, then tap Watch on tablet."
+        } else if (player == null && !finished) {
+            pauseRequested = false
+            prepare()
+        }
+    }
+
+    var onStarted: (Item) -> Unit = {}
+
+    fun start(m: Item, at: Long = progress(m), simulate: Boolean = false) {
+        if (m.url.isBlank()) return
+        if (destination.isNotEmpty()) {
+            notice = "Back to tablet first to change programs."
+            return
+        }
+        checkpoint()
+        release()
+        testMode = simulate
+        current = m
+        position = if (m.live) 0 else at
+        length = 0
+        seekable = false
+        finished = false
+        cancelled = false
+        counter = 0
+        ignored.clear()
+        undo = null
+        pauseRequested = false
+        plan = BufferPlan(!simulate && flag("steady" + m.id))
+        if (m.live) {
+            if (text("channel") != m.id) save("previous", text("channel"))
+            save("recentChannels", recordChannel(text("recentChannels"), m.id))
+            save("channel", m.id)
+        } else save(if (m.show.isEmpty()) "movie" else "episode" + m.show, m.id)
+        save("current", m.id)
+        onStarted(m)
+        prepare()
+    }
+
+    fun prepare() {
+        if (!foreground || destination.isNotEmpty()) return
+        release()
+        started = false
+        failed = false
+        status = if (plan.tries > 0) "Reconnecting…" else "Loading…"
+        bufferSince = SystemClock.elapsedRealtime()
+        val steady = plan.resilient
+        val load =
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    if (steady) 30000 else 12000,
+                    if (steady) 60000 else 30000,
+                    if (steady) 3500 else 850,
+                    if (steady) 7500 else 2200,
+                )
+                .build()
+        val builder = ExoPlayer.Builder(ctx).setLoadControl(load)
+        if (testMode && !steady) {
+            val normal = androidx.media3.datasource.DefaultDataSource.Factory(ctx)
+            val slow =
+                androidx.media3.datasource.DataSource.Factory {
+                    SlowSource(normal.createDataSource())
+                }
+            builder.setMediaSourceFactory(
+                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(slow)
+            )
+        }
+        val p = builder.build()
+        if (flag("cc"))
+            p.trackSelectionParameters =
+                p.trackSelectionParameters
+                    .buildUpon()
+                    .setPreferredTextLanguage("en")
+                    .setSelectUndeterminedTextLanguage(true)
+                    .build()
+        player = p
+        p.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        p.setHandleAudioBecomingNoisy(true)
+        if (steady)
+            p.trackSelectionParameters =
+                p.trackSelectionParameters
+                    .buildUpon()
+                    .setMaxVideoBitrate(1800000)
+                    .setMaxVideoSize(1280, 720)
+                    .build()
+        p.addListener(
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    if (player === p) recover()
+                }
+
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (player !== p) return
+                    when (state) {
+                        Player.STATE_READY -> {
+                            started = true
+                            bufferSince = 0
+                            status = ""
+                            readySince = SystemClock.elapsedRealtime()
+                            seekable = !current.live && p.isCurrentMediaItemSeekable
+                            if (p.duration > 0) length = p.duration
+                        }
+                        Player.STATE_BUFFERING -> {
+                            bufferSince = SystemClock.elapsedRealtime()
+                            if (started && p.playWhenReady) {
+                                status = "Reconnecting…"
+                                if ((testMode || !current.local) && plan.stall()) {
+                                    if (testMode)
+                                        notice = "Two stalls detected. Larger buffer enabled."
+                                    else save("steady" + current.id, true)
+                                    scope.launch {
+                                        yield()
+                                        if (
+                                            player === p &&
+                                                p.playbackState == Player.STATE_BUFFERING
+                                        ) {
+                                            position = p.currentPosition
+                                            prepare()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Player.STATE_ENDED -> if (current.live) recover() else ended()
+                    }
+                }
+            }
+        )
+        val b = MediaItem.Builder().setUri(current.url)
+        current.mime?.let { b.setMimeType(it) }
+        if (current.local) {
+            b.setSubtitleConfigurations(
+                listOf(
+                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(raw(R.raw.demo)))
+                        .setMimeType(MimeTypes.TEXT_VTT)
+                        .setLanguage("en")
+                        .build()
+                )
+            )
+            if (current.live) p.repeatMode = Player.REPEAT_MODE_ONE
+        }
+        p.setMediaItem(b.build(), position.coerceAtLeast(0))
+        p.prepare()
+        p.playWhenReady = !pauseRequested
+    }
+
+    fun recover() {
+        if (retry?.isActive == true) return
+        val wait = plan.retry()
+        retry =
+            scope.launch {
+                yield()
+                val p = player
+                if (p != null && p.currentPosition > 0 && !current.live)
+                    position = p.currentPosition
+                player = null
+                p?.release()
+                playing = false
+                if (wait == null) {
+                    failed = true
+                    status = "Can’t play this stream."
+                    return@launch
+                }
+                status = "Reconnecting…  ${plan.tries} / 3"
+                delay(wait)
+                retry = null
+                prepare()
+            }
+    }
+
+    fun toggle() {
+        if (destination.isNotEmpty()) {
+            remote?.toggle()
+            return
+        }
+        if (finished) {
+            start(current, 0)
+            return
+        }
+        player?.let {
+            pauseRequested = it.playWhenReady
+            it.playWhenReady = !pauseRequested
+        }
+    }
+
+    fun seek(t: Long) {
+        if (!seekable) return
+        position = t.coerceIn(0, length)
+        if (destination.isNotEmpty()) remote?.seek(position)
+        else
+            player?.let {
+                started = false
+                it.seekTo(position)
+                if (finished) it.play()
+            }
+        finished = false
+        counter = 0
+    }
+
+    fun mark(m: Item, kind: String): Span? {
+        val v = text(kind + m.id)
+        if (v == "off") return null
+        if (v.isEmpty()) return if (kind == "intro") m.intro else m.credits
+        return v.split(",").let { Span(it.first().toLong(), it.last().toLong()) }
+    }
+
+    fun active(): Pair<String, Span>? {
+        if (!seekable || length <= 0 || current.live || destination.isNotEmpty()) return null
+        val a =
+            mark(current, "intro")?.takeIf {
+                it.valid(length) && it.end < length && it.end <= (current.post ?: length)
+            }
+        val b = current.safeCredits(mark(current, "credits"), length)
+        if (a != null && b != null && a.end > b.start) return null
+        if (a != null && position in a && a !in ignored) return "intro" to a
+        if (b != null && position in b && b !in ignored) return "credits" to b
+        return null
+    }
+
+    fun skip(span: Span) {
+        ignored.add(span)
+        undo = span
+        undoUntil = SystemClock.elapsedRealtime() + 8000
+        seek(span.end)
+    }
+
+    fun undoSkip() {
+        undo?.let { seek(it.start) }
+        undo = null
+        cancelled = true
+    }
+
+    fun ended() {
+        if (finished) return
+        finished = true
+        playing = false
+        position = length
+        checkpoint()
+        revision++
+        if (!cancelled && next() != null && flag("autoNext", true)) {
+            deadline = SystemClock.elapsedRealtime() + 8000
+            counter = 8
+        }
+    }
+
+    fun tick() {
+        val now = SystemClock.elapsedRealtime()
+        remote?.poll()
+        player?.let { p ->
+            playing = p.isPlaying
+            if (!finished && p.playbackState == Player.STATE_READY) {
+                position = p.currentPosition.coerceAtLeast(0)
+                if (p.duration > 0) length = p.duration
+                seekable = !current.live && p.isCurrentMediaItemSeekable
+                if (now - readySince > 30000 && playing) plan.tries = 0
+            }
+            if (
+                p.playbackState == Player.STATE_BUFFERING &&
+                    p.playWhenReady &&
+                    now - bufferSince > 20000
+            )
+                recover()
+            if (playing) active()?.let { (k, s) -> if (flag("auto$k", k == "intro")) skip(s) }
+        }
+        if (now > undoUntil) undo = null
+        if (counter > 0 && foreground) {
+            counter = ((deadline - now + 999) / 1000).toInt().coerceAtLeast(0)
+            if (counter == 0 && !cancelled) next()?.let { start(it, 0) }
+        }
+        if (now - lastWrite > 2500) {
+            checkpoint()
+            lastWrite = now
+        }
+    }
+}

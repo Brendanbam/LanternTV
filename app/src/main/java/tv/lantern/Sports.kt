@@ -1,0 +1,277 @@
+package tv.lantern
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import java.net.URL
+import java.text.DateFormat
+import java.util.Date
+import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.*
+import org.json.*
+
+val leagues =
+    linkedMapOf(
+        "NFL" to "football/nfl",
+        "NBA" to "basketball/nba",
+        "NHL" to "hockey/nhl",
+        "MLB" to "baseball/mlb",
+        "NCAAF" to "football/college-football",
+        "NCAAM" to "basketball/mens-college-basketball",
+        "WNBA" to "basketball/wnba",
+    )
+
+data class Game(val id: String, val name: String, val status: String, val live: Boolean)
+
+data class StatRow(val title: String, val values: String)
+
+data class GameStats(
+    val score: String,
+    val state: String,
+    val teams: List<StatRow>,
+    val players: List<StatRow>,
+    val final: Boolean,
+)
+
+internal fun JSONObject.rows(k: String): List<JSONObject> {
+    val a = optJSONArray(k) ?: return emptyList()
+    return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+}
+
+private fun JSONObject.status() = optJSONObject("status")?.optJSONObject("type") ?: JSONObject()
+
+fun games(root: JSONObject) =
+    root
+        .rows("events")
+        .mapNotNull { event ->
+            val id = event.optString("id")
+            if (!id.matches(Regex("[0-9]+"))) null
+            else
+                Game(
+                    id,
+                    event.optString("shortName", event.optString("name")),
+                    event.status().optString("shortDetail"),
+                    event.status().optString("state") == "in",
+                )
+        }
+        .sortedByDescending { it.live }
+
+fun gameStats(root: JSONObject): GameStats {
+    val comp = root.getJSONObject("header").getJSONArray("competitions").getJSONObject(0)
+    val score =
+        comp.rows("competitors").joinToString("    ") {
+            it.getJSONObject("team").optString("abbreviation") + "  " + it.optString("score", "–")
+        }
+    require(score.isNotBlank())
+    val box = root.optJSONObject("boxscore") ?: JSONObject()
+    val teams = mutableListOf<StatRow>()
+    val players = mutableListOf<StatRow>()
+    for (team in box.rows("teams")) {
+        val name = team.getJSONObject("team").optString("displayName")
+        val values = mutableListOf<StatRow>()
+        for (s in team.rows("statistics")) {
+            for (v in s.rows("stats").ifEmpty { listOf(s) }) {
+                val value = v.optString("displayValue")
+                if (value.isNotBlank())
+                    values +=
+                        StatRow(
+                            v.optString("label", v.optString("displayName", v.optString("name"))),
+                            value,
+                        )
+            }
+        }
+        if (values.isNotEmpty()) {
+            teams += StatRow(name, "")
+            teams += values
+        }
+    }
+    for (team in box.rows("players")) {
+        val name = team.getJSONObject("team").optString("abbreviation")
+        for (group in team.rows("statistics")) {
+            val labels = group.optJSONArray("labels") ?: continue
+            val list =
+                group.rows("athletes").mapNotNull { person ->
+                    val stats = person.optJSONArray("stats") ?: return@mapNotNull null
+                    val athlete =
+                        person.optJSONObject("athlete")?.optString("displayName")
+                            ?: return@mapNotNull null
+                    val values =
+                        (0 until minOf(labels.length(), stats.length())).mapNotNull { i ->
+                            val value = stats.optString(i, "")
+                            if (value.isBlank()) null else labels.optString(i) + " " + value
+                        }
+                    if (values.isEmpty()) null else StatRow(athlete, values.joinToString("    "))
+                }
+            if (list.isNotEmpty()) {
+                players +=
+                    StatRow(
+                        name +
+                            "  " +
+                            group.optString(
+                                "text",
+                                group.optString("name", group.optString("type")),
+                            ),
+                        "",
+                    )
+                players += list
+            }
+        }
+    }
+    return GameStats(
+        score,
+        comp.status().optString("shortDetail"),
+        teams,
+        players,
+        comp.status().optString("state") == "post",
+    )
+}
+
+object SportsFeed {
+    fun read(league: String, id: String?): JSONObject {
+        val path =
+            (leagues +
+                    mapOf(
+                        "MLS" to "soccer/usa.1",
+                        "EPL" to "soccer/eng.1",
+                        "F1" to "racing/f1",
+                        "NASCAR" to "racing/nascar-premier",
+                        "UFC" to "mma/ufc",
+                    ))
+                .getValue(league)
+        require(id == null || id.matches(Regex("[0-9]+")))
+        val route = if (id == null) "scoreboard" else "summary?event=$id"
+        val conn =
+            URL("https://site.api.espn.com/apis/site/v2/sports/$path/$route").openConnection()
+                as HttpsURLConnection
+        try {
+            conn.connectTimeout = 8000
+            conn.readTimeout = 12000
+            conn.useCaches = false
+            return conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
+@Composable
+fun Main.StatsPanel(
+    mod: Modifier,
+    match: Match? = null,
+    close: () -> Unit = { statsOpen = false },
+) {
+    var league by remember { mutableStateOf(match?.league ?: p.text("league", "NFL")) }
+    var game by
+        remember(p.current.id) {
+            mutableStateOf<Game?>(match?.let { Game(it.eventId, it.name, it.detail, it.live) })
+        }
+    var options by remember(league) { mutableStateOf(emptyList<Game>()) }
+    var data by remember(league, game) { mutableStateOf<GameStats?>(null) }
+    var players by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    var updated by remember(game, league) { mutableStateOf("") }
+    LaunchedEffect(league, game, reload) {
+        val selected = game
+        val sport = league
+        while (isActive) {
+            if (!p.foreground) {
+                delay(2000)
+                continue
+            }
+            busy = true
+            try {
+                if (selected == null)
+                    options = withContext(Dispatchers.IO) { games(sportsReader(sport, null)) }
+                else
+                    data =
+                        withContext(Dispatchers.IO) { gameStats(sportsReader(sport, selected.id)) }
+                failed = false
+                updated = DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed = true
+            } finally {
+                busy = false
+            }
+            if (data?.final == true) break
+            delay(if (selected == null || failed) 60000 else 30000)
+        }
+    }
+    Column(
+        mod.background(card, round).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            T(
+                if (p.flag("hideScores")) game?.name ?: "Game stats"
+                else data?.score ?: "Game stats",
+                21,
+                true,
+                amber,
+                Modifier.weight(1f),
+            )
+            B("Close") { close() }
+        }
+        H {
+            if (game != null) {
+                B("Games") { game = null }
+                B("Team", !players) { players = false }
+                B("Players", players) { players = true }
+            } else
+                leagues.keys.forEach { l ->
+                    B(l, league == l) {
+                        league = l
+                        p.save("league", l)
+                    }
+                }
+        }
+        T(
+            if (failed) "Update failed · Last check $updated"
+            else if (busy && updated == "") "Checking scores…"
+            else (data?.state ?: "Choose a game") + " · ESPN $updated",
+            15,
+            false,
+            muted,
+        )
+        if (failed) B("Retry") { reload++ }
+        key(league, game, players) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (game == null) {
+                    if (options.isEmpty() && !busy && !failed)
+                        item { T("No games listed. Try another league.") }
+                    items(options) { g ->
+                        B(g.name + "  ·  " + g.status, g.live, Modifier.fillMaxWidth()) {
+                            game = g
+                            players = false
+                        }
+                    }
+                } else {
+                    val rows = if (players) data?.players else data?.teams
+                    if (rows.isNullOrEmpty() && !busy && !failed)
+                        item { T("Stats aren’t available for this game yet.") }
+                    items(rows.orEmpty()) { r ->
+                        if (r.values == "") T(r.title, 19, true, amber)
+                        else if (players)
+                            Column {
+                                T(r.title, 17, true)
+                                T(r.values, 15, false, muted, lines = 12)
+                                HorizontalDivider(color = line)
+                            }
+                        else
+                            Row {
+                                T(r.title, 16, false, cream, Modifier.weight(1f))
+                                T(r.values, 16, true, mint)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

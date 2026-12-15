@@ -1,0 +1,227 @@
+@file:Suppress("DEPRECATION")
+
+package tv.lantern
+
+import android.content.Context
+import androidx.compose.runtime.*
+import androidx.mediarouter.media.MediaRouter
+import com.google.android.gms.cast.*
+import com.google.android.gms.cast.framework.*
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
+import kotlinx.coroutines.*
+
+class CastOptionsProvider : OptionsProvider {
+    override fun getCastOptions(context: Context) =
+        CastOptions.Builder()
+            .setReceiverApplicationId(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)
+            .setResumeSavedSession(false)
+            .setStopReceiverApplicationWhenEndingSession(true)
+            .build()
+
+    override fun getAdditionalSessionProviders(context: Context): List<SessionProvider>? = null
+}
+
+interface TvRoute {
+    fun toggle()
+
+    fun seek(ms: Long)
+
+    fun poll()
+
+    fun back()
+}
+
+class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession> {
+    val cast = runCatching { CastContext.getSharedInstance(pb.ctx) }.getOrNull()
+    val manager = cast?.sessionManager
+    val router = MediaRouter.getInstance(pb.ctx)
+    var routes by mutableStateOf<List<MediaRouter.RouteInfo>>(emptyList())
+    var client: RemoteMediaClient? = null
+    var pending = false
+    var loaded = false
+    var returning = false
+    var timeout: Job? = null
+    private val scan =
+        object : MediaRouter.Callback() {
+            override fun onRouteAdded(r: MediaRouter, route: MediaRouter.RouteInfo) = refresh()
+
+            override fun onRouteChanged(r: MediaRouter, route: MediaRouter.RouteInfo) = refresh()
+
+            override fun onRouteRemoved(r: MediaRouter, route: MediaRouter.RouteInfo) = refresh()
+        }
+
+    init {
+        manager?.addSessionManagerListener(this, CastSession::class.java)
+        pb.remote = this
+    }
+
+    fun refresh() {
+        val selector = cast?.mergedSelector ?: return
+        routes =
+            router.routes
+                .filter { it.matchesSelector(selector) && it.isEnabled && !it.isDefault }
+                .sortedByDescending { it.name == pb.text("tv") }
+    }
+
+    fun scan(on: Boolean) {
+        if (on)
+            cast?.mergedSelector?.let {
+                router.addCallback(
+                    it,
+                    scan,
+                    MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY or
+                        MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN,
+                )
+                refresh()
+            }
+        else router.removeCallback(scan)
+    }
+
+    fun choose(route: MediaRouter.RouteInfo) {
+        if (pending || pb.destination.isNotEmpty() || pb.current.local) return
+        pending = true
+        pb.destination = "Connecting to ${route.name}"
+        timeout =
+            pb.scope.launch {
+                delay(18000)
+                if (!loaded) fail()
+            }
+        runCatching { route.select() }.onFailure { fail() }
+    }
+
+    override fun onSessionStarted(s: CastSession, id: String) {
+        if (!pending || returning) {
+            manager?.endCurrentSession(true)
+            return
+        }
+        val remote = s.remoteMediaClient ?: return fail()
+        val m = pb.current
+        val mime =
+            m.mime
+                ?: when (m.url.substringBefore('?').substringAfterLast('.').lowercase()) {
+                    "m3u8" -> "application/x-mpegURL"
+                    "mpd" -> "application/dash+xml"
+                    "ts" -> "video/mp2t"
+                    else -> "video/mp4"
+                }
+        pb.handOff()
+        client = remote
+        runCatching {
+                val media =
+                    MediaInfo.Builder(m.url)
+                        .setContentType(mime)
+                        .setStreamType(
+                            if (m.live) MediaInfo.STREAM_TYPE_LIVE
+                            else MediaInfo.STREAM_TYPE_BUFFERED
+                        )
+                        .build()
+                remote.load(media, true, if (m.live) 0 else pb.position).setResultCallback { r ->
+                    if (client === remote && !returning) {
+                        if (!r.status.isSuccess) fail()
+                        else {
+                            pending = false
+                            loaded = true
+                            timeout?.cancel()
+                            pb.destination = s.castDevice?.friendlyName ?: "TV"
+                            pb.save("tv", pb.destination)
+                        }
+                    }
+                }
+            }
+            .onFailure { fail() }
+    }
+
+    override fun toggle() {
+        client?.let { if (it.isPlaying) it.pause() else it.play() }
+    }
+
+    override fun seek(ms: Long) {
+        client?.seek(ms)
+    }
+
+    override fun poll() {
+        val r = client ?: return
+        if (!loaded || returning) return
+        pb.playing = r.isPlaying
+        if (!pb.current.live && r.streamDuration > 0) {
+            pb.length = r.streamDuration
+            pb.seekable = true
+            if (r.approximateStreamPosition > 0) pb.position = r.approximateStreamPosition
+        }
+        val status = r.mediaStatus ?: return
+        if (status.playerState == MediaStatus.PLAYER_STATE_IDLE)
+            when (status.idleReason) {
+                MediaStatus.IDLE_REASON_ERROR -> fail()
+                MediaStatus.IDLE_REASON_FINISHED -> {
+                    pb.ended()
+                    back()
+                }
+            }
+    }
+
+    fun fail() {
+        if (returning || pb.destination.isEmpty()) return
+        pb.notice = "TV connection failed. Returning to the tablet."
+        back()
+    }
+
+    override fun back() {
+        if (returning || pb.destination.isEmpty()) return
+        returning = true
+        pending = false
+        timeout?.cancel()
+        pb.destination = "Returning to tablet…"
+        val r = client
+        if (loaded && !pb.current.live && r != null && r.approximateStreamPosition > 0)
+            pb.position = r.approximateStreamPosition
+        timeout =
+            pb.scope.launch {
+                delay(5000)
+                if (returning) finish(true)
+            }
+        if (r == null) finish(false)
+        else
+            runCatching {
+                    r.stop().setResultCallback { if (returning) finish(!it.status.isSuccess) }
+                }
+                .onFailure { finish(true) }
+    }
+
+    private fun finish(uncertain: Boolean) {
+        if (pb.destination.isEmpty()) return
+        timeout?.cancel()
+        pending = false
+        returning = false
+        loaded = false
+        client = null
+        pb.destination = ""
+        manager?.endCurrentSession(true)
+        pb.returnToTablet(!uncertain)
+    }
+
+    fun close() {
+        scan(false)
+        manager?.removeSessionManagerListener(this, CastSession::class.java)
+        if (pb.destination.isNotEmpty()) manager?.endCurrentSession(true)
+    }
+
+    override fun onSessionEnded(s: CastSession, reason: Int) {
+        if (pb.destination.isNotEmpty()) finish(loaded && reason != 0)
+    }
+
+    override fun onSessionStartFailed(s: CastSession, reason: Int) = fail()
+
+    override fun onSessionResumeFailed(s: CastSession, reason: Int) = fail()
+
+    override fun onSessionSuspended(s: CastSession, reason: Int) = fail()
+
+    override fun onSessionResumed(s: CastSession, suspended: Boolean) {
+        if (pending) onSessionStarted(s, "")
+    }
+
+    override fun onSessionEnding(s: CastSession) {}
+
+    override fun onSessionResuming(s: CastSession, id: String) {}
+
+    override fun onSessionStarting(s: CastSession) {}
+}

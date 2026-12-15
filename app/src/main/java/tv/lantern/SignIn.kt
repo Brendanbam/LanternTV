@@ -1,0 +1,345 @@
+package tv.lantern
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.*
+import androidx.lifecycle.lifecycleScope
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.*
+
+const val LOGIN = "Xtream Codes"
+const val XGUIDE = "xtream"
+
+private fun problem(e: Throwable) =
+    when (e) {
+        is Rejected -> "Account not accepted. Check your login and subscription."
+        is NoUS -> "No US listings found. Check the provider’s country tags."
+        is SSLException -> "Secure connection failed. Check your provider’s HTTPS address and port."
+        is java.net.SocketTimeoutException -> "The server took too long. Try again."
+        is java.io.IOException -> "Can’t reach the provider. Check the address, port and Wi-Fi."
+        is java.security.GeneralSecurityException ->
+            "Couldn’t save securely. Try without Remember login."
+        else -> "Couldn’t read the response. Check that this is an Xtream Codes server."
+    }
+
+internal fun catalogProblem(error: Throwable): String =
+    when (error) {
+        is CatalogRequestException ->
+            error.cause?.let(::catalogProblem) ?: "The catalog request failed."
+        is Rejected -> "Your provider refused access to this section."
+        is ProviderHttp -> "Your provider returned HTTP ${error.status}."
+        is java.net.SocketTimeoutException -> "The catalog request timed out."
+        is org.json.JSONException -> "Your provider returned an unreadable catalog."
+        is java.net.UnknownHostException -> "Couldn’t find the provider. Check Wi-Fi and try again."
+        is java.net.ConnectException -> "Couldn’t connect to the provider. Try again."
+        is SSLException -> "The secure connection failed. Check the provider address."
+        is java.net.SocketException, is java.io.EOFException -> "The channel connection closed early. Try again."
+        is java.io.IOException -> "The download was interrupted. Try again."
+        else -> "The catalog response could not be processed."
+    }
+
+fun Main.refreshCatalog(kind: String, category: VodCategory? = selectedVodCategories[kind]) {
+    val api = provider ?: return
+    if (kind in sectionsLoading) return
+    if (connecting || refreshingCatalog != null) return
+    refreshingCatalog = kind
+    lifecycleScope.launch {
+        try {
+            val load =
+                boundedRead(120000) {
+                    api.loadCatalog(kind, categoryFirst = true, category = category)
+                }
+            if (provider !== api) return@launch
+            val previous = p.catalog.filter { it.show.isNotBlank() == (kind == "series") }
+            val other = p.catalog.filterNot { it.show.isNotBlank() == (kind == "series") }
+            val refreshed =
+                if (kind == "series") {
+                    val loadedEpisodes =
+                        previous.filter { it.seriesId.isEmpty() }.groupBy { it.show }
+                    load.items.flatMap { loadedEpisodes[it.show] ?: listOf(it) }
+                } else load.items
+            p.catalog =
+                other +
+                    if (load.partial)
+                        (refreshed + previous).distinctBy {
+                            if (kind == "series" && it.seriesId.isNotEmpty()) it.show else it.id
+                        }
+                    else refreshed
+            selectedVodCategories =
+                if (category == null) selectedVodCategories - kind
+                else selectedVodCategories + (kind to category)
+            if (category == null) vodCategories = vodCategories + (kind to load.categories)
+            vodLoads = vodLoads + (kind to load)
+            catalogErrors = catalogErrors - kind
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (provider === api) {
+                if (category == null && error is CatalogRequestException) {
+                    vodCategories = vodCategories + (kind to error.categories)
+                }
+                if (p.catalog.none { it.show.isNotBlank() == (kind == "series") }) {
+                    vodLoads = vodLoads + (kind to null)
+                }
+                val message = catalogProblem(error)
+                catalogErrors = catalogErrors + (kind to message)
+                p.notice = message
+            }
+        } finally {
+            refreshingCatalog = null
+        }
+    }
+}
+
+fun Main.connect(
+    account: Account?,
+    persist: Boolean,
+    onlyTest: Boolean = false,
+    restoreLogin: Boolean = false,
+    includeUntaggedVod: Boolean = p.flag("includeUntaggedVod"),
+) {
+    if (connecting || refreshingCatalog != null) return
+    if (importing || syncing || p.destination != "") {
+        loginStatus = "Wait for the current update to finish, then try again."
+        return
+    }
+    connecting = true
+    loginStatus = if (onlyTest) "Testing connection…" else "Checking account…"
+    lifecycleScope.launch {
+        try {
+            val api =
+                boundedRead(18000) {
+                    Xtream(account ?: Vault.read(applicationContext), includeUntaggedVod).apply {
+                        authenticate()
+                    }
+                }
+            if (onlyTest) {
+                loginStatus = "Connection successful. Tap Sign in to load your library."
+                return@launch
+            }
+            val sameAccount =
+                provider?.account?.let {
+                    it.key == api.account.key && it.password == api.account.password
+                } == true
+            val resumeView = restoreLogin || sameAccount
+            val prior = p.text("show")
+            val lastId = p.text("current")
+            val reopen = resumeView && p.flag("full")
+            withContext(Dispatchers.IO) {
+                if (!sameAccount) {
+                    GuideSync.activate(applicationContext, api.account, persist, restoreLogin)
+                } else if (persist != Vault.saved(applicationContext)) {
+                    Vault.write(applicationContext, api.account.takeIf { persist })
+                }
+            }
+            p.checkpoint()
+            p.release()
+            provider = api
+            sectionsLoading = emptySet()
+            vodLoads = emptyMap()
+            vodCategories = emptyMap()
+            selectedVodCategories = emptyMap()
+            catalogErrors = emptyMap()
+            p.save("includeUntaggedVod", includeUntaggedVod)
+            if (!sameAccount) {
+                channels = emptyList()
+                p.catalog = emptyList()
+            }
+            editing = null
+            detail = null
+            show = ""
+            season = p.text("season", "1").toIntOrNull() ?: 1
+            p.length = 0
+            p.position = 0
+            p.failed = false
+            p.finished = false
+            p.status = ""
+            p.current = channels.firstOrNull() ?: Demo.channels.first().copy(url = "")
+            page = if (resumeView) p.text("page", "4").toIntOrNull() ?: HOME_PAGE else HOME_PAGE
+            full = false
+            initialized = true
+            p.save("page", page.toString())
+            p.save("full", false)
+            sheet = ""
+            loginStatus = ""
+            connecting = false
+            loadSection(api, "live")
+            loadSection(api, "vod", lastId, prior, reopen, prioritizeLive = true)
+            loadSection(api, "series", lastId, prior, reopen, prioritizeLive = true)
+            if (restoreLogin && channels.isEmpty()) {
+                lifecycleScope.launch {
+                    val cached =
+                        withContext(Dispatchers.IO) {
+                            runCatching { LiveCache.read(applicationContext, api.account) }
+                                .getOrDefault(emptyList())
+                        }
+                    if (
+                        provider === api &&
+                            channels.isEmpty() &&
+                            cached.isNotEmpty() &&
+                            ("live" in sectionsLoading || "live" in catalogErrors)
+                    ) {
+                        channels = cached
+                        if (page == 0 && !full && p.foreground) liveChannel()
+                    }
+                }
+            }
+            if (!sameAccount) {
+                lastGuide = 0
+                programs = emptyMap()
+            }
+            if (persist) runCatching { GuideSync.schedule(applicationContext) }
+            lifecycleScope.launch {
+                if (restoreLogin && file("guide").exists()) {
+                    val cachedGuide =
+                        withContext(Dispatchers.IO) {
+                            runCatching { file("guide").inputStream().use { guide(it, clock) } }
+                                .getOrDefault(emptyMap())
+                        }
+                    if (provider === api) {
+                        programs = cachedGuide
+                        lastGuide = p.prefs.getLong("guideOK", 0)
+                    }
+                }
+                awaitLiveHeadStart(api)
+                if (provider === api) sync()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            loginStatus = problem(e)
+            if (initialized && sheet.isBlank()) p.notice = loginStatus
+            if (restoreLogin) {
+                initialized = true
+                page = 3
+                sheet = LOGIN
+            }
+        } finally {
+            connecting = false
+        }
+    }
+}
+
+fun Main.disconnect() {
+    if (connecting || p.destination != "") return
+    connecting = true
+    lifecycleScope.launch {
+        try {
+            withContext(Dispatchers.IO) {
+                provider?.account?.let { LiveCache.clear(applicationContext, it) }
+                GuideSync.disconnect(applicationContext)
+            }
+            sectionsLoading = emptySet()
+            p.release()
+            provider = null
+            programs = emptyMap()
+            lastGuide = 0
+            p.current = Demo.channels.first()
+            p.length = 0
+            p.position = 0
+            loginStatus = ""
+            detail = null
+            editing = null
+            sheet = ""
+            p.save("page", HOME_PAGE.toString())
+            p.save("full", false)
+            p.save("demoLive", true)
+            p.save("demoVod", true)
+            restore(true)
+        } catch (e: Exception) {
+            loginStatus = "Couldn’t remove the saved account."
+        } finally {
+            connecting = false
+        }
+    }
+}
+
+fun Main.openSeries(m: Item) {
+    fun display() {
+        show = m.show
+        season = upNext()?.season ?: m.season
+        p.save("show", show)
+        p.save("season", season.toString())
+    }
+    if (m.seriesId.isEmpty()) {
+        display()
+        return
+    }
+    val api = provider ?: return
+    if (loadingEpisodes) return
+    loadingEpisodes = true
+    lifecycleScope.launch {
+        try {
+            val items = withContext(Dispatchers.IO) { api.episodes(m) }
+            if (provider === api) {
+                p.catalog = p.catalog.filterNot { it.show == m.show } + items
+                if (page == 2 && !full) display()
+            }
+        } catch (e: Exception) {
+            p.notice = problem(e)
+        } finally {
+            loadingEpisodes = false
+        }
+    }
+}
+
+@Composable
+fun Main.Login() {
+    var host by remember { mutableStateOf("") }
+    var port by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var persist by remember { mutableStateOf(false) }
+    fun submit(test: Boolean) {
+        val a = runCatching { Account.parse(host, port, name, pass) }.getOrNull()
+        if (a == null) {
+            loginStatus =
+                "Enter an HTTP or HTTPS server address, optional port (1–65535), username and password."
+            return
+        }
+        connect(a, persist, test)
+    }
+    if (loginStatus.isNotBlank()) T(loginStatus, 16, true, amber)
+    if (connecting) return
+    if (provider != null || Vault.saved(this)) {
+        B("Refresh account") { connect(provider?.account, Vault.saved(this)) }
+        B("Sign out and forget login") { disconnect() }
+    }
+    T(
+        "Use the full server address from your subscription. Include http:// if your provider uses HTTP.",
+        15,
+        false,
+        muted,
+    )
+    @Composable
+    fun field(label: String, v: String, kind: KeyboardType, set: (String) -> Unit) {
+        OutlinedTextField(
+            v,
+            set,
+            Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text(label) },
+            keyboardOptions = KeyboardOptions(keyboardType = kind, autoCorrectEnabled = false),
+            visualTransformation =
+                if (kind == KeyboardType.Password) PasswordVisualTransformation()
+                else VisualTransformation.None,
+        )
+    }
+    field("Server address", host, KeyboardType.Uri) { host = it }
+    field("Port · optional", port, KeyboardType.Number) { port = it }
+    field("Username", name, KeyboardType.Ascii) { name = it }
+    field("Password", pass, KeyboardType.Password) { pass = it }
+    Setting("Remember login", checked = persist) { persist = !persist }
+    if (!persist)
+        T(
+            "Sign in again after the app closes. Background updates need a saved login.",
+            15,
+            false,
+            muted,
+        )
+    B("Test connection") { submit(true) }
+    B("Sign in", true) { submit(false) }
+}

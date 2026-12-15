@@ -1,0 +1,4 @@
+pluginManagement { repositories { google { content {includeGroupByRegex 'com[.]android.*';includeGroupByRegex 'androidx.*'; includeGroupByRegex 'com[.]google[.]testing.*'} }; mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositories { google { content {includeGroupByRegex 'com[.]android.*';includeGroupByRegex 'androidx.*'; includeGroupByRegex 'com[.]google[.]android.*'; includeGroupByRegex 'com[.]google[.]firebase.*';includeGroupByRegex 'com[.]google[.]gms.*';includeGroupByRegex 'com[.]google[.]play.*'} }; mavenCentral() } }
+rootProject.name='LanternTV'
+include ':app'
