@@ -45,12 +45,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Warm Cinema / Apple TV+ / Infuse-inspired Design Tokens
-val obsidian = Color(0xFF080A0F)
-val surfaceElevated = Color(0xFF121620)
-val glassSurface = Color(0xCC121620)
-val glassBorder = Color(0x0FFFFFFF) // subtle 6% hairline
-val glassLight = Color(0x12FFFFFF)
+// Concept #1: Apple TV+ Minimalist Glass Design Tokens
+val obsidian = Color(0xFF05070B)
+val surfaceElevated = Color(0xFF0E121B)
+val glassSurface = Color(0xD9101520)
+val glassPillBg = Color(0xCC161B26)
+val glassBorder = Color(0x18FFFFFF)
+val glassLight = Color(0x14FFFFFF)
+val activePillBg = Color(0xFFF8FAFC)
 val amberHighlight = Color(0xFFFFC15E)
 val textSecondary = Color(0xFF94A3B8)
 val textMuted = Color(0xFF64748B)
@@ -64,10 +66,10 @@ val amber = Color(0xFFF5A623)
 val cream = Color(0xFFF8FAFC)
 val mint = amberHighlight
 val muted = textSecondary
-val line = Color(0xFF1F2636)
+val line = Color(0xFF1A2030)
 
 val round = RoundedCornerShape(12.dp)
-val roundLg = RoundedCornerShape(16.dp)
+val roundLg = RoundedCornerShape(18.dp)
 val pill = RoundedCornerShape(999.dp)
 val gap = Arrangement.spacedBy(10.dp)
 
@@ -83,8 +85,7 @@ val palette =
     )
 
 /**
- * Whisper-subtle radial ambient glow behind the top canvas over deep obsidian.
- * Zero-cost when [enabled] is false.
+ * Whisper-subtle radial ambient glow behind the top canvas over pure obsidian #05070B.
  */
 @Composable
 fun AmbientLanternBackdrop(
@@ -108,12 +109,12 @@ fun AmbientLanternBackdrop(
                         Brush.radialGradient(
                             colors =
                                 listOf(
-                                    animatedAccent.copy(alpha = 0.08f),
-                                    animatedAccent.copy(alpha = 0.02f),
+                                    animatedAccent.copy(alpha = 0.05f),
+                                    animatedAccent.copy(alpha = 0.015f),
                                     Color.Transparent,
                                 ),
-                            center = Offset(size.width * 0.68f, size.height * 0.10f),
-                            radius = size.maxDimension * 0.62f,
+                            center = Offset(size.width * 0.58f, size.height * 0.08f),
+                            radius = size.maxDimension * 0.58f,
                         )
                 )
             }
@@ -122,8 +123,7 @@ fun AmbientLanternBackdrop(
 
 /**
  * Borderless-when-idle 10-foot focus modifier: scales to 1.04x with spring physics
- * and renders a crisp Lantern Amber ring only on focus (or a subtle hairline if
- * [showIdleBorder] is explicitly requested).
+ * and renders a crisp Lantern Amber ring only on focus.
  */
 fun Modifier.cinemaFocusable(
     shape: Shape = round,
@@ -142,11 +142,11 @@ fun Modifier.cinemaFocusable(
     val borderColor =
         when {
             focused -> amber
-            selected -> amber.copy(alpha = 0.50f)
+            selected -> Color(0x38FFFFFF)
             showIdleBorder -> glassBorder
             else -> Color.Transparent
         }
-    val borderWidth = if (focused) 2.5.dp else if (selected) 1.dp else if (showIdleBorder) 0.5.dp else 0.dp
+    val borderWidth = if (focused) 2.dp else if (selected || showIdleBorder) 0.75.dp else 0.dp
 
     this.graphicsLayer {
             scaleX = scale
@@ -180,7 +180,7 @@ fun Modifier.cinemaFocusable(
 }
 
 /**
- * Borderless tonal surface card with optional hairline border and D-pad focus halo.
+ * Frosted dark-glass tonal card with optional hairline border and D-pad focus halo.
  */
 @Composable
 fun GlassCard(
@@ -208,7 +208,7 @@ fun GlassCard(
                         )
                     } else {
                         Modifier.clip(shape).then(
-                            if (hairline) Modifier.border(0.5.dp, glassBorder, shape) else Modifier
+                            if (hairline) Modifier.border(0.75.dp, glassBorder, shape) else Modifier
                         )
                     }
                 ),
@@ -217,20 +217,28 @@ fun GlassCard(
 }
 
 /**
- * Sleek compact filter / action pill (36.dp height, borderless).
+ * Sleek compact filter / action pill (36.dp height).
+ * Concept #1: solid crisp white pill when selected (unless [accent] is true).
  */
 @Composable
 fun Chip(
     label: String,
     selected: Boolean = false,
+    accent: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val bg =
+        when {
+            selected && accent -> amber
+            selected -> activePillBg
+            else -> glassLight
+        }
     Box(
         modifier
             .defaultMinSize(minHeight = 36.dp)
             .cinemaFocusable(shape = pill, selected = selected, onClick = onClick)
-            .background(if (selected) amber else glassLight, pill)
+            .background(bg, pill)
             .padding(horizontal = 14.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -246,7 +254,7 @@ fun Chip(
 }
 
 /**
- * Sleek borderless search pill (44.dp height) replacing harsh Material OutlinedTextField boxes.
+ * Sleek borderless search pill (44.dp height).
  */
 @Composable
 fun CinemaSearchBar(
@@ -263,7 +271,7 @@ fun CinemaSearchBar(
             .background(glassLight)
             .then(
                 if (focused) Modifier.border(1.5.dp, amber.copy(alpha = 0.85f), pill)
-                else Modifier
+                else Modifier.border(0.75.dp, glassBorder, pill)
             )
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -304,13 +312,13 @@ fun CinemaSearchBar(
 }
 
 /**
- * Crisp custom Compose Canvas vector icons with 1.8.dp rounded strokes.
+ * Crisp custom Compose Canvas vector icons with rounded strokes.
  */
 @Composable
 fun CinemaIcon(
     name: String,
     tint: Color = cream,
-    size: Dp = 21.dp,
+    size: Dp = 20.dp,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier.size(size)) {
@@ -414,7 +422,6 @@ fun CinemaIcon(
                 drawLine(tint, Offset(w * 0.78f, h * 0.22f), Offset(w * 0.22f, h * 0.78f), strokeWidth = stroke.width * 1.15f, cap = StrokeCap.Round)
             }
             "sports" -> {
-                // Championship trophy cup
                 val cup = Path().apply {
                     moveTo(w * 0.28f, h * 0.18f)
                     lineTo(w * 0.72f, h * 0.18f)
@@ -423,10 +430,8 @@ fun CinemaIcon(
                     close()
                 }
                 drawPath(cup, tint, style = stroke)
-                // Handles
                 drawArc(tint, 90f, 180f, false, Offset(w * 0.14f, h * 0.20f), Size(w * 0.20f, h * 0.24f), style = stroke)
                 drawArc(tint, -90f, 180f, false, Offset(w * 0.66f, h * 0.20f), Size(w * 0.20f, h * 0.24f), style = stroke)
-                // Stem + base
                 drawLine(tint, Offset(w * 0.50f, h * 0.56f), Offset(w * 0.50f, h * 0.78f), strokeWidth = stroke.width, cap = StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.32f, h * 0.80f), Offset(w * 0.68f, h * 0.80f), strokeWidth = stroke.width, cap = StrokeCap.Round)
             }

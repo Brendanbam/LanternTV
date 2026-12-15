@@ -134,7 +134,8 @@ fun Main.Finder(close: () -> Unit) {
             GlassCard(
                 Modifier.fillMaxWidth().widthIn(max = 820.dp).fillMaxHeight(),
                 shape = roundLg,
-                backgroundColor = surfaceElevated,
+                backgroundColor = glassSurface,
+                hairline = true,
             ) {
                 Column(
                     Modifier.fillMaxSize().padding(20.dp),

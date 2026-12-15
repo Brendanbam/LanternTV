@@ -96,6 +96,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
         }
     val spot = gameSpot ?: specials.firstOrNull() ?: sports.firstOrNull()
     val columns = if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
+    val hPad = if (wide) 24.dp else 16.dp
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -105,7 +106,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
         if (savedOnly) {
             item {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().padding(start = hPad, end = hPad, top = if (wide) 74.dp else 0.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -118,7 +119,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
             }
             if (saved.isEmpty()) {
                 item {
-                    GlassCard(Modifier.fillMaxWidth().padding(24.dp)) {
+                    GlassCard(Modifier.fillMaxWidth().padding(horizontal = hPad).padding(24.dp)) {
                         T("Your list is empty", 20, true)
                         Spacer(Modifier.height(6.dp))
                         T("Open any movie or TV show and tap + My List to build your cinema queue.", 16, false, textSecondary)
@@ -129,7 +130,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
             } else {
                 items(saved.chunked(columns)) { chunk ->
                     Row(
-                        Modifier.padding(bottom = 8.dp),
+                        Modifier.padding(horizontal = hPad, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         chunk.forEach { item ->
@@ -161,15 +162,14 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
             return@LazyColumn
         }
 
-        // 1. Full-Bleed Hero Spotlight
+        // 1. Full-Bleed Edge-to-Edge Hero Spotlight
         item {
             if (spot != null) {
                 val chScrub = scrubbedChannel(spot.channel)
                 val (_, nextProg) = schedule(spot.channel)
                 Box(
                     Modifier.fillMaxWidth()
-                        .heightIn(min = 260.dp, max = 360.dp)
-                        .clip(roundLg)
+                        .heightIn(min = 320.dp, max = 420.dp)
                         .background(surfaceElevated)
                 ) {
                     BroadcastArt(spot, Modifier.matchParentSize())
@@ -185,14 +185,19 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                         Modifier.matchParentSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, obsidian.copy(alpha = 0.35f), obsidian.copy(alpha = 0.92f))
+                                    listOf(
+                                        obsidian.copy(alpha = 0.65f),
+                                        Color.Transparent,
+                                        obsidian.copy(alpha = 0.45f),
+                                        obsidian,
+                                    )
                                 )
                             )
                     )
                     Column(
                         Modifier.align(Alignment.BottomStart)
                             .fillMaxWidth(if (wide) 0.68f else 1f)
-                            .padding(if (wide) 28.dp else 20.dp),
+                            .padding(start = hPad, end = hPad, top = 74.dp, bottom = 26.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(
@@ -222,8 +227,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                 val ratingStr = formatRating(feature.rating)
                 Box(
                     Modifier.fillMaxWidth()
-                        .heightIn(min = 270.dp, max = 370.dp)
-                        .clip(roundLg)
+                        .heightIn(min = 320.dp, max = 420.dp)
                         .background(surfaceElevated)
                 ) {
                     Art(feature, Modifier.matchParentSize(), Alignment.CenterEnd)
@@ -239,14 +243,19 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                         Modifier.matchParentSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, obsidian.copy(alpha = 0.25f), obsidian.copy(alpha = 0.94f))
+                                    listOf(
+                                        obsidian.copy(alpha = 0.65f),
+                                        Color.Transparent,
+                                        obsidian.copy(alpha = 0.45f),
+                                        obsidian,
+                                    )
                                 )
                             )
                     )
                     Column(
                         Modifier.align(Alignment.BottomStart)
                             .fillMaxWidth(if (wide) 0.66f else 1f)
-                            .padding(if (wide) 28.dp else 20.dp),
+                            .padding(start = hPad, end = hPad, top = 74.dp, bottom = 26.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
@@ -301,7 +310,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
         // 2. Jump Back In Strip (Last Watched Live + In-Progress VOD)
         if (recent.isNotEmpty() || continuing.isNotEmpty()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -381,7 +390,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
         // 3. Live & Today's Featured Events (VMAs, Awards, Concerts, Specials)
         if (todayFeaturedEvents.isNotEmpty()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -468,36 +477,40 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
         }
 
         // 4. Live Scores & Instant Tune Ribbon
-        item { ScoreRow(board, now) }
+        item { Box(Modifier.padding(horizontal = hPad)) { ScoreRow(board, now) } }
 
         // 4. Recently Added Movies (2:3 Theatrical Posters)
         if (movies.isNotEmpty()) {
             item {
-                HomeShelf(
-                    if (movies.first().addedAt > 0) "Recently Added Movies" else "Browse Movies",
-                    movies,
-                    wide,
-                    action = ::openLibraryItem,
-                )
+                Box(Modifier.padding(horizontal = hPad)) {
+                    HomeShelf(
+                        if (movies.first().addedAt > 0) "Recently Added Movies" else "Browse Movies",
+                        movies,
+                        wide,
+                        action = ::openLibraryItem,
+                    )
+                }
             }
         }
 
         // 5. Recently Updated Shows (2:3 Theatrical Posters)
         if (shows.isNotEmpty()) {
             item {
-                HomeShelf(
-                    if (shows.first().addedAt > 0) "Recently Updated Shows" else "Browse TV Shows",
-                    shows,
-                    wide,
-                    action = ::openLibraryItem,
-                )
+                Box(Modifier.padding(horizontal = hPad)) {
+                    HomeShelf(
+                        if (shows.first().addedAt > 0) "Recently Updated Shows" else "Browse TV Shows",
+                        shows,
+                        wide,
+                        action = ::openLibraryItem,
+                    )
+                }
             }
         }
 
         // 6. Favorite Channels
         if (favorites.isNotEmpty()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     T("Favorite Channels", 22, true, cream)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(favorites, key = { it.id }) { channel ->
@@ -536,28 +549,30 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
         // 7. Live Sports & Events
         if (sports.isNotEmpty()) {
             item {
-                EventRow(
-                    "Trending Sports",
-                    remember(sports, board) {
-                        sports
-                            .distinctBy { it.program.name }
-                            .take(100)
-                            .sortedByDescending { a -> board.any { it.live && verified(it, a) } }
-                    },
-                )
+                Box(Modifier.padding(horizontal = hPad)) {
+                    EventRow(
+                        "Trending Sports",
+                        remember(sports, board) {
+                            sports
+                                .distinctBy { it.program.name }
+                                .take(100)
+                                .sortedByDescending { a -> board.any { it.live && verified(it, a) } }
+                        },
+                    )
+                }
             }
         }
-        if (specials.isNotEmpty()) item { EventRow("Trending Events", specials) }
-        if (later.isNotEmpty()) item { EventRow("Coming Up Today", later) }
+        if (specials.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Trending Events", specials) } }
+        if (later.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Coming Up Today", later) } }
         val tonight =
             later.filter {
                 java.time.Instant.ofEpochMilli(it.program.start)
                     .atZone(java.time.ZoneId.systemDefault())
                     .hour >= 18
             }
-        if (tonight.isNotEmpty() && tonight.size != later.size) item { EventRow("Tonight", tonight) }
-        if (now.isNotEmpty()) item { EventRow("Live Now", now) }
-        if (saved.isNotEmpty()) item { HomeShelf("My List", saved, wide, action = ::openLibraryItem) }
+        if (tonight.isNotEmpty() && tonight.size != later.size) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Tonight", tonight) } }
+        if (now.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Live Now", now) } }
+        if (saved.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { HomeShelf("My List", saved, wide, action = ::openLibraryItem) } }
     }
 }
 
