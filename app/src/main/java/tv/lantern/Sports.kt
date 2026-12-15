@@ -132,22 +132,19 @@ fun gameStats(root: JSONObject): GameStats {
 }
 
 object SportsFeed {
-    fun read(league: String, id: String?): JSONObject {
-        val path =
-            (leagues +
-                    mapOf(
-                        "MLS" to "soccer/usa.1",
-                        "EPL" to "soccer/eng.1",
-                        "F1" to "racing/f1",
-                        "NASCAR" to "racing/nascar-premier",
-                        "UFC" to "mma/ufc",
-                    ))
-                .getValue(league)
-        require(id == null || id.matches(Regex("[0-9]+")))
-        val route = if (id == null) "scoreboard" else "summary?event=$id"
-        val conn =
-            URL("https://site.api.espn.com/apis/site/v2/sports/$path/$route").openConnection()
-                as HttpsURLConnection
+    private fun pathFor(league: String): String =
+        (leagues +
+                mapOf(
+                    "MLS" to "soccer/usa.1",
+                    "EPL" to "soccer/eng.1",
+                    "F1" to "racing/f1",
+                    "NASCAR" to "racing/nascar-premier",
+                    "UFC" to "mma/ufc",
+                ))
+            .getValue(league)
+
+    private fun fetchJson(url: String): JSONObject {
+        val conn = URL(url).openConnection() as HttpsURLConnection
         try {
             conn.connectTimeout = 8000
             conn.readTimeout = 12000
@@ -156,6 +153,19 @@ object SportsFeed {
         } finally {
             conn.disconnect()
         }
+    }
+
+    fun read(league: String, id: String?): JSONObject {
+        val path = pathFor(league)
+        require(id == null || id.matches(Regex("[0-9]+")))
+        val route = if (id == null) "scoreboard" else "summary?event=$id"
+        return fetchJson("https://site.api.espn.com/apis/site/v2/sports/$path/$route")
+    }
+
+    fun readRange(league: String, startYmd: String, endYmd: String): JSONObject {
+        val path = pathFor(league)
+        require(startYmd.matches(Regex("[0-9]{8}")) && endYmd.matches(Regex("[0-9]{8}")))
+        return fetchJson("https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$startYmd-$endYmd")
     }
 }
 

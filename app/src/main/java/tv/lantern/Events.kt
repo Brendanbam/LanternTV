@@ -127,6 +127,55 @@ fun parseBoard(root: JSONObject, league: String, now: Long): List<Match> =
         )
     }
 
+fun parseSchedule(
+    root: JSONObject,
+    league: String,
+    fromDay: LocalDate,
+    toDay: LocalDate,
+): List<Match> =
+    root
+        .rows("events")
+        .mapNotNull { e ->
+            val c = e.rows("competitions").firstOrNull() ?: return@mapNotNull null
+            val st =
+                (e.optJSONObject("status") ?: c.optJSONObject("status"))?.optJSONObject("type")
+            val start =
+                runCatching { OffsetDateTime.parse(e.getString("date")).toInstant().toEpochMilli() }
+                    .getOrNull() ?: return@mapNotNull null
+            val eventDay = Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault()).toLocalDate()
+            if (eventDay < fromDay || eventDay > toDay) return@mapNotNull null
+            val state = st?.optString("state")?.ifBlank { "pre" } ?: "pre"
+            val sides =
+                c.rows("competitors").mapNotNull side@{ row ->
+                    val team = row.optJSONObject("team") ?: return@side null
+                    Side(
+                        team.optString("displayName"),
+                        team.optString("abbreviation"),
+                        team.optString("logo"),
+                        "",
+                    )
+                }
+            val tv =
+                c.rows("broadcasts").flatMap { b ->
+                    val names = b.optJSONArray("names")
+                    List(names?.length() ?: 0) { names!!.optString(it) }
+                } +
+                    c.rows("geoBroadcasts").mapNotNull {
+                        it.optJSONObject("media")?.optString("shortName")
+                    }
+            Match(
+                league = league,
+                name = e.optString("name"),
+                sides = sides,
+                state = state,
+                detail = localTime(start),
+                start = start,
+                networks = tv.filter { it.isNotBlank() }.distinct(),
+                eventId = e.optString("id").takeIf { it.toLongOrNull() != null }.orEmpty(),
+            )
+        }
+        .sortedBy { it.start }
+
 private val punctuation = Regex("[^a-z0-9]+")
 
 private fun words(s: String) = " " + s.lowercase().replace(punctuation, " ").trim() + " "

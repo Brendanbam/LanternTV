@@ -15,12 +15,252 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+
+@Composable
+private fun Main.weeklySchedule(demo: Boolean): Pair<List<Match>, Boolean> {
+    val zone = ZoneId.systemDefault()
+    val today = remember(clock / 60000) { Instant.ofEpochMilli(clock).atZone(zone).toLocalDate() }
+    val tomorrow = remember(today) { today.plusDays(1) }
+    val endDay = remember(today) { tomorrow.plusDays(5) }
+
+    if (demo) {
+        val sample =
+            remember(today) {
+                fun at(dayOffset: Long, hour: Int, min: Int) =
+                    today.plusDays(dayOffset).atTime(hour, min).atZone(zone).toInstant().toEpochMilli()
+                listOf(
+                    Match("NBA", "Celtics at Knicks", listOf(Side("Boston Celtics", "BOS"), Side("New York Knicks", "NYK")), "pre", "7:30 PM", at(1, 19, 30), listOf("ESPN")),
+                    Match("NHL", "Bruins at Rangers", listOf(Side("Boston Bruins", "BOS"), Side("New York Rangers", "NYR")), "pre", "7:00 PM", at(1, 19, 0), listOf("TNT")),
+                    Match("NFL", "Chiefs at Bills", listOf(Side("Kansas City Chiefs", "KC"), Side("Buffalo Bills", "BUF")), "pre", "8:15 PM", at(2, 20, 15), listOf("NBC")),
+                    Match("NBA", "Lakers at Nuggets", listOf(Side("Los Angeles Lakers", "LAL"), Side("Denver Nuggets", "DEN")), "pre", "10:00 PM", at(3, 22, 0), listOf("TNT")),
+                    Match("EPL", "Arsenal vs Liverpool", listOf(Side("Arsenal", "ARS"), Side("Liverpool", "LIV")), "pre", "11:30 AM", at(4, 11, 30), listOf("NBC")),
+                    Match("NFL", "49ers at Lions", listOf(Side("San Francisco 49ers", "SF"), Side("Detroit Lions", "DET")), "pre", "4:25 PM", at(5, 16, 25), listOf("FOX")),
+                    Match("NBA", "Bucks at 76ers", listOf(Side("Milwaukee Bucks", "MIL"), Side("Philadelphia 76ers", "PHI")), "pre", "6:00 PM", at(6, 18, 0), listOf("ABC")),
+                )
+            }
+        return sample to false
+    }
+
+    var schedule by remember { mutableStateOf<List<Match>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(today) {
+        loading = true
+        val fmt = DateTimeFormatter.BASIC_ISO_DATE
+        val startYmd = tomorrow.format(fmt)
+        val endYmd = endDay.format(fmt)
+        val paths = leagues.keys + listOf("MLS", "EPL", "UFC", "F1", "NASCAR")
+        val limit = Semaphore(3)
+        val all = mutableMapOf<String, List<Match>>()
+        coroutineScope {
+            paths
+                .map { l ->
+                    launch {
+                        limit.acquire()
+                        try {
+                            val parsed =
+                                withContext(Dispatchers.IO) {
+                                    parseSchedule(
+                                        SportsFeed.readRange(l, startYmd, endYmd),
+                                        l,
+                                        tomorrow,
+                                        endDay,
+                                    )
+                                }
+                            all[l] = parsed
+                            schedule = all.values.flatten().sortedBy { it.start }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Ignore individual unavailable leagues so others still show
+                        } finally {
+                            limit.release()
+                        }
+                    }
+                }
+                .joinAll()
+        }
+        loading = false
+    }
+    return schedule to loading
+}
+
+@Composable
+private fun Main.WeeklyScheduleSection(matches: List<Match>, loading: Boolean) {
+    val zone = ZoneId.systemDefault()
+    val today = remember(clock / 60000) { Instant.ofEpochMilli(clock).atZone(zone).toLocalDate() }
+    val days = remember(today) { (1L..6L).map { today.plusDays(it) } }
+    var selectedDayIndex by remember { mutableIntStateOf(0) }
+    var selectedLeague by remember(selectedDayIndex) { mutableStateOf("All") }
+    var teamPickerMatch by remember { mutableStateOf<Match?>(null) }
+
+    teamPickerMatch?.let { m ->
+        Dialog(onDismissRequest = { teamPickerMatch = null }) {
+            GlassCard(Modifier.fillMaxWidth(), shape = roundLg, backgroundColor = surfaceElevated) {
+                Column(Modifier.padding(18.dp), verticalArrangement = gap) {
+                    T(m.name, 20, true)
+                    m.sides.forEach { s ->
+                        val key = "team:" + s.name
+                        B((if (p.flag(key)) "★ " else "☆ ") + s.name, p.flag(key), Modifier.fillMaxWidth()) {
+                            p.save(key, !p.flag(key))
+                        }
+                    }
+                    B("Done", true, Modifier.fillMaxWidth()) { teamPickerMatch = null }
+                }
+            }
+        }
+    }
+
+    val selectedDay = days.getOrElse(selectedDayIndex) { days.first() }
+    val dayMatches =
+        remember(matches, selectedDay) {
+            matches.filter {
+                Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() == selectedDay
+            }
+        }
+    val filtered =
+        remember(dayMatches, selectedLeague, p.revision) {
+            dayMatches
+                .filter { m ->
+                    when (selectedLeague) {
+                        "All" -> true
+                        "My teams" -> m.sides.any { p.flag("team:" + it.name) }
+                        else -> m.league == selectedLeague
+                    }
+                }
+                .sortedWith(
+                    compareByDescending<Match> { m -> m.sides.any { p.flag("team:" + it.name) } }
+                        .thenBy { it.start }
+                )
+        }
+
+    val dayFmt = remember { DateTimeFormatter.ofPattern("EEE, MMM d") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                T("This Week's Schedule", 20, true, cream)
+                T("Next 6 days", 13, false, textMuted)
+            }
+        }
+
+        // Day Selector Chips
+        H {
+            days.forEachIndexed { idx, day ->
+                val label = if (idx == 0) "Tomorrow" else day.format(dayFmt)
+                Chip(label, selectedDayIndex == idx) { selectedDayIndex = idx }
+            }
+        }
+
+        // League Filter Chips for Selected Day
+        if (dayMatches.isNotEmpty()) {
+            H {
+                (listOf("All", "My teams") + dayMatches.map { it.league }.distinct().sorted())
+                    .forEach { l -> Chip(l, selectedLeague == l) { selectedLeague = l } }
+            }
+        }
+
+        if (loading && matches.isEmpty()) {
+            Skeleton()
+        } else if (filtered.isEmpty()) {
+            GlassCard(Modifier.fillMaxWidth(), shape = round, hairline = true) {
+                T(
+                    if (selectedLeague == "My teams") "No favorite-team games scheduled on this day."
+                    else "No games scheduled for ${if (selectedDayIndex == 0) "Tomorrow" else selectedDay.format(dayFmt)}.",
+                    15,
+                    false,
+                    textSecondary,
+                    Modifier.padding(18.dp),
+                )
+            }
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(filtered, key = { "${it.league}-${it.name}-${it.start}" }) { m ->
+                    val net = m.networks.joinToString(" / ")
+                    val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
+                    GlassCard(
+                        modifier = Modifier.width(310.dp),
+                        shape = roundLg,
+                        hairline = true,
+                        onClick = { remind(m.name, net.ifBlank { m.league }, m.start, m.start + 10800000) },
+                    ) {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                T("${m.league} · ${m.detail}", 13, true, amberHighlight, lines = 1)
+                                if (m.sides.isNotEmpty()) {
+                                    Box(
+                                        Modifier.cinemaFocusable(shape = pill, onClick = { teamPickerMatch = m })
+                                            .background(if (isFavTeam) amber.copy(alpha = 0.16f) else glassLight, pill)
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    ) {
+                                        T(
+                                            if (isFavTeam) "★ Teams" else "☆ Teams",
+                                            12,
+                                            true,
+                                            if (isFavTeam) amber else textSecondary,
+                                            lines = 1,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (m.sides.isEmpty()) {
+                                T(m.name, 16, true, cream, lines = 2)
+                            } else {
+                                m.sides.take(2).forEach { s ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Logo(s.logo, 26)
+                                        T(s.name, 15, true, cream, Modifier.weight(1f), lines = 1)
+                                    }
+                                }
+                            }
+
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                T(net.ifBlank { "TV TBD" }, 13, false, textSecondary, Modifier.weight(1f), lines = 1)
+                                Chip("Remind me") {
+                                    remind(m.name, net.ifBlank { m.league }, m.start, m.start + 10800000)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun Main.OpenSports(wide: Boolean) {
+    val demo = channels.firstOrNull()?.local == true
     val board = scoreFeed()
+    val (weekGames, weekLoading) = weeklySchedule(demo)
     val listings by
         produceState(emptyList<Airing>(), channels, programs, clock / 60000) {
             val list = channels
@@ -140,6 +380,9 @@ fun Main.OpenSports(wide: Boolean) {
 
         // ESPN Live Scores & Instant Tune
         item { ScoreRow(board, now) }
+
+        // 7-Day Weekly Schedule (Tomorrow through +6 days)
+        item { WeeklyScheduleSection(weekGames, weekLoading) }
 
         // Live Sports Channels On Now
         if (sportsChannels.isNotEmpty()) {

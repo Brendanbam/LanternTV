@@ -65,4 +65,28 @@ https://example.invalid/abc
         assertEquals("Sports", c.genre)
         assertEquals("https://example.invalid/image", c.artworkUrl)
     }
+
+    @Test
+    fun weeklyScheduleParsing() {
+        val zone = java.time.ZoneId.systemDefault()
+        val from = java.time.LocalDate.of(2026, 12, 15)
+        val to = java.time.LocalDate.of(2026, 12, 20)
+        fun iso(d: java.time.LocalDate, h: Int) =
+            d.atTime(h, 0).atZone(zone).toOffsetDateTime().toString()
+
+        val root =
+            JSONObject(
+                """{"events":[
+                    {"id":"10","date":"${iso(from.minusDays(1), 19)}","name":"Yesterday Game","competitions":[{"broadcasts":[{"names":["CBS"]}],"competitors":[{"team":{"displayName":"A"}},{"team":{"displayName":"B"}}]}]},
+                    {"id":"11","date":"${iso(from, 20)}","name":"Tomorrow Game","competitions":[{"broadcasts":[{"names":["ESPN"]}],"competitors":[{"team":{"displayName":"Celtics","abbreviation":"BOS"}},{"team":{"displayName":"Knicks","abbreviation":"NYK"}}]}]},
+                    {"id":"12","date":"${iso(from.plusDays(3), 18)}","name":"Midweek Game","competitions":[{"broadcasts":[{"names":["TNT"]}],"competitors":[{"team":{"displayName":"Lakers","abbreviation":"LAL"}},{"team":{"displayName":"Heat","abbreviation":"MIA"}}]}]},
+                    {"id":"13","date":"${iso(to.plusDays(1), 19)}","name":"Too Far Game","competitions":[{"broadcasts":[{"names":["FOX"]}],"competitors":[{"team":{"displayName":"X"}},{"team":{"displayName":"Y"}}]}]}
+                ]}"""
+            )
+        val list = parseSchedule(root, "NBA", from, to)
+        assertEquals(2, list.size)
+        assertEquals(listOf("Tomorrow Game", "Midweek Game"), list.map { it.name })
+        assertEquals(listOf("ESPN"), list.first().networks)
+        assertEquals("BOS", list.first().sides.first().short)
+    }
 }
