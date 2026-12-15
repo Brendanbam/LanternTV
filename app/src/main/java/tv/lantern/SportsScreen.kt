@@ -23,15 +23,16 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 
 @Composable
-private fun Main.weeklySchedule(demo: Boolean): Pair<List<Match>, Boolean> {
+private fun Main.weeklyScheduleForDay(
+    selectedDay: LocalDate,
+    demo: Boolean,
+): Pair<List<Match>, Boolean> {
     val zone = ZoneId.systemDefault()
     val today = remember(clock / 60000) { Instant.ofEpochMilli(clock).atZone(zone).toLocalDate() }
-    val tomorrow = remember(today) { today.plusDays(1) }
-    val endDay = remember(today) { tomorrow.plusDays(5) }
 
     if (demo) {
         val sample =
-            remember(today) {
+            remember(today, selectedDay) {
                 fun at(dayOffset: Long, hour: Int, min: Int) =
                     today.plusDays(dayOffset).atTime(hour, min).atZone(zone).toInstant().toEpochMilli()
                 listOf(
@@ -42,22 +43,21 @@ private fun Main.weeklySchedule(demo: Boolean): Pair<List<Match>, Boolean> {
                     Match("EPL", "Arsenal vs Liverpool", listOf(Side("Arsenal", "ARS"), Side("Liverpool", "LIV")), "pre", "11:30 AM", at(4, 11, 30), listOf("NBC")),
                     Match("NFL", "49ers at Lions", listOf(Side("San Francisco 49ers", "SF"), Side("Detroit Lions", "DET")), "pre", "4:25 PM", at(5, 16, 25), listOf("FOX")),
                     Match("NBA", "Bucks at 76ers", listOf(Side("Milwaukee Bucks", "MIL"), Side("Philadelphia 76ers", "PHI")), "pre", "6:00 PM", at(6, 18, 0), listOf("ABC")),
-                )
+                ).filter { Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() == selectedDay }
             }
         return sample to false
     }
 
-    var schedule by remember { mutableStateOf<List<Match>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    val cache = remember { mutableStateMapOf<LocalDate, List<Match>>() }
+    var loadingDay by remember { mutableStateOf<LocalDate?>(null) }
 
-    LaunchedEffect(today) {
-        loading = true
-        val fmt = DateTimeFormatter.BASIC_ISO_DATE
-        val startYmd = tomorrow.format(fmt)
-        val endYmd = endDay.format(fmt)
+    LaunchedEffect(selectedDay) {
+        if (selectedDay in cache) return@LaunchedEffect
+        loadingDay = selectedDay
+        val ymd = selectedDay.format(DateTimeFormatter.BASIC_ISO_DATE)
         val paths = leagues.keys + listOf("MLS", "EPL", "UFC", "F1", "NASCAR")
-        val limit = Semaphore(3)
-        val all = mutableMapOf<String, List<Match>>()
+        val limit = Semaphore(4)
+        val perLeague = mutableMapOf<String, List<Match>>()
         coroutineScope {
             paths
                 .map { l ->
@@ -66,15 +66,10 @@ private fun Main.weeklySchedule(demo: Boolean): Pair<List<Match>, Boolean> {
                         try {
                             val parsed =
                                 withContext(Dispatchers.IO) {
-                                    parseSchedule(
-                                        SportsFeed.readRange(l, startYmd, endYmd),
-                                        l,
-                                        tomorrow,
-                                        endDay,
-                                    )
+                                    parseSchedule(SportsFeed.readDate(l, ymd), l)
                                 }
-                            all[l] = parsed
-                            schedule = all.values.flatten().sortedBy { it.start }
+                            perLeague[l] = parsed
+                            cache[selectedDay] = perLeague.values.flatten().sortedBy { it.start }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -86,19 +81,26 @@ private fun Main.weeklySchedule(demo: Boolean): Pair<List<Match>, Boolean> {
                 }
                 .joinAll()
         }
-        loading = false
+        if (selectedDay !in cache) cache[selectedDay] = emptyList()
+        if (loadingDay == selectedDay) loadingDay = null
     }
-    return schedule to loading
+
+    val list = cache[selectedDay].orEmpty()
+    val isLoading = loadingDay == selectedDay || selectedDay !in cache
+    return list to isLoading
 }
 
 @Composable
-private fun Main.WeeklyScheduleSection(matches: List<Match>, loading: Boolean) {
+private fun Main.WeeklyScheduleSection(demo: Boolean) {
     val zone = ZoneId.systemDefault()
     val today = remember(clock / 60000) { Instant.ofEpochMilli(clock).atZone(zone).toLocalDate() }
     val days = remember(today) { (1L..6L).map { today.plusDays(it) } }
     var selectedDayIndex by remember { mutableIntStateOf(0) }
     var selectedLeague by remember(selectedDayIndex) { mutableStateOf("All") }
     var teamPickerMatch by remember { mutableStateOf<Match?>(null) }
+
+    val selectedDay = days.getOrElse(selectedDayIndex) { days.first() }
+    val (dayMatches, loading) = weeklyScheduleForDay(selectedDay, demo)
 
     teamPickerMatch?.let { m ->
         Dialog(onDismissRequest = { teamPickerMatch = null }) {
@@ -117,13 +119,6 @@ private fun Main.WeeklyScheduleSection(matches: List<Match>, loading: Boolean) {
         }
     }
 
-    val selectedDay = days.getOrElse(selectedDayIndex) { days.first() }
-    val dayMatches =
-        remember(matches, selectedDay) {
-            matches.filter {
-                Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() == selectedDay
-            }
-        }
     val filtered =
         remember(dayMatches, selectedLeague, p.revision) {
             dayMatches
@@ -173,7 +168,7 @@ private fun Main.WeeklyScheduleSection(matches: List<Match>, loading: Boolean) {
             }
         }
 
-        if (loading && matches.isEmpty()) {
+        if (loading && dayMatches.isEmpty()) {
             Skeleton()
         } else if (filtered.isEmpty()) {
             GlassCard(Modifier.fillMaxWidth(), shape = round, hairline = true) {
@@ -260,7 +255,6 @@ private fun Main.WeeklyScheduleSection(matches: List<Match>, loading: Boolean) {
 fun Main.OpenSports(wide: Boolean) {
     val demo = channels.firstOrNull()?.local == true
     val board = scoreFeed()
-    val (weekGames, weekLoading) = weeklySchedule(demo)
     val listings by
         produceState(emptyList<Airing>(), channels, programs, clock / 60000) {
             val list = channels
@@ -382,7 +376,7 @@ fun Main.OpenSports(wide: Boolean) {
         item { ScoreRow(board, now) }
 
         // 7-Day Weekly Schedule (Tomorrow through +6 days)
-        item { WeeklyScheduleSection(weekGames, weekLoading) }
+        item { WeeklyScheduleSection(demo) }
 
         // Live Sports Channels On Now
         if (sportsChannels.isNotEmpty()) {

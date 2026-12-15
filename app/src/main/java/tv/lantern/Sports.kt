@@ -162,10 +162,10 @@ object SportsFeed {
         return fetchJson("https://site.api.espn.com/apis/site/v2/sports/$path/$route")
     }
 
-    fun readRange(league: String, startYmd: String, endYmd: String): JSONObject {
+    fun readDate(league: String, ymd: String): JSONObject {
         val path = pathFor(league)
-        require(startYmd.matches(Regex("[0-9]{8}")) && endYmd.matches(Regex("[0-9]{8}")))
-        return fetchJson("https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$startYmd-$endYmd")
+        require(ymd.matches(Regex("[0-9]{8}")))
+        return fetchJson("https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$ymd")
     }
 }
 

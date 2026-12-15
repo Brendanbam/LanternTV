@@ -130,8 +130,8 @@ fun parseBoard(root: JSONObject, league: String, now: Long): List<Match> =
 fun parseSchedule(
     root: JSONObject,
     league: String,
-    fromDay: LocalDate,
-    toDay: LocalDate,
+    fromDay: LocalDate? = null,
+    toDay: LocalDate? = null,
 ): List<Match> =
     root
         .rows("events")
@@ -142,8 +142,10 @@ fun parseSchedule(
             val start =
                 runCatching { OffsetDateTime.parse(e.getString("date")).toInstant().toEpochMilli() }
                     .getOrNull() ?: return@mapNotNull null
-            val eventDay = Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault()).toLocalDate()
-            if (eventDay < fromDay || eventDay > toDay) return@mapNotNull null
+            if (fromDay != null && toDay != null) {
+                val eventDay = Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault()).toLocalDate()
+                if (eventDay < fromDay || eventDay > toDay) return@mapNotNull null
+            }
             val state = st?.optString("state")?.ifBlank { "pre" } ?: "pre"
             val sides =
                 c.rows("competitors").mapNotNull side@{ row ->
