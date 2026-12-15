@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,7 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -25,40 +26,48 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Warm Cinema / Ambient Lantern Light Design Tokens
-val obsidian = Color(0xFF0B0D12)
-val surfaceElevated = Color(0xFF141822)
-val glassSurface = Color(0xC7141822) // rgba(20, 24, 34, 0.78)
-val glassBorder = Color(0x18FFFFFF)
-val glassLight = Color(0x0EFFFFFF)
-val amberHighlight = Color(0xFFFFB84D)
+// Warm Cinema / Apple TV+ / Infuse-inspired Design Tokens
+val obsidian = Color(0xFF080A0F)
+val surfaceElevated = Color(0xFF121620)
+val glassSurface = Color(0xCC121620)
+val glassBorder = Color(0x0FFFFFFF) // subtle 6% hairline
+val glassLight = Color(0x12FFFFFF)
+val amberHighlight = Color(0xFFFFC15E)
 val textSecondary = Color(0xFF94A3B8)
 val textMuted = Color(0xFF64748B)
 val liveRed = Color(0xFFEF4444)
 val emeraldLive = Color(0xFF34D399)
 
-// Backward-compatible aliases for existing Lantern TV composables
+// Backward-compatible aliases
 val navy = obsidian
 val card = surfaceElevated
 val amber = Color(0xFFF5A623)
 val cream = Color(0xFFF8FAFC)
 val mint = amberHighlight
 val muted = textSecondary
-val line = Color(0xFF262D3D)
+val line = Color(0xFF1F2636)
 
-val round = RoundedCornerShape(14.dp)
-val roundLg = RoundedCornerShape(20.dp)
+val round = RoundedCornerShape(12.dp)
+val roundLg = RoundedCornerShape(16.dp)
 val pill = RoundedCornerShape(999.dp)
 val gap = Arrangement.spacedBy(10.dp)
 
@@ -74,8 +83,8 @@ val palette =
     )
 
 /**
- * Soft radial ambient glow behind the top canvas that crossfades to match the
- * currently focused or featured artwork. Zero-cost when [enabled] is false.
+ * Whisper-subtle radial ambient glow behind the top canvas over deep obsidian.
+ * Zero-cost when [enabled] is false.
  */
 @Composable
 fun AmbientLanternBackdrop(
@@ -99,24 +108,12 @@ fun AmbientLanternBackdrop(
                         Brush.radialGradient(
                             colors =
                                 listOf(
-                                    animatedAccent.copy(alpha = 0.22f),
                                     animatedAccent.copy(alpha = 0.08f),
+                                    animatedAccent.copy(alpha = 0.02f),
                                     Color.Transparent,
                                 ),
-                            center = Offset(size.width * 0.65f, size.height * 0.14f),
-                            radius = size.maxDimension * 0.68f,
-                        )
-                )
-                drawRect(
-                    brush =
-                        Brush.radialGradient(
-                            colors =
-                                listOf(
-                                    Color(0xFFB45309).copy(alpha = 0.12f),
-                                    Color.Transparent,
-                                ),
-                            center = Offset(size.width * 0.18f, size.height * 0.36f),
-                            radius = size.maxDimension * 0.52f,
+                            center = Offset(size.width * 0.68f, size.height * 0.10f),
+                            radius = size.maxDimension * 0.62f,
                         )
                 )
             }
@@ -124,12 +121,14 @@ fun AmbientLanternBackdrop(
 }
 
 /**
- * Signature 10-foot focus halo: scales to 1.04x with spring physics and renders
- * a crisp Lantern Amber border + outer glow while remaining cleanly tappable.
+ * Borderless-when-idle 10-foot focus modifier: scales to 1.04x with spring physics
+ * and renders a crisp Lantern Amber ring only on focus (or a subtle hairline if
+ * [showIdleBorder] is explicitly requested).
  */
 fun Modifier.cinemaFocusable(
     shape: Shape = round,
     selected: Boolean = false,
+    showIdleBorder: Boolean = false,
     onFocused: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ): Modifier = composed {
@@ -143,10 +142,11 @@ fun Modifier.cinemaFocusable(
     val borderColor =
         when {
             focused -> amber
-            selected -> amber.copy(alpha = 0.72f)
-            else -> glassBorder
+            selected -> amber.copy(alpha = 0.50f)
+            showIdleBorder -> glassBorder
+            else -> Color.Transparent
         }
-    val borderWidth = if (focused) 2.5.dp else if (selected) 1.5.dp else 1.dp
+    val borderWidth = if (focused) 2.5.dp else if (selected) 1.dp else if (showIdleBorder) 0.5.dp else 0.dp
 
     this.graphicsLayer {
             scaleX = scale
@@ -163,7 +163,7 @@ fun Modifier.cinemaFocusable(
             } else Modifier
         )
         .clip(shape)
-        .border(borderWidth, borderColor, shape)
+        .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)
         .onFocusChanged {
             focused = it.isFocused
             if (it.isFocused) onFocused?.invoke()
@@ -180,14 +180,15 @@ fun Modifier.cinemaFocusable(
 }
 
 /**
- * Elevated frosted-glass card surface with optional click & D-pad focus halo.
+ * Borderless tonal surface card with optional hairline border and D-pad focus halo.
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     shape: Shape = roundLg,
     selected: Boolean = false,
-    backgroundColor: Color = glassSurface,
+    backgroundColor: Color = surfaceElevated,
+    hairline: Boolean = false,
     onFocused: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -201,11 +202,14 @@ fun GlassCard(
                         Modifier.cinemaFocusable(
                             shape = shape,
                             selected = selected,
+                            showIdleBorder = hairline,
                             onFocused = onFocused,
                             onClick = onClick,
                         )
                     } else {
-                        Modifier.clip(shape).border(1.dp, glassBorder, shape)
+                        Modifier.clip(shape).then(
+                            if (hairline) Modifier.border(0.5.dp, glassBorder, shape) else Modifier
+                        )
                     }
                 ),
         content = content,
@@ -213,7 +217,200 @@ fun GlassCard(
 }
 
 /**
- * Crisp micro-badge for quality/region/status tags (e.g., 4K, UHD, US, MULTI SUB, LIVE).
+ * Sleek compact filter / action pill (36.dp height, borderless).
+ */
+@Composable
+fun Chip(
+    label: String,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .cinemaFocusable(shape = pill, selected = selected, onClick = onClick)
+            .background(if (selected) amber else glassLight, pill)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) obsidian else cream,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Sleek borderless search pill (44.dp height) replacing harsh Material OutlinedTextField boxes.
+ */
+@Composable
+fun CinemaSearchBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier
+            .height(44.dp)
+            .clip(pill)
+            .background(glassLight)
+            .then(
+                if (focused) Modifier.border(1.5.dp, amber.copy(alpha = 0.85f), pill)
+                else Modifier
+            )
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        CinemaIcon("search", tint = if (focused) amber else textSecondary, size = 18.dp)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = textMuted,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(color = cream, fontSize = 15.sp, fontWeight = FontWeight.Normal),
+                cursorBrush = SolidColor(amber),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+            )
+        }
+        if (value.isNotEmpty()) {
+            Box(
+                Modifier.size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x22FFFFFF))
+                    .clickable { onValueChange("") },
+                contentAlignment = Alignment.Center,
+            ) {
+                CinemaIcon("close", tint = cream, size = 12.dp)
+            }
+        }
+    }
+}
+
+/**
+ * Crisp custom Compose Canvas vector icons with 1.8.dp rounded strokes.
+ */
+@Composable
+fun CinemaIcon(
+    name: String,
+    tint: Color = cream,
+    size: Dp = 21.dp,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = w * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        when (name) {
+            "search" -> {
+                drawCircle(tint, radius = w * 0.28f, center = Offset(w * 0.44f, h * 0.44f), style = stroke)
+                drawLine(tint, Offset(w * 0.65f, h * 0.65f), Offset(w * 0.86f, h * 0.86f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            "home" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.14f, h * 0.44f)
+                    lineTo(w * 0.50f, h * 0.14f)
+                    lineTo(w * 0.86f, h * 0.44f)
+                    lineTo(w * 0.86f, h * 0.84f)
+                    lineTo(w * 0.62f, h * 0.84f)
+                    lineTo(w * 0.62f, h * 0.58f)
+                    lineTo(w * 0.38f, h * 0.58f)
+                    lineTo(w * 0.38f, h * 0.84f)
+                    lineTo(w * 0.14f, h * 0.84f)
+                    close()
+                }
+                drawPath(p, tint, style = stroke)
+            }
+            "live" -> {
+                drawRoundRect(
+                    tint,
+                    topLeft = Offset(w * 0.10f, h * 0.22f),
+                    size = Size(w * 0.80f, h * 0.52f),
+                    cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.32f, h * 0.86f), Offset(w * 0.68f, h * 0.86f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            "movies" -> {
+                drawRoundRect(
+                    tint,
+                    topLeft = Offset(w * 0.12f, h * 0.16f),
+                    size = Size(w * 0.76f, h * 0.68f),
+                    cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+                    style = stroke,
+                )
+                val tri = Path().apply {
+                    moveTo(w * 0.42f, h * 0.36f)
+                    lineTo(w * 0.66f, h * 0.50f)
+                    lineTo(w * 0.42f, h * 0.64f)
+                    close()
+                }
+                drawPath(tri, tint)
+            }
+            "shows" -> {
+                drawRoundRect(
+                    tint,
+                    topLeft = Offset(w * 0.14f, h * 0.26f),
+                    size = Size(w * 0.72f, h * 0.58f),
+                    cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.34f, h * 0.14f), Offset(w * 0.50f, h * 0.26f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.66f, h * 0.14f), Offset(w * 0.50f, h * 0.26f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            "list" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.24f, h * 0.16f)
+                    lineTo(w * 0.76f, h * 0.16f)
+                    lineTo(w * 0.76f, h * 0.86f)
+                    lineTo(w * 0.50f, h * 0.68f)
+                    lineTo(w * 0.24f, h * 0.86f)
+                    close()
+                }
+                drawPath(p, tint, style = stroke)
+            }
+            "cast" -> {
+                drawRoundRect(
+                    tint,
+                    topLeft = Offset(w * 0.12f, h * 0.18f),
+                    size = Size(w * 0.76f, h * 0.60f),
+                    cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+                    style = stroke,
+                )
+                drawCircle(tint, radius = w * 0.05f, center = Offset(w * 0.24f, h * 0.66f))
+                drawArc(tint, startAngle = -90f, sweepAngle = 90f, useCenter = false, topLeft = Offset(w * 0.04f, h * 0.48f), size = Size(w * 0.38f, h * 0.38f), style = stroke)
+            }
+            "settings" -> {
+                drawCircle(tint, radius = w * 0.14f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                drawCircle(tint, radius = w * 0.34f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+            }
+            "close" -> {
+                drawLine(tint, Offset(w * 0.22f, h * 0.22f), Offset(w * 0.78f, h * 0.78f), strokeWidth = stroke.width * 1.15f, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.78f, h * 0.22f), Offset(w * 0.22f, h * 0.78f), strokeWidth = stroke.width * 1.15f, cap = StrokeCap.Round)
+            }
+        }
+    }
+}
+
+/**
+ * Crisp micro-badge for quality/status tags (e.g., 4K, UHD, HDR, LIVE).
  */
 @Composable
 fun MicroBadge(
@@ -228,31 +425,25 @@ fun MicroBadge(
             accent -> amber.copy(alpha = 0.18f)
             else -> glassLight
         }
-    val border =
-        when {
-            live -> liveRed
-            accent -> amber.copy(alpha = 0.42f)
-            else -> glassBorder
-        }
     val fg =
         when {
             live -> Color.White
             accent -> amberHighlight
-            else -> cream.copy(alpha = 0.88f)
+            else -> cream.copy(alpha = 0.90f)
         }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(6.dp),
         color = bg,
-        border = BorderStroke(1.dp, border),
+        border = if (live) null else BorderStroke(0.5.dp, if (accent) amber.copy(alpha = 0.35f) else glassBorder),
     ) {
         Row(
-            Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             if (live) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White))
+                Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White))
             }
             Text(
                 text = text,

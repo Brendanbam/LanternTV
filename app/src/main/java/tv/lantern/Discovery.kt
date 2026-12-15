@@ -141,19 +141,17 @@ fun Main.Finder(close: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
-                        OutlinedTextField(
-                            query,
-                            { query = it },
-                            Modifier.weight(1f),
-                            singleLine = true,
-                            shape = round,
-                            placeholder = { T("Search movies, shows, live channels, or teams…", 16, false, textSecondary) },
+                        CinemaSearchBar(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = "Search movies, shows, live channels, or teams…",
+                            modifier = Modifier.weight(1f),
                         )
-                        B("Close") { close() }
+                        Chip("Close") { close() }
                     }
                     H {
                         listOf("All", "Channels", "Programs", "Movies", "TV Shows").forEach { f ->
-                            B(f, scope == f) { scope = f }
+                            Chip(f, scope == f) { scope = f }
                         }
                     }
                     if (query.isBlank())

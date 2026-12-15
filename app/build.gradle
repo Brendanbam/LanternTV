@@ -6,7 +6,7 @@ plugins {
 android {
  namespace 'tv.lantern'
  compileSdk 35
- defaultConfig { applicationId 'tv.lantern.us'; minSdk 26; targetSdk 35; versionCode 24; versionName "2.4" }
+ defaultConfig { applicationId 'tv.lantern.us'; minSdk 26; targetSdk 35; versionCode 25; versionName "2.5" }
  buildFeatures { compose true }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget='17' }

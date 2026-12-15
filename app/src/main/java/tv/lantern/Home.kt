@@ -120,36 +120,30 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                 }
             } else {
                 items(saved.chunked(columns)) { chunk ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(
+                        Modifier.padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
                         chunk.forEach { item ->
                             val clean = scrubbed(item)
+                            val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }
                             Column(
-                                Modifier.weight(1f)
-                                    .cinemaFocusable(shape = roundLg, onClick = { openLibraryItem(item) })
-                                    .background(surfaceElevated, roundLg)
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                LibraryArtwork(item, 2f / 3f, clean.title)
-                                Column(
-                                    Modifier.fillMaxWidth().padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                Box(
+                                    Modifier.fillMaxWidth()
+                                        .cinemaFocusable(shape = round, onClick = { openLibraryItem(item) })
                                 ) {
-                                    T(clean.title, 16, true, cream, lines = 2)
-                                    if (clean.badges.isNotEmpty()) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            clean.badges.take(2).forEach { MicroBadge(it, accent = it == "4K" || it == "UHD") }
+                                    LibraryArtwork(item, 2f / 3f, clean.title)
+                                    if (qualityBadge != null) {
+                                        Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                                            MicroBadge(qualityBadge, accent = true)
                                         }
                                     }
-                                    Spacer(Modifier.height(2.dp))
-                                    Box(
-                                        Modifier.fillMaxWidth()
-                                            .cinemaFocusable(shape = round, onClick = { libraryState.toggle(item, account) })
-                                            .background(glassLight, round)
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        T("Remove", 13, true, textSecondary, lines = 1)
-                                    }
                                 }
+                                T(clean.title, 14, true, cream, lines = 1)
+                                Chip("Remove") { libraryState.toggle(item, account) }
                             }
                         }
                         repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }
@@ -218,19 +212,19 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
             } else if (feature != null) {
                 val resume = p.progress(feature) > 0 && feature.url.isNotBlank()
                 val clean = scrubbed(feature)
+                val ratingStr = formatRating(feature.rating)
                 Box(
                     Modifier.fillMaxWidth()
                         .heightIn(min = 270.dp, max = 370.dp)
                         .clip(roundLg)
                         .background(surfaceElevated)
-                        .border(1.dp, glassBorder, roundLg)
                 ) {
                     Art(feature, Modifier.matchParentSize(), Alignment.CenterEnd)
                     Box(
                         Modifier.matchParentSize()
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(obsidian, obsidian.copy(alpha = 0.88f), Color.Transparent)
+                                    listOf(obsidian, obsidian.copy(alpha = 0.86f), Color.Transparent)
                                 )
                             )
                     )
@@ -238,7 +232,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                         Modifier.matchParentSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, obsidian.copy(alpha = 0.32f), obsidian.copy(alpha = 0.92f))
+                                    listOf(Color.Transparent, obsidian.copy(alpha = 0.25f), obsidian.copy(alpha = 0.94f))
                                 )
                             )
                     )
@@ -246,22 +240,27 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                         Modifier.align(Alignment.BottomStart)
                             .fillMaxWidth(if (wide) 0.66f else 1f)
                             .padding(if (wide) 28.dp else 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            MicroBadge(
+                            T(
                                 if (resume) "CONTINUE WATCHING"
                                 else if (feature.show.isBlank()) "FEATURED MOVIE" else "FEATURED SERIES",
-                                accent = true,
+                                11,
+                                true,
+                                amberHighlight,
+                                lines = 1,
                             )
-                            clean.badges.take(3).forEach { MicroBadge(it) }
+                            clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
+                                MicroBadge(it, accent = true)
+                            }
                             val meta =
                                 listOfNotNull(
                                     feature.duration.takeIf { it.isNotBlank() },
-                                    feature.rating.takeIf { it.isNotBlank() && it != "0" }?.let { "★ $it" },
+                                    ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
                                 ).joinToString(" · ")
                             if (meta.isNotBlank()) T(meta, 13, true, textSecondary, lines = 1)
                         }
@@ -272,7 +271,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                         if (resume && feature.show.isNotBlank()) {
                             T(feature.label, 15, false, textSecondary, lines = 2)
                         } else if (feature.description.isNotBlank()) {
-                            T(feature.description, 16, false, textSecondary, lines = 2)
+                            T(feature.description, 15, false, textSecondary, lines = 2)
                         }
                         H {
                             B(if (resume) "▶  Resume" else "▶  View Details", true) {
@@ -475,34 +474,43 @@ private fun Main.HomeShelf(
     action: (Item) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        T(title, 22, true, cream)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        T(title, 20, true, cream)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             items(entries, key = { it.id }) { m ->
                 val clean = scrubbed(m)
-                val cardWidth = if (progress) (if (wide) 220.dp else 180.dp) else (if (wide) 160.dp else 136.dp)
+                val cardWidth = if (progress) (if (wide) 220.dp else 180.dp) else (if (wide) 156.dp else 132.dp)
+                val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }
+                val ratingStr = formatRating(m.rating)
+                val yearStr = m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
+                val metaLine =
+                    listOfNotNull(
+                        yearStr.takeIf { it.isNotBlank() },
+                        ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                    ).joinToString(" · ")
                 Column(
-                    Modifier.width(cardWidth)
-                        .cinemaFocusable(shape = roundLg, onClick = { action(m) })
-                        .background(surfaceElevated, roundLg)
+                    Modifier.width(cardWidth),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    LibraryArtwork(m, if (progress) 1.65f else 2f / 3f, clean.title)
-                    Column(
-                        Modifier.fillMaxWidth().padding(11.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .cinemaFocusable(shape = round, onClick = { action(m) })
                     ) {
-                        T(clean.title, 15, true, cream, lines = 2)
-                        if (clean.badges.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                clean.badges.take(2).forEach {
-                                    MicroBadge(it, accent = it == "4K" || it == "UHD")
-                                }
+                        LibraryArtwork(m, if (progress) 1.65f else 2f / 3f, clean.title)
+                        if (!progress && qualityBadge != null) {
+                            Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                                MicroBadge(qualityBadge, accent = true)
                             }
                         }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        T(clean.title, 14, true, cream, lines = 1)
                         if (progress) {
                             if (m.show.isNotBlank()) {
-                                T("Season ${m.season} · Episode ${m.episode}", 13, false, textSecondary)
+                                T("S${m.season} · E${m.episode}", 12, false, textSecondary, lines = 1)
                             }
                             Bar(p.ratio(m))
+                        } else if (metaLine.isNotBlank()) {
+                            T(metaLine, 12, false, textSecondary, lines = 1)
                         }
                     }
                 }

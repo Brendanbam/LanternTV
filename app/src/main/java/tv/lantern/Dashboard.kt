@@ -71,13 +71,11 @@ fun Main.PickChannel(title: String, options: List<Item>, close: () -> Unit) {
                     T(title, 20, true, cream, Modifier.weight(1f))
                     B("Close") { close() }
                 }
-                OutlinedTextField(
-                    q,
-                    { q = it },
-                    Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = round,
-                    placeholder = { T("Find a channel", 15, false, textSecondary) },
+                CinemaSearchBar(
+                    value = q,
+                    onValueChange = { q = it },
+                    placeholder = "Find a channel",
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 LazyColumn(
                     Modifier.heightIn(max = 380.dp),
@@ -271,21 +269,30 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        H {
-            LivePulseDot(9.dp)
-            T("Live Scores", 22, true, cream)
-            B(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
-            T(
-                if (channels.firstOrNull()?.local == true) "Sample scores" else scoreNote,
-                14,
-                false,
-                textSecondary,
-            )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LivePulseDot(8.dp)
+                T("Live Scores", 20, true, cream)
+                T(
+                    if (channels.firstOrNull()?.local == true) "Sample scores" else scoreNote,
+                    13,
+                    false,
+                    textMuted,
+                )
+            }
+            Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
         }
         if (matches.any { it.league != "Demo" })
             H {
                 (listOf("All", "Live", "My teams") + matches.map { it.league }.distinct().sorted())
-                    .forEach { f -> B(f, f == mode) { mode = f } }
+                    .forEach { f -> Chip(f, f == mode) { mode = f } }
             }
         if (matches.isNotEmpty() && sorted.isEmpty())
             T(
@@ -332,9 +339,10 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                 }
                 val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
                 GlassCard(
-                    modifier = Modifier.width(314.dp),
+                    modifier = Modifier.width(310.dp),
                     shape = roundLg,
-                    selected = m.close && !hidden,
+                    selected = false,
+                    hairline = true,
                     onClick = action,
                 ) {
                     Column(

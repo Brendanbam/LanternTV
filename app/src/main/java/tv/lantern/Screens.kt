@@ -47,13 +47,13 @@ fun T(
 @Composable
 fun B(s: String, on: Boolean = false, mod: Modifier = Modifier, action: () -> Unit) {
     Box(
-        mod.defaultMinSize(52.dp, 50.dp)
-            .cinemaFocusable(shape = round, selected = on, onClick = action)
-            .background(if (on) amber else glassSurface, round)
-            .padding(horizontal = 18.dp, vertical = 11.dp),
+        mod.defaultMinSize(44.dp, 44.dp)
+            .cinemaFocusable(shape = pill, selected = on, onClick = action)
+            .background(if (on) amber else glassLight, pill)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        T(s, 16, true, if (on) obsidian else cream, lines = 2)
+        T(s, 15, true, if (on) obsidian else cream, lines = 1)
     }
 }
 
@@ -78,12 +78,12 @@ private data class Destination(val page: Int, val label: String, val icon: Strin
 
 private val destinations =
     listOf(
-        Destination(HOME_PAGE, "Home", "⌂"),
-        Destination(0, "Live TV", "▣"),
-        Destination(1, "Movies", "▶"),
-        Destination(2, "TV Shows", "▤"),
-        Destination(LIST_PAGE, "My List", "★"),
-        Destination(3, "Settings", "⚙"),
+        Destination(HOME_PAGE, "Home", "home"),
+        Destination(0, "Live TV", "live"),
+        Destination(1, "Movies", "movies"),
+        Destination(2, "TV Shows", "shows"),
+        Destination(LIST_PAGE, "My List", "list"),
+        Destination(3, "Settings", "settings"),
     )
 
 @Composable
@@ -95,7 +95,7 @@ private fun Main.BottomNavigation() {
             NavigationBarItem(
                 selected = active,
                 onClick = { go(tab.page) },
-                icon = { T(tab.icon, 20, true, if (active) obsidian else textSecondary) },
+                icon = { CinemaIcon(tab.icon, tint = if (active) obsidian else textSecondary, size = 20.dp) },
                 label = { T(tab.label, 12, active, if (active) cream else textSecondary, lines = 2) },
                 colors = NavigationBarItemDefaults.colors(indicatorColor = amber),
             )
@@ -111,7 +111,7 @@ private fun Main.LeftNavigationRail(
     var expanded by remember { mutableStateOf(false) }
     val railWidth by
         animateFloatAsState(
-            targetValue = if (expanded) 220f else 72f,
+            targetValue = if (expanded) 216f else 68f,
             animationSpec = tween(durationMillis = 220),
             label = "RailWidth",
         )
@@ -119,13 +119,12 @@ private fun Main.LeftNavigationRail(
     Column(
         Modifier.width(railWidth.dp)
             .fillMaxHeight()
-            .background(glassSurface)
-            .border(1.dp, glassBorder)
+            .background(Color(0xFF0B0E14))
             .onFocusChanged { if (!it.hasFocus) expanded = false }
-            .padding(vertical = 16.dp, horizontal = 10.dp),
+            .padding(vertical = 16.dp, horizontal = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // Brand emblem + expand toggle
             Row(
                 Modifier.fillMaxWidth()
@@ -141,9 +140,9 @@ private fun Main.LeftNavigationRail(
                 LanternIcon()
                 if (expanded) {
                     Column(Modifier.weight(1f)) {
-                        T("Lantern TV", 18, true, cream, lines = 1)
+                        T("Lantern TV", 17, true, cream, lines = 1)
                         T(
-                            if (provider == null) "DEMO" else "CINEMA OS",
+                            if (provider == null) "DEMO" else "CINEMA",
                             10,
                             true,
                             amber,
@@ -153,11 +152,11 @@ private fun Main.LeftNavigationRail(
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
 
             // Search Trigger
             RailItem(
-                icon = "⌕",
+                icon = "search",
                 label = "Search",
                 expanded = expanded,
                 active = false,
@@ -165,7 +164,7 @@ private fun Main.LeftNavigationRail(
                 onClick = onSearch,
             )
 
-            HorizontalDivider(color = glassBorder, modifier = Modifier.padding(vertical = 4.dp))
+            Spacer(Modifier.height(4.dp))
 
             // Primary Navigation
             destinations.filter { it.page != 3 }.forEach { dest ->
@@ -184,10 +183,9 @@ private fun Main.LeftNavigationRail(
         }
 
         // Bottom Pinned: Watch on TV + Settings
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            HorizontalDivider(color = glassBorder, modifier = Modifier.padding(vertical = 4.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             RailItem(
-                icon = "⊡",
+                icon = "cast",
                 label = if (p.destination.isEmpty()) "Watch on TV" else "Casting",
                 expanded = expanded,
                 active = p.destination.isNotEmpty(),
@@ -195,7 +193,7 @@ private fun Main.LeftNavigationRail(
                 onClick = { openTv() },
             )
             RailItem(
-                icon = "⚙",
+                icon = "settings",
                 label = "Settings",
                 expanded = expanded,
                 active = page == 3,
@@ -219,26 +217,40 @@ private fun RailItem(
 ) {
     Row(
         Modifier.fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = 46.dp)
             .cinemaFocusable(
                 shape = round,
-                selected = active,
+                selected = false,
                 onFocused = onFocused,
                 onClick = onClick,
             )
-            .background(if (active) amber.copy(alpha = 0.16f) else Color.Transparent, round)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .background(if (active) amber.copy(alpha = 0.14f) else Color.Transparent, round)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (active) {
+            Box(
+                Modifier.width(3.dp)
+                    .height(20.dp)
+                    .clip(pill)
+                    .background(amber)
+            )
+        } else {
+            Spacer(Modifier.width(3.dp))
+        }
         Box(contentAlignment = Alignment.TopEnd) {
-            T(icon, 20, true, if (active) amber else textSecondary, lines = 1)
+            CinemaIcon(
+                name = icon,
+                tint = if (active) amber else textSecondary,
+                size = 21.dp,
+            )
             if (liveDot) {
-                LivePulseDot(size = 7.dp, modifier = Modifier.offset(x = 3.dp, y = (-2).dp))
+                LivePulseDot(size = 6.dp, modifier = Modifier.offset(x = 2.dp, y = (-2).dp))
             }
         }
         if (expanded) {
-            T(label, 15, active, if (active) amberHighlight else cream, Modifier.weight(1f), lines = 1)
+            T(label, 15, active, if (active) cream else textSecondary, Modifier.weight(1f), lines = 1)
             if (badge != null) {
                 MicroBadge(badge, accent = true)
             }
@@ -306,80 +318,60 @@ fun Main.Lantern() {
                     }
 
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        if (!full) {
-                            // Minimal top-right utility strip (or compact portrait header)
+                        if (!full && !useRail) {
+                            // Minimal portrait top bar
                             Row(
-                                Modifier.fillMaxWidth()
-                                    .padding(
-                                        horizontal = if (useRail) 24.dp else 16.dp,
-                                        vertical = 10.dp,
-                                    ),
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (!useRail) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        LanternIcon()
-                                        T("Lantern TV", 20, true)
-                                    }
-                                } else if (p.destination.isNotEmpty()) {
-                                    MicroBadge("Casting · ${p.destination}", accent = true)
-                                } else {
-                                    Spacer(Modifier.width(1.dp))
-                                }
-
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    if (!useRail) {
-                                        Box(
-                                            Modifier.cinemaFocusable(
-                                                shape = pill,
-                                                onClick = { spotlightSearch = true },
-                                            )
-                                            .background(glassSurface, pill)
-                                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        ) {
-                                            T("⌕ Search", 14, true, cream, lines = 1)
-                                        }
+                                    LanternIcon()
+                                    T("Lantern TV", 19, true)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        Modifier.size(38.dp)
+                                            .cinemaFocusable(shape = CircleShape, onClick = { spotlightSearch = true })
+                                            .background(glassLight, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CinemaIcon("search", cream, 18.dp)
                                     }
                                     Box(
-                                        Modifier.cinemaFocusable(
-                                            shape = pill,
-                                            selected = p.destination.isNotEmpty(),
-                                            onClick = { openTv() },
-                                        )
-                                        .background(glassSurface, pill)
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        Modifier.size(38.dp)
+                                            .cinemaFocusable(shape = CircleShape, selected = p.destination.isNotEmpty(), onClick = { openTv() })
+                                            .background(glassLight, CircleShape),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        T(
-                                            if (p.destination.isEmpty()) "⊡ Watch on TV"
-                                            else "Back to tablet",
-                                            13,
-                                            true,
-                                            amberHighlight,
-                                            lines = 1,
-                                        )
-                                    }
-                                    Box(
-                                        Modifier.clip(pill)
-                                            .background(glassSurface)
-                                            .border(1.dp, glassBorder, pill)
-                                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                                    ) {
-                                        T(localTime(clock), 13, true, cream, lines = 1)
+                                        CinemaIcon("cast", if (p.destination.isNotEmpty()) amber else cream, 18.dp)
                                     }
                                 }
+                            }
+                        } else if (!full && p.destination.isNotEmpty()) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                Chip("Casting · ${p.destination}", selected = true) { openTv() }
                             }
                         }
 
                         Box(
                             if (full) Modifier.fillMaxSize()
-                            else Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (useRail) 24.dp else 16.dp)
+                            else Modifier.weight(1f)
+                                .fillMaxWidth()
+                                .padding(
+                                    start = if (useRail) 24.dp else 16.dp,
+                                    end = if (useRail) 24.dp else 16.dp,
+                                    top = if (useRail && p.destination.isEmpty()) 16.dp else 0.dp,
+                                )
                         ) {
                             if (full) {
                                 if (wide)
@@ -597,18 +589,16 @@ fun Main.Live(wide: Boolean) {
                 if (statsOpen) {
                     StatsPanel(Modifier.fillMaxSize())
                 } else {
-                    OutlinedTextField(
-                        channelSearch,
-                        { channelSearch = it },
-                        Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = round,
-                        placeholder = { T("Find a channel", 15, false, textSecondary) },
+                    CinemaSearchBar(
+                        value = channelSearch,
+                        onValueChange = { channelSearch = it },
+                        placeholder = "Find a channel",
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     H {
-                        B("★ Favorites", fav) { fav = !fav }
+                        Chip("★ Favorites", fav) { fav = !fav }
                         listOf("All", "Sports", "News", "Movies", "Kids").forEach { f ->
-                            B(f, filter == f) { filter = f }
+                            Chip(f, filter == f) { filter = f }
                         }
                     }
                     val rows =
@@ -742,14 +732,13 @@ fun Main.Hero(m: Item, series: Boolean = false, details: Boolean = false) {
             .heightIn(min = 250.dp, max = 350.dp)
             .clip(roundLg)
             .background(surfaceElevated)
-            .border(1.dp, glassBorder, roundLg)
     ) {
         Art(m, Modifier.matchParentSize(), BiasAlignment(0f, if (series) -.65f else -.3f))
         Box(
             Modifier.matchParentSize()
                 .background(
                     Brush.horizontalGradient(
-                        listOf(obsidian, obsidian.copy(alpha = 0.88f), Color.Transparent)
+                        listOf(obsidian, obsidian.copy(alpha = 0.86f), Color.Transparent)
                     )
                 )
         )
@@ -757,31 +746,41 @@ fun Main.Hero(m: Item, series: Boolean = false, details: Boolean = false) {
             Modifier.matchParentSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, obsidian.copy(alpha = 0.3f), obsidian.copy(alpha = 0.92f))
+                        listOf(Color.Transparent, obsidian.copy(alpha = 0.25f), obsidian.copy(alpha = 0.94f))
                     )
                 )
         )
         Column(
             Modifier.align(Alignment.BottomStart).padding(24.dp).widthIn(max = 580.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (series || details) {
-                B(if (series) "‹  All Shows" else "‹  All Movies") {
+                Chip(if (series) "‹ All Shows" else "‹ All Movies") {
                     if (series) {
                         show = ""
                         p.save("show", "")
                     } else detail = null
                 }
             }
-            if (clean.badges.isNotEmpty() || (!series && !details)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (!series && !details) {
-                        MicroBadge(if (p.progress(m) > 0) "CONTINUE WATCHING" else "FEATURED", accent = true)
-                    }
-                    clean.badges.take(3).forEach { MicroBadge(it, accent = it == "4K" || it == "UHD") }
+            val ratingStr = formatRating(m.rating)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!series && !details) {
+                    T(
+                        if (p.progress(m) > 0) "CONTINUE WATCHING" else "FEATURED",
+                        11,
+                        true,
+                        amberHighlight,
+                        lines = 1,
+                    )
+                }
+                clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
+                    MicroBadge(it, accent = true)
+                }
+                if (ratingStr.isNotBlank()) {
+                    T("★ $ratingStr", 13, true, textSecondary, lines = 1)
                 }
             }
             T(clean.title, 34, true, cream, lines = 2)
@@ -792,7 +791,7 @@ fun Main.Hero(m: Item, series: Boolean = false, details: Boolean = false) {
                 if (series || details) m.description.ifEmpty { m.genre }
                 else m.description.ifEmpty { if (p.progress(m) > 0) "Resume where you left off" else m.genre }
             if (desc.isNotBlank()) {
-                T(desc, 16, false, textSecondary, lines = 2)
+                T(desc, 15, false, textSecondary, lines = 2)
             }
             H {
                 if (series) {
@@ -811,13 +810,10 @@ fun Main.Hero(m: Item, series: Boolean = false, details: Boolean = false) {
                     listOf(
                             m.releaseYear.takeIf { it > 0 }?.toString().orEmpty(),
                             m.duration,
-                            m.rating
-                                .takeIf { it.isNotBlank() && it != "0" }
-                                ?.let { "★ " + it }
-                                .orEmpty(),
+                            ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" }.orEmpty(),
                         )
                         .filter { it.isNotBlank() }
-                if (info.isNotEmpty()) T(info.joinToString("   ·   "), 15, true, amberHighlight)
+                if (info.isNotEmpty()) T(info.joinToString("  ·  "), 14, true, textSecondary)
             }
             if (!series && p.ratio(m) > 0f) Box(Modifier.width(320.dp)) { Bar(p.ratio(m)) }
         }
@@ -916,46 +912,33 @@ fun Main.Library(series: Boolean, wide: Boolean) {
         else {
             stickyHeader {
                 Column(
-                    Modifier.fillMaxWidth().background(obsidian.copy(alpha = 0.94f)).padding(bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth().background(obsidian).padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = gap,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (wide) {
-                            T(if (series) "TV Shows" else "Movies", 28, true, cream, Modifier.padding(end = 8.dp))
+                            T(if (series) "TV Shows" else "Movies", 26, true, cream, Modifier.padding(end = 4.dp))
                         }
-                        OutlinedTextField(
-                            q,
-                            { q = it },
-                            Modifier.weight(1f),
-                            singleLine = true,
-                            shape = round,
-                            placeholder = {
-                                T(
-                                    if (series) "Search TV shows" else "Search movies",
-                                    16,
-                                    false,
-                                    textSecondary,
-                                )
-                            },
-                            trailingIcon =
-                                if (q.isNotEmpty()) {
-                                    { TextButton(onClick = { q = "" }) { Text("Clear") } }
-                                } else null,
+                        CinemaSearchBar(
+                            value = q,
+                            onValueChange = { q = it },
+                            placeholder = if (series) "Search TV shows" else "Search movies",
+                            modifier = Modifier.weight(1f),
                         )
                         if (categories.isNotEmpty()) {
                             if (refreshingCatalog == kind || connecting)
-                                T("Loading catalog…", 15, false, textSecondary)
+                                T("Loading…", 14, false, textSecondary)
                             else
-                                B(if (wide) "Categories ▾" else "Filter") { pickingCategory = true }
+                                Chip(if (wide) "Categories ▾" else "Filter", activeCategory != null) { pickingCategory = true }
                         }
-                        B(listOf("Sort", "A–Z", "Year ↓", "Added ↓")[sort], sort != 0) {
+                        Chip(listOf("Sort", "A–Z", "Year ↓", "Added ↓")[sort], sort != 0) {
                             sort = (sort + 1) % 4
                         }
                     }
-                    if (activeCategory != null) T(activeCategory.name, 14, false, amberHighlight, lines = 1)
+                    if (activeCategory != null) T(activeCategory.name, 13, true, amberHighlight, lines = 1)
                     if (!series && categories.isEmpty() && list.any { it.genre.isNotBlank() })
                         H {
                             (listOf("All") +
@@ -964,7 +947,7 @@ fun Main.Library(series: Boolean, wide: Boolean) {
                                         .filter { it.isNotBlank() }
                                         .distinct()
                                         .sorted())
-                                .forEach { g -> B(g, g == genre) { genre = g } }
+                                .forEach { g -> Chip(g, g == genre) { genre = g } }
                         }
                 }
             }
@@ -1033,35 +1016,42 @@ fun Main.Library(series: Boolean, wide: Boolean) {
                     B("Refresh library") { refreshCatalog(kind) }
                 }
             items(visible.chunked(columns)) { chunk ->
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    Modifier.padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
                     chunk.forEach { m ->
                         val clean = scrubbed(m)
+                        val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }
+                        val ratingStr = formatRating(m.rating)
+                        val yearStr = m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
+                        val metaLine =
+                            listOfNotNull(
+                                yearStr.takeIf { it.isNotBlank() },
+                                ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                            ).joinToString(" · ")
                         Column(
-                            Modifier.weight(1f)
-                                .cinemaFocusable(
-                                    shape = roundLg,
-                                    onClick = { if (series) openSeries(m) else detail = m },
-                                )
-                                .background(surfaceElevated, roundLg)
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
-                            LibraryArtwork(m, 2f / 3f, clean.title)
-                            Column(
-                                Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(11.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .cinemaFocusable(
+                                        shape = round,
+                                        onClick = { if (series) openSeries(m) else detail = m },
+                                    )
                             ) {
-                                T(clean.title, 15, true, cream, lines = 2)
-                                if (clean.badges.isNotEmpty() || m.rating.isNotBlank() && m.rating != "0") {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        if (m.rating.isNotBlank() && m.rating != "0") {
-                                            T("★ ${m.rating}", 12, true, amberHighlight, lines = 1)
-                                        }
-                                        clean.badges.take(2).forEach {
-                                            MicroBadge(it, accent = it == "4K" || it == "UHD")
-                                        }
+                                LibraryArtwork(m, 2f / 3f, clean.title)
+                                if (qualityBadge != null) {
+                                    Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                                        MicroBadge(qualityBadge, accent = true)
                                     }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                T(clean.title, 14, true, cream, lines = 1)
+                                if (metaLine.isNotBlank()) {
+                                    T(metaLine, 12, false, textSecondary, lines = 1)
                                 }
                             }
                         }
