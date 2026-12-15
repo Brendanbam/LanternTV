@@ -171,7 +171,7 @@ fun Main.Finder(close: () -> Unit) {
                                         Modifier.fillMaxWidth(),
                                         shape = round,
                                         onClick = {
-                                            if (upcoming && pr != null)
+                                            if (pr != null && pr.start > now)
                                                 remind(pr.label, ch.title, pr.start, pr.stop)
                                             else {
                                                 close()

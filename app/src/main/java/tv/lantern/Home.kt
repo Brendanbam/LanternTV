@@ -163,7 +163,6 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                         .heightIn(min = 260.dp, max = 360.dp)
                         .clip(roundLg)
                         .background(surfaceElevated)
-                        .border(1.dp, glassBorder, roundLg)
                 ) {
                     BroadcastArt(spot, Modifier.matchParentSize())
                     Box(

@@ -842,16 +842,14 @@ fun Main.Library(series: Boolean, wide: Boolean) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             T("Categories", 22, true)
-                            B("Close") { pickingCategory = false }
+                            Chip("Close") { pickingCategory = false }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            categorySearch,
-                            { categorySearch = it },
-                            Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            shape = round,
-                            placeholder = { T("Find a category", 15, false, textSecondary) },
+                        Spacer(Modifier.height(10.dp))
+                        CinemaSearchBar(
+                            value = categorySearch,
+                            onValueChange = { categorySearch = it },
+                            placeholder = "Find a category",
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     item {
@@ -1194,14 +1192,33 @@ fun Main.Settings(wide: Boolean) {
     }
     @Composable
     fun menu(mod: Modifier) {
-        Column(mod.verticalScroll(rememberScrollState()), verticalArrangement = gap) {
-            T("Settings", 34, true)
-            listOf("Appearance", "Captions & TV", "Playback", "Sports", "Advanced").forEach { label
-                ->
-                B(label, section == label, Modifier.fillMaxWidth()) {
-                    section = label
-                    unlocked = false
-                    pin = ""
+        Column(mod.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            T("Settings", 30, true, cream, Modifier.padding(bottom = 8.dp))
+            listOf("Appearance", "Captions & TV", "Playback", "Sports", "Advanced").forEach { label ->
+                val active = section == label
+                Row(
+                    Modifier.fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .cinemaFocusable(
+                            shape = round,
+                            selected = false,
+                            onClick = {
+                                section = label
+                                unlocked = false
+                                pin = ""
+                            },
+                        )
+                        .background(if (active) amber.copy(alpha = 0.14f) else Color.Transparent, round)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (active) {
+                        Box(Modifier.width(3.dp).height(20.dp).clip(pill).background(amber))
+                    } else {
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    T(label, 16, active, if (active) cream else textSecondary, lines = 1)
                 }
             }
         }
@@ -1377,7 +1394,7 @@ fun Main.Settings(wide: Boolean) {
             H {
                 listOf("Appearance", "Captions & TV", "Playback", "Sports", "Advanced").forEach {
                     label ->
-                    B(label, section == label) {
+                    Chip(label, section == label) {
                         section = label
                         unlocked = false
                         pin = ""

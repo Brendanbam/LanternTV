@@ -398,8 +398,16 @@ fun CinemaIcon(
                 drawArc(tint, startAngle = -90f, sweepAngle = 90f, useCenter = false, topLeft = Offset(w * 0.04f, h * 0.48f), size = Size(w * 0.38f, h * 0.38f), style = stroke)
             }
             "settings" -> {
-                drawCircle(tint, radius = w * 0.14f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
-                drawCircle(tint, radius = w * 0.34f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                drawCircle(tint, radius = w * 0.13f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                drawCircle(tint, radius = w * 0.28f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                for (i in 0 until 8) {
+                    val angle = i * (Math.PI / 4.0)
+                    val sx = (w * 0.5f + kotlin.math.cos(angle) * w * 0.28f).toFloat()
+                    val sy = (h * 0.5f + kotlin.math.sin(angle) * h * 0.28f).toFloat()
+                    val ex = (w * 0.5f + kotlin.math.cos(angle) * w * 0.40f).toFloat()
+                    val ey = (h * 0.5f + kotlin.math.sin(angle) * h * 0.40f).toFloat()
+                    drawLine(tint, Offset(sx, sy), Offset(ex, ey), strokeWidth = stroke.width * 1.1f, cap = StrokeCap.Round)
+                }
             }
             "close" -> {
                 drawLine(tint, Offset(w * 0.22f, h * 0.22f), Offset(w * 0.78f, h * 0.78f), strokeWidth = stroke.width * 1.15f, cap = StrokeCap.Round)
