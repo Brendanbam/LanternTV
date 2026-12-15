@@ -54,7 +54,14 @@ fun Main.remind(name: String, network: String, start: Long, end: Long) {
 }
 
 @Composable
-fun Main.PickChannel(title: String, options: List<Item>, close: () -> Unit) {
+fun Main.PickChannel(
+    title: String,
+    options: List<Item>,
+    subtitle: String = "",
+    emptyMessage: String = "No matching channels found for this broadcast.",
+    onBrowseAll: (() -> Unit)? = null,
+    close: () -> Unit,
+) {
     var q by remember { mutableStateOf("") }
     Dialog(onDismissRequest = close) {
         GlassCard(
@@ -68,44 +75,67 @@ fun Main.PickChannel(title: String, options: List<Item>, close: () -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    T(title, 20, true, cream, Modifier.weight(1f))
-                    B("Close") { close() }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        T(title, 20, true, cream, lines = 2)
+                        if (subtitle.isNotBlank()) {
+                            T("Broadcast: $subtitle", 13, true, amberHighlight, lines = 1)
+                        }
+                    }
+                    Chip("Close") { close() }
                 }
-                CinemaSearchBar(
-                    value = q,
-                    onValueChange = { q = it },
-                    placeholder = "Find a channel",
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                LazyColumn(
-                    Modifier.heightIn(max = 380.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(options.filter { it.title.contains(q, true) }) { ch ->
-                        val chScrub = scrubbedChannel(ch)
-                        val info = schedule(ch)
-                        GlassCard(
-                            Modifier.fillMaxWidth(),
-                            shape = round,
-                            onClick = {
+                if (options.isNotEmpty()) {
+                    CinemaSearchBar(
+                        value = q,
+                        onValueChange = { q = it },
+                        placeholder = "Filter matching channels",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                val filtered = options.filter { it.title.contains(q, true) }
+                if (filtered.isEmpty()) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        T(emptyMessage, 15, false, textSecondary)
+                        if (onBrowseAll != null) {
+                            Chip("Browse Live TV Guide") {
                                 close()
-                                tune(ch)
-                            },
-                        ) {
-                            Column(
-                                Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                onBrowseAll()
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        Modifier.heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(filtered) { ch ->
+                            val chScrub = scrubbedChannel(ch)
+                            val info = schedule(ch)
+                            GlassCard(
+                                Modifier.fillMaxWidth(),
+                                shape = round,
+                                onClick = {
+                                    close()
+                                    tune(ch)
+                                },
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                Column(
+                                    Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    T(chScrub.title, 17, true, amberHighlight, Modifier.weight(1f, false), lines = 1)
-                                    chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
-                                }
-                                T(if (info.first == "No guide") "Live broadcast" else info.first, 15, false, cream, lines = 1)
-                                if (info.second != "—") {
-                                    T("Next · ${info.second}", 14, false, textSecondary, lines = 1)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        T(chScrub.title, 17, true, amberHighlight, Modifier.weight(1f, false), lines = 1)
+                                        chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
+                                    }
+                                    T(if (info.first == "No guide") "Live broadcast" else info.first, 15, false, cream, lines = 1)
+                                    if (info.second != "—") {
+                                        T("Next · ${info.second}", 14, false, textSecondary, lines = 1)
+                                    }
                                 }
                             }
                         }
@@ -216,7 +246,7 @@ fun Main.scoreFeed(): List<Match> {
 
 @Composable
 fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
-    var options by remember { mutableStateOf<List<Item>?>(null) }
+    var options by remember { mutableStateOf<Pair<Match, List<Item>>?>(null) }
     var selected by remember { mutableStateOf<Match?>(null) }
     var box by remember { mutableStateOf<Match?>(null) }
     var mode by remember { mutableStateOf("All") }
@@ -247,7 +277,18 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                     .thenBy { it.state == "post" }
                     .thenBy { it.start }
             )
-    options?.let { PickChannel("Check the broadcast", it) { options = null } }
+    options?.let { (game, list) ->
+        PickChannel(
+            title = game.name,
+            options = list,
+            subtitle = game.networks.joinToString(" / "),
+            emptyMessage =
+                if (game.networks.isNotEmpty())
+                    "No ${game.networks.joinToString(" / ")} channels found in your playlist."
+                else "No matching channels found for this game in your playlist.",
+            onBrowseAll = { go(0) },
+        ) { options = null }
+    }
     selected?.let { m ->
         Dialog(onDismissRequest = { selected = null }) {
             GlassCard(
@@ -325,15 +366,15 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                                     m.league == "Demo" && it.channel.title == "Sports One"
                             }
                     }
+                val matched =
+                    remember(m, now, channels) {
+                        if (!m.live) emptyList() else matchGameChannels(m, now, channels)
+                    }
                 val action: () -> Unit = {
                     if (m.live) {
                         if (exact.size == 1) tune(exact.first().channel)
-                        else
-                            options =
-                                exact
-                                    .map { it.channel }
-                                    .ifEmpty { networkOptions(m, channels) }
-                                    .ifEmpty { channels }
+                        else if (matched.size == 1) tune(matched.first())
+                        else options = m to matched
                     } else if (m.state == "pre") remind(m.name, net, m.start, m.start + 10800000)
                     else if (m.eventId != "" && m.league in leagues) box = m else selected = m
                 }

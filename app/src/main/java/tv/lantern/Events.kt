@@ -204,6 +204,121 @@ fun networkOptions(game: Match, channels: List<Item>) =
         game.networks.any { n -> n.length >= 2 && !n.contains("+") && words(n) in words(c.title) }
     }
 
+private val separatorChannelRegex = Regex("""^[#*=_\-\s]{3,}""")
+
+private fun isSeparatorChannel(c: Item): Boolean =
+    c.url.isBlank() || separatorChannelRegex.containsMatchIn(c.title.trim())
+
+private fun networkAliases(network: String): List<String> {
+    val norm = network.trim().uppercase()
+    val aliases =
+        when (norm) {
+            "ESPN+" -> listOf("espn+", "espn plus")
+            "CBSSN" -> listOf("cbssn", "cbs sports network", "cbs sports")
+            "FS1" -> listOf("fs1", "fox sports 1")
+            "FS2" -> listOf("fs2", "fox sports 2")
+            "NBA TV", "NBATV" -> listOf("nba tv", "nbatv")
+            "NHL NETWORK", "NHLN" -> listOf("nhl network", "nhln")
+            "NFL NETWORK", "NFLN" -> listOf("nfl network", "nfln")
+            "MLB NETWORK", "MLBN" -> listOf("mlb network", "mlbn")
+            "SECN" -> listOf("sec network", "secn")
+            "ACCN" -> listOf("acc network", "accn")
+            "BTN" -> listOf("big ten network", "big ten", "btn")
+            "NBCSCA" -> listOf("nbc sports california", "nbcs california", "nbcs ca", "nbcsca")
+            "NBCSBA" -> listOf("nbc sports bay area", "nbcs bay area", "nbcsba")
+            "NBCSB" -> listOf("nbc sports boston", "nbcs boston", "nbcsb")
+            "NBCSP" -> listOf("nbc sports philadelphia", "nbcs philadelphia", "nbcsp")
+            "NBCSW" -> listOf("nbc sports washington", "nbcs washington", "nbcsw")
+            "NBCSCH" -> listOf("nbc sports chicago", "nbcs chicago", "nbcsch")
+            "SN", "SN1", "SNW", "SNO", "SNP", "SNE" -> listOf("sportsnet")
+            "SPECTRUM SPORTSNET", "SPSN" -> listOf("spectrum sports", "spectrum sportsnet")
+            "FDSN", "BALLY" -> listOf("fanduel sports", "bally sports")
+            "YES" -> listOf("yes network")
+            "USA" -> listOf("usa network")
+            else -> emptyList()
+        }
+    val rawWord = network.trim().lowercase()
+    return (aliases + listOfNotNull(rawWord.takeIf { it.length >= 2 })).distinct()
+}
+
+private fun teamTerms(game: Match): List<List<String>> =
+    game.sides.mapNotNull { side ->
+        val full = words(side.name).trim()
+        if (full.length <= 3) return@mapNotNull null
+        val nick = full.substringAfterLast(' ').takeIf { it.length >= 4 }
+        listOfNotNull(full, nick).distinct()
+    }
+
+/**
+ * Matches ONLY the channels that carry [game] (by live EPG, team names in channel title/now,
+ * or broadcast network aliases). Never falls back to unrelated channels.
+ */
+fun matchGameChannels(game: Match, now: List<Airing>, channels: List<Item>): List<Item> {
+    val validChannels = channels.filterNot(::isSeparatorChannel)
+    val validIds = validChannels.map { it.id }.toSet()
+    val seen = mutableSetOf<String>()
+    val result = mutableListOf<Item>()
+
+    fun addAll(items: Iterable<Item>) {
+        for (c in items) {
+            if (c.id in validIds && seen.add(c.id)) result += c
+        }
+    }
+
+    // 1. Exact live EPG match
+    val tier1 =
+        now.filter {
+            verified(game, it) || (game.league == "Demo" && it.channel.title == "Sports One")
+        }.map { it.channel }
+    addAll(tier1)
+
+    // 2. Both teams appear in channel title or channel.now (e.g. "NHL 04: Sharks vs Canucks")
+    val teams = teamTerms(game)
+    if (teams.size == 2) {
+        val tier2 =
+            validChannels.filter { c ->
+                val text = words(c.title + " " + c.now)
+                teams.all { terms -> terms.any { t -> " $t " in text } }
+            }
+        addAll(tier2)
+    }
+
+    // 3. Single team on a sports/league channel
+    if (teams.isNotEmpty()) {
+        val leagueWord = words(game.league).trim()
+        val tier3 =
+            validChannels.filter { c ->
+                val meta = c.title + " " + c.genre + " " + c.now
+                val text = words(meta)
+                val hasTeam = teams.any { terms -> terms.any { t -> " $t " in text } }
+                val isSportsChannel =
+                    (leagueWord.length >= 2 && " $leagueWord " in text) ||
+                        sportsPattern.containsMatchIn(meta)
+                hasTeam && isSportsChannel
+            }
+        addAll(tier3)
+    }
+
+    // 4. Broadcast network aliases (e.g., ESPN+, NBCSCA, CBSSN, FS1, TNT, NBA TV)
+    val aliases = game.networks.flatMap(::networkAliases).distinct()
+    if (aliases.isNotEmpty()) {
+        val tier4 =
+            validChannels.filter { c ->
+                val titleWords = words(c.title)
+                aliases.any { alias ->
+                    if (alias == "espn+") {
+                        c.title.contains("espn+", ignoreCase = true) || " espn plus " in titleWords
+                    } else {
+                        " ${words(alias).trim()} " in titleWords
+                    }
+                }
+            }
+        addAll(tier4)
+    }
+
+    return result
+}
+
 val Program.special
     get() = eventPattern.containsMatchIn(label + " " + category)
 

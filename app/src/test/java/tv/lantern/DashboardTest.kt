@@ -89,4 +89,33 @@ https://example.invalid/abc
         assertEquals(listOf("ESPN"), list.first().networks)
         assertEquals("BOS", list.first().sides.first().short)
     }
+
+    @Test
+    fun gameChannelMatchingExcludesUnrelatedChannels() {
+        val game =
+            Match(
+                league = "NHL",
+                name = "San Jose Sharks at Vancouver Canucks",
+                sides = listOf(Side("San Jose Sharks", "SJ"), Side("Vancouver Canucks", "VAN")),
+                state = "in",
+                detail = "3:31 - 3rd",
+                start = time,
+                networks = listOf("ESPN+", "NBCSCA"),
+            )
+        val espnPlusGame = Item("ESPN+ 12: Sharks vs Canucks", "https://example.invalid/1", 0, true, "e1")
+        val nbcsca = Item("US| NBC Sports California HD", "https://example.invalid/2", 0, true, "e2")
+        val diy = Item("US| DIY CHANNEL HD", "https://example.invalid/3", 0, true, "e3")
+        val ae = Item("US| A&E HD", "https://example.invalid/4", 0, true, "e4")
+        val sep = Item("##### ENTERTAINMENT #####", "https://example.invalid/5", 0, true, "e5")
+
+        val matched = matchGameChannels(game, emptyList(), listOf(diy, sep, nbcsca, ae, espnPlusGame))
+        assertEquals(listOf(espnPlusGame.id, nbcsca.id), matched.map { it.id })
+
+        val noMatchGame = game.copy(
+            name = "Other Teams",
+            sides = listOf(Side("Team Alpha", "TA"), Side("Team Beta", "TB")),
+            networks = listOf("SOME_UNKNOWN_NET"),
+        )
+        assertTrue(matchGameChannels(noMatchGame, emptyList(), listOf(diy, ae, sep)).isEmpty())
+    }
 }
