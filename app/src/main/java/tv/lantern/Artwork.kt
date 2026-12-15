@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
@@ -153,10 +156,9 @@ fun Art(m: Item, mod: Modifier = Modifier, alignment: Alignment = Alignment.Cent
 }
 
 @Composable
-fun LibraryArtwork(m: Item, ratio: Float) {
+fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
     val frame = artworkFrame(m)
     val bitmap = frame.bitmap
-    if (bitmap == null && !m.local && !m.live) return
     Box(Modifier.fillMaxWidth().aspectRatio(ratio)) {
         if (bitmap != null) {
             Image(
@@ -165,13 +167,31 @@ fun LibraryArtwork(m: Item, ratio: Float) {
                 Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop,
             )
-        } else {
+        } else if (m.local || m.live) {
             Image(
                 painterResource(m.art),
                 null,
                 Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop,
             )
+        } else {
+            val paletteSeed = kotlin.math.abs(m.id.hashCode()) % 4
+            val gradientColors =
+                when (paletteSeed) {
+                    0 -> listOf(Color(0xFF451A03), Color(0xFFB45309), obsidian)
+                    1 -> listOf(Color(0xFF082F49), Color(0xFF0369A1), obsidian)
+                    2 -> listOf(Color(0xFF2E1065), Color(0xFF6D28D9), obsidian)
+                    else -> listOf(Color(0xFF1E293B), Color(0xFF475569), obsidian)
+                }
+            Box(
+                Modifier.matchParentSize()
+                    .background(Brush.linearGradient(gradientColors))
+                    .padding(12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val label = cleanTitle.ifBlank { m.displayShow.ifBlank { m.displayTitle } }
+                T(label.uppercase(), 16, true, cream.copy(alpha = 0.92f), lines = 3)
+            }
         }
         frame.match?.let { ArtworkCredit(it, Modifier.align(Alignment.TopEnd).padding(4.dp)) }
     }

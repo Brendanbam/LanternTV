@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
@@ -75,13 +77,6 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
     val specials = remember(now, favIds) { highlights(now.filter { it.program.special }, favIds) }
     val recent =
         remember(channels, p.revision) { recentChannels(p.text("recentChannels"), channels) }
-    var favoritePicker by remember { mutableStateOf(false) }
-    if (favoritePicker)
-        PickChannel("Favorite channels", channels.filter { p.flag("star" + it.id) }) {
-            favoritePicker = false
-        }
-    var finder by remember { mutableStateOf(false) }
-    if (finder) Finder { finder = false }
     val favoriteGame =
         remember(board, p.revision) {
             board.firstOrNull { g -> g.live && g.sides.any { p.flag("team:" + it.name) } }
@@ -92,10 +87,12 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
         }
     val later = listings.filter { it.program.start > clock }
     val spot = gameSpot ?: specials.firstOrNull() ?: sports.firstOrNull()
+    val columns = if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
+
     LazyColumn(
         Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(21.dp),
-        contentPadding = PaddingValues(bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+        contentPadding = PaddingValues(bottom = 32.dp),
     ) {
         if (savedOnly) {
             item {
@@ -104,80 +101,82 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    T("My List", if (wide) 36 else 29, true)
+                    Column {
+                        T("PERSONAL LIBRARY", 11, true, amber)
+                        T("My List", if (wide) 36 else 28, true)
+                    }
                     B("‹  Home") { go(HOME_PAGE) }
                 }
             }
-            if (saved.isEmpty())
+            if (saved.isEmpty()) {
                 item {
-                    Panel("Save something for later", Modifier.fillMaxWidth()) {
-                        T("Open a movie or show and tap My List.", 17, false, muted)
-                        Spacer(Modifier.height(10.dp))
+                    GlassCard(Modifier.fillMaxWidth().padding(24.dp)) {
+                        T("Your list is empty", 20, true)
+                        Spacer(Modifier.height(6.dp))
+                        T("Open any movie or TV show and tap + My List to build your cinema queue.", 16, false, textSecondary)
+                        Spacer(Modifier.height(14.dp))
                         B("Browse Movies", true) { go(1) }
                     }
                 }
-            items(saved, key = { it.id }) { item ->
-                Column(
-                    Modifier.fillMaxWidth().clip(round).background(card).padding(14.dp),
-                    verticalArrangement = gap,
-                ) {
-                    T(if (item.show.isBlank()) item.displayTitle else item.displayShow, 21, true)
-                    H {
-                        B("View details", true) { openLibraryItem(item) }
-                        B("Remove") { libraryState.toggle(item, account) }
+            } else {
+                items(saved.chunked(columns)) { chunk ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        chunk.forEach { item ->
+                            val clean = scrubbed(item)
+                            Column(
+                                Modifier.weight(1f)
+                                    .cinemaFocusable(shape = roundLg, onClick = { openLibraryItem(item) })
+                                    .background(surfaceElevated, roundLg)
+                            ) {
+                                LibraryArtwork(item, 2f / 3f, clean.title)
+                                Column(
+                                    Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    T(clean.title, 16, true, cream, lines = 2)
+                                    if (clean.badges.isNotEmpty()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            clean.badges.take(2).forEach { MicroBadge(it, accent = it == "4K" || it == "UHD") }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Box(
+                                        Modifier.fillMaxWidth()
+                                            .cinemaFocusable(shape = round, onClick = { libraryState.toggle(item, account) })
+                                            .background(glassLight, round)
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        T("Remove", 13, true, textSecondary, lines = 1)
+                                    }
+                                }
+                            }
+                        }
+                        repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
             return@LazyColumn
         }
 
-        item {
-            H {
-                B("Search everything") { finder = true }
-                B("My List  ·  " + saved.size) { go(LIST_PAGE) }
-                if (favorites.isNotEmpty()) B("★ Favorites") { favoritePicker = true }
-                recent.firstOrNull()?.let { ch -> B("Last watched  ·  " + ch.title) { tune(ch) } }
-            }
-        }
+        // 1. Full-Bleed Hero Spotlight
         item {
             if (spot != null) {
-                Box(Modifier.fillMaxWidth().clip(round).background(card)) {
+                val chScrub = scrubbedChannel(spot.channel)
+                val (_, nextProg) = schedule(spot.channel)
+                Box(
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = 260.dp, max = 360.dp)
+                        .clip(roundLg)
+                        .background(surfaceElevated)
+                        .border(1.dp, glassBorder, roundLg)
+                ) {
                     BroadcastArt(spot, Modifier.matchParentSize())
                     Box(
                         Modifier.matchParentSize()
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(navy, navy.copy(alpha = .83f), Color.Transparent)
-                                )
-                            )
-                    )
-                    Column(
-                        Modifier.fillMaxWidth(if (wide) .7f else 1f).padding(24.dp),
-                        verticalArrangement = gap,
-                    ) {
-                        T("●  LIVE   /   " + spot.channel.title, 17, true, amber)
-                        T(spot.program.label, if (wide) 40 else 28, true, lines = 2)
-                        T("Next  ·  " + schedule(spot.channel).second, 17, false, muted, lines = 1)
-                        H {
-                            B("▶  Watch Live", true) { tune(spot.channel) }
-                            if (continuing.isNotEmpty())
-                                B("Resume " + continuing.first().displayTitle) {
-                                    watch(continuing.first())
-                                }
-                        }
-                    }
-                }
-            } else if (feature != null) {
-                val resume = p.progress(feature) > 0 && feature.url.isNotBlank()
-                Box(
-                    Modifier.fillMaxWidth().clip(round).background(card).border(1.dp, line, round)
-                ) {
-                    Art(feature, Modifier.matchParentSize(), Alignment.CenterEnd)
-                    Box(
-                        Modifier.matchParentSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xff10121d), Color(0xe610121d), Color(0x4010121d))
+                                    listOf(obsidian, obsidian.copy(alpha = 0.84f), Color.Transparent)
                                 )
                             )
                     )
@@ -185,84 +184,265 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                         Modifier.matchParentSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color(0x4d070912), Color(0xdb070912))
+                                    listOf(Color.Transparent, obsidian.copy(alpha = 0.35f), obsidian.copy(alpha = 0.92f))
                                 )
                             )
                     )
                     Column(
-                        Modifier.fillMaxWidth(if (wide) .64f else 1f)
-                            .padding(if (wide) 30.dp else 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                        Modifier.align(Alignment.BottomStart)
+                            .fillMaxWidth(if (wide) 0.68f else 1f)
+                            .padding(if (wide) 28.dp else 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        T(
-                            if (resume) "Continue watching"
-                            else if (feature.show.isBlank()) "Featured movie" else "Featured show",
-                            16,
-                            true,
-                            amber,
-                        )
-                        T(
-                            if (feature.show.isBlank()) feature.displayTitle
-                            else feature.displayShow,
-                            if (wide) 42 else 28,
-                            true,
-                            lines = 2,
-                        )
-                        if (resume && feature.show.isNotBlank())
-                            T(feature.label, 16, false, muted, lines = 2)
-                        else if (feature.description.isNotBlank())
-                            T(feature.description, 17, false, muted, lines = 2)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MicroBadge("LIVE", live = true)
+                            T(chScrub.title, 15, true, amberHighlight, lines = 1)
+                            chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
+                        }
+                        T(spot.program.label, if (wide) 36 else 26, true, cream, lines = 2)
+                        if (nextProg != "—") {
+                            T("Up next · $nextProg", 15, false, textSecondary, lines = 1)
+                        }
                         H {
-                            B(if (resume) "▶  Resume" else "View details", true) {
+                            B("▶  Watch Live", true) { tune(spot.channel) }
+                            if (continuing.isNotEmpty()) {
+                                val contScrub = scrubbed(continuing.first())
+                                B("▶  Resume ${contScrub.title}") { watch(continuing.first()) }
+                            }
+                        }
+                    }
+                }
+            } else if (feature != null) {
+                val resume = p.progress(feature) > 0 && feature.url.isNotBlank()
+                val clean = scrubbed(feature)
+                Box(
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = 270.dp, max = 370.dp)
+                        .clip(roundLg)
+                        .background(surfaceElevated)
+                        .border(1.dp, glassBorder, roundLg)
+                ) {
+                    Art(feature, Modifier.matchParentSize(), Alignment.CenterEnd)
+                    Box(
+                        Modifier.matchParentSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(obsidian, obsidian.copy(alpha = 0.88f), Color.Transparent)
+                                )
+                            )
+                    )
+                    Box(
+                        Modifier.matchParentSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, obsidian.copy(alpha = 0.32f), obsidian.copy(alpha = 0.92f))
+                                )
+                            )
+                    )
+                    Column(
+                        Modifier.align(Alignment.BottomStart)
+                            .fillMaxWidth(if (wide) 0.66f else 1f)
+                            .padding(if (wide) 28.dp else 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MicroBadge(
+                                if (resume) "CONTINUE WATCHING"
+                                else if (feature.show.isBlank()) "FEATURED MOVIE" else "FEATURED SERIES",
+                                accent = true,
+                            )
+                            clean.badges.take(3).forEach { MicroBadge(it) }
+                            val meta =
+                                listOfNotNull(
+                                    feature.duration.takeIf { it.isNotBlank() },
+                                    feature.rating.takeIf { it.isNotBlank() && it != "0" }?.let { "★ $it" },
+                                ).joinToString(" · ")
+                            if (meta.isNotBlank()) T(meta, 13, true, textSecondary, lines = 1)
+                        }
+                        T(clean.title, if (wide) 40 else 28, true, cream, lines = 2)
+                        if (clean.subtitle.isNotBlank()) {
+                            T(clean.subtitle, 15, true, amberHighlight, lines = 1)
+                        }
+                        if (resume && feature.show.isNotBlank()) {
+                            T(feature.label, 15, false, textSecondary, lines = 2)
+                        } else if (feature.description.isNotBlank()) {
+                            T(feature.description, 16, false, textSecondary, lines = 2)
+                        }
+                        H {
+                            B(if (resume) "▶  Resume" else "▶  View Details", true) {
                                 if (resume) watch(feature) else openLibraryItem(feature)
                             }
-                            if (resume) B("Details") { openLibraryItem(feature) }
+                            if (resume) B("View Details") { openLibraryItem(feature) }
                             SaveToList(feature)
                         }
                     }
                 }
             } else {
-                Panel("What would you like to watch?", Modifier.fillMaxWidth()) {
-                    T("Browse your channels, movies and shows.", 18, false, muted)
+                GlassCard(Modifier.fillMaxWidth().padding(24.dp)) {
+                    T("What would you like to watch?", 24, true)
+                    Spacer(Modifier.height(4.dp))
+                    T("Browse your live channels, movies, and shows.", 16, false, textSecondary)
                 }
             }
         }
-        item { ScoreRow(board, now) }
-        if (recent.size > 1)
+
+        // 2. Jump Back In Strip (Last Watched Live + In-Progress VOD)
+        if (recent.isNotEmpty() || continuing.isNotEmpty()) {
             item {
-                Column(verticalArrangement = gap) {
-                    T("Recently watched", 24, true)
-                    LazyRow(horizontalArrangement = gap) {
-                        items(recent) { ch -> B(ch.title) { tune(ch) } }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        T("Jump Back In", 22, true, cream)
+                        T("Resume where you left off", 14, false, textMuted)
                     }
-                }
-            }
-        if (favorites.isNotEmpty())
-            item {
-                Column(verticalArrangement = gap) {
-                    T("Favorite Channels", 24, true)
-                    LazyRow(horizontalArrangement = gap) {
-                        items(favorites, key = { it.id }) { channel ->
-                            Column(
-                                Modifier.width(if (wide) 220.dp else 178.dp)
-                                    .clip(round)
-                                    .background(card)
-                                    .clickable { tune(channel) }
-                                    .padding(13.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(recent.take(3), key = { "recent-${it.id}" }) { ch ->
+                            val chScrub = scrubbedChannel(ch)
+                            val (nowProg, _) = schedule(ch)
+                            GlassCard(
+                                modifier = Modifier.width(if (wide) 290.dp else 250.dp),
+                                shape = round,
+                                onClick = { tune(ch) },
                             ) {
-                                Logo(channel.artworkUrl)
-                                T(channel.title, 18, true, lines = 2)
-                                T(schedule(channel).first, 15, false, muted, lines = 2)
+                                Row(
+                                    Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        Modifier.size(56.dp, 44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(surfaceElevated),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Logo(ch.artworkUrl, 36)
+                                        Box(Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                                            LivePulseDot(7.dp)
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
+                                            chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
+                                        }
+                                        val progLabel = if (nowProg == "No guide") "Live broadcast" else nowProg
+                                        T(progLabel, 13, false, textSecondary, lines = 1)
+                                    }
+                                }
+                            }
+                        }
+                        items(continuing.take(6), key = { "cont-${it.id}" }) { m ->
+                            val clean = scrubbed(m)
+                            GlassCard(
+                                modifier = Modifier.width(if (wide) 290.dp else 250.dp),
+                                shape = round,
+                                onClick = { watch(m) },
+                            ) {
+                                Row(
+                                    Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(Modifier.size(56.dp, 44.dp).clip(RoundedCornerShape(10.dp))) {
+                                        LibraryArtwork(m, 1.27f, clean.title)
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        T(clean.title, 15, true, cream, lines = 1)
+                                        if (m.show.isNotBlank()) {
+                                            T("S${m.season} · E${m.episode}", 12, false, textSecondary, lines = 1)
+                                        }
+                                        Bar(p.ratio(m))
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        if (sports.isNotEmpty())
+        }
+
+        // 3. Live Scores & Instant Tune Ribbon
+        item { ScoreRow(board, now) }
+
+        // 4. Recently Added Movies (2:3 Theatrical Posters)
+        if (movies.isNotEmpty()) {
+            item {
+                HomeShelf(
+                    if (movies.first().addedAt > 0) "Recently Added Movies" else "Browse Movies",
+                    movies,
+                    wide,
+                    action = ::openLibraryItem,
+                )
+            }
+        }
+
+        // 5. Recently Updated Shows (2:3 Theatrical Posters)
+        if (shows.isNotEmpty()) {
+            item {
+                HomeShelf(
+                    if (shows.first().addedAt > 0) "Recently Updated Shows" else "Browse TV Shows",
+                    shows,
+                    wide,
+                    action = ::openLibraryItem,
+                )
+            }
+        }
+
+        // 6. Favorite Channels
+        if (favorites.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    T("Favorite Channels", 22, true, cream)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(favorites, key = { it.id }) { channel ->
+                            val chScrub = scrubbedChannel(channel)
+                            val (nowProg, _) = schedule(channel)
+                            GlassCard(
+                                modifier = Modifier.width(if (wide) 224.dp else 184.dp),
+                                shape = round,
+                                onClick = { tune(channel) },
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Logo(channel.artworkUrl, 34)
+                                        chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
+                                    }
+                                    T(chScrub.title, 16, true, cream, lines = 1)
+                                    T(
+                                        if (nowProg == "No guide") "Live broadcast" else nowProg,
+                                        13,
+                                        false,
+                                        textSecondary,
+                                        lines = 2,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Live Sports & Events
+        if (sports.isNotEmpty()) {
             item {
                 EventRow(
-                    "Trending sports",
+                    "Trending Sports",
                     remember(sports, board) {
                         sports
                             .distinctBy { it.program.name }
@@ -271,39 +451,18 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
                     },
                 )
             }
-        if (specials.isNotEmpty()) item { EventRow("Trending events", specials) }
-        if (continuing.isNotEmpty())
-            item { HomeShelf("Continue Watching", continuing, wide, true) { watch(it) } }
-        if (later.isNotEmpty()) item { EventRow("Coming up today", later) }
+        }
+        if (specials.isNotEmpty()) item { EventRow("Trending Events", specials) }
+        if (later.isNotEmpty()) item { EventRow("Coming Up Today", later) }
         val tonight =
             later.filter {
                 java.time.Instant.ofEpochMilli(it.program.start)
                     .atZone(java.time.ZoneId.systemDefault())
                     .hour >= 18
             }
-        if (tonight.isNotEmpty() && tonight.size != later.size)
-            item { EventRow("Tonight", tonight) }
+        if (tonight.isNotEmpty() && tonight.size != later.size) item { EventRow("Tonight", tonight) }
         if (now.isNotEmpty()) item { EventRow("Live Now", now) }
-        if (saved.isNotEmpty())
-            item { HomeShelf("My List", saved, wide, action = ::openLibraryItem) }
-        if (movies.isNotEmpty())
-            item {
-                HomeShelf(
-                    if (movies.first().addedAt > 0) "Recently added movies" else "Browse Movies",
-                    movies,
-                    wide,
-                    action = ::openLibraryItem,
-                )
-            }
-        if (shows.isNotEmpty())
-            item {
-                HomeShelf(
-                    if (shows.first().addedAt > 0) "Recently updated shows" else "Browse TV Shows",
-                    shows,
-                    wide,
-                    action = ::openLibraryItem,
-                )
-            }
+        if (saved.isNotEmpty()) item { HomeShelf("My List", saved, wide, action = ::openLibraryItem) }
     }
 }
 
@@ -315,30 +474,34 @@ private fun Main.HomeShelf(
     progress: Boolean = false,
     action: (Item) -> Unit,
 ) {
-    Column(verticalArrangement = gap) {
-        T(title, 24, true)
-        LazyRow(horizontalArrangement = gap) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        T(title, 22, true, cream)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(entries, key = { it.id }) { m ->
+                val clean = scrubbed(m)
+                val cardWidth = if (progress) (if (wide) 220.dp else 180.dp) else (if (wide) 160.dp else 136.dp)
                 Column(
-                    Modifier.width(if (wide) 190.dp else 152.dp)
-                        .clip(round)
-                        .background(card)
-                        .clickable { action(m) }
+                    Modifier.width(cardWidth)
+                        .cinemaFocusable(shape = roundLg, onClick = { action(m) })
+                        .background(surfaceElevated, roundLg)
                 ) {
-                    LibraryArtwork(m, if (progress) 1.65f else 1.2f)
+                    LibraryArtwork(m, if (progress) 1.65f else 2f / 3f, clean.title)
                     Column(
                         Modifier.fillMaxWidth().padding(11.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        T(
-                            if (m.show.isBlank()) m.displayTitle else m.displayShow,
-                            17,
-                            true,
-                            lines = 2,
-                        )
+                        T(clean.title, 15, true, cream, lines = 2)
+                        if (clean.badges.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                clean.badges.take(2).forEach {
+                                    MicroBadge(it, accent = it == "4K" || it == "UHD")
+                                }
+                            }
+                        }
                         if (progress) {
-                            if (m.show.isNotBlank())
-                                T("Season ${m.season} · Episode ${m.episode}", 14, false, muted)
+                            if (m.show.isNotBlank()) {
+                                T("Season ${m.season} · Episode ${m.episode}", 13, false, textSecondary)
+                            }
                             Bar(p.ratio(m))
                         }
                     }

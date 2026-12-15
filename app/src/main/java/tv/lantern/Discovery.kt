@@ -123,94 +123,116 @@ fun Main.Finder(close: () -> Unit) {
         onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Column(
-            Modifier.fillMaxSize().background(navy).systemBarsPadding().imePadding().padding(20.dp),
-            verticalArrangement = gap,
+        Box(
+            Modifier.fillMaxSize()
+                .background(obsidian.copy(alpha = 0.88f))
+                .systemBarsPadding()
+                .imePadding()
+                .padding(24.dp),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
-                OutlinedTextField(
-                    query,
-                    { query = it },
-                    Modifier.weight(1f),
-                    singleLine = true,
-                    shape = round,
-                    placeholder = { T("Title, team or channel", 17, false, muted) },
-                )
-                B("Close") { close() }
-            }
-            H {
-                listOf("All", "Channels", "Programs", "Movies", "TV Shows").forEach { f ->
-                    B(f, scope == f) { scope = f }
-                }
-            }
-            if (query.isBlank())
-                T("Search your guide and loaded movie and TV categories.", 18, false, muted)
-            else if (hits == null) Skeleton()
-            else if (hits.isNullOrEmpty())
-                T("No matches. Try fewer words or load another category.")
-            else
-                key(query, scope) {
-                    LazyColumn(verticalArrangement = gap) {
-                        items(hits.orEmpty()) { hit ->
-                            val ch = hit.item
-                            val pr = hit.program
-                            val upcoming = pr != null && pr.start > now
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clip(round)
-                                    .background(card)
-                                    .clickable {
-                                        if (upcoming && pr != null)
-                                            remind(pr.label, ch.title, pr.start, pr.stop)
-                                        else {
-                                            close()
-                                            if (ch.live) tune(ch) else openLibraryItem(ch)
-                                        }
-                                    }
-                                    .padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = gap,
-                            ) {
-                                Logo(pr?.image ?: ch.artworkUrl, 56)
-                                Column(Modifier.weight(1f)) {
-                                    T(
-                                        pr?.label ?: ch.displayShow.ifBlank { ch.displayTitle },
-                                        19,
-                                        true,
-                                        lines = 2,
-                                    )
-                                    T(
-                                        when {
-                                            pr != null ->
-                                                ch.title +
-                                                    "  ·  " +
-                                                    java.time.Instant.ofEpochMilli(pr.start)
-                                                        .atZone(java.time.ZoneId.systemDefault())
-                                                        .format(
-                                                            java.time.format.DateTimeFormatter
-                                                                .ofPattern("EEE h:mm a")
-                                                        )
-                                            ch.live -> schedule(ch).first
-                                            ch.show.isNotBlank() -> "TV Show"
-                                            else -> "Movie"
-                                        },
-                                        16,
-                                        false,
-                                        muted,
-                                        lines = 2,
-                                    )
-                                }
-                                T(
-                                    if (upcoming) "Remind me"
-                                    else if (ch.live) "▶ Live" else "Details",
-                                    16,
-                                    true,
-                                    amber,
-                                )
-                            }
+            GlassCard(
+                Modifier.fillMaxWidth().widthIn(max = 820.dp).fillMaxHeight(),
+                shape = roundLg,
+                backgroundColor = surfaceElevated,
+            ) {
+                Column(
+                    Modifier.fillMaxSize().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
+                        OutlinedTextField(
+                            query,
+                            { query = it },
+                            Modifier.weight(1f),
+                            singleLine = true,
+                            shape = round,
+                            placeholder = { T("Search movies, shows, live channels, or teams…", 16, false, textSecondary) },
+                        )
+                        B("Close") { close() }
+                    }
+                    H {
+                        listOf("All", "Channels", "Programs", "Movies", "TV Shows").forEach { f ->
+                            B(f, scope == f) { scope = f }
                         }
                     }
+                    if (query.isBlank())
+                        T("Search your guide and loaded movie and TV categories.", 16, false, textSecondary)
+                    else if (hits == null) Skeleton()
+                    else if (hits.isNullOrEmpty())
+                        T("No matches. Try fewer words or load another category.", 16, false, textSecondary)
+                    else
+                        key(query, scope) {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(hits.orEmpty()) { hit ->
+                                    val ch = hit.item
+                                    val pr = hit.program
+                                    val upcoming = pr != null && pr.start > now
+                                    val chScrub = if (ch.live) scrubbedChannel(ch) else scrubbed(ch)
+                                    GlassCard(
+                                        Modifier.fillMaxWidth(),
+                                        shape = round,
+                                        onClick = {
+                                            if (upcoming && pr != null)
+                                                remind(pr.label, ch.title, pr.start, pr.stop)
+                                            else {
+                                                close()
+                                                if (ch.live) tune(ch) else openLibraryItem(ch)
+                                            }
+                                        },
+                                    ) {
+                                        Row(
+                                            Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = gap,
+                                        ) {
+                                            Logo(pr?.image ?: ch.artworkUrl, 52)
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    T(
+                                                        pr?.label ?: chScrub.title,
+                                                        17,
+                                                        true,
+                                                        cream,
+                                                        Modifier.weight(1f, false),
+                                                        lines = 2,
+                                                    )
+                                                    if (pr == null) {
+                                                        chScrub.badges.take(2).forEach { MicroBadge(it, accent = it == "4K" || it == "UHD") }
+                                                    }
+                                                }
+                                                val sub =
+                                                    when {
+                                                        pr != null ->
+                                                            chScrub.title +
+                                                                "  ·  " +
+                                                                java.time.Instant.ofEpochMilli(pr.start)
+                                                                    .atZone(java.time.ZoneId.systemDefault())
+                                                                    .format(
+                                                                        java.time.format.DateTimeFormatter
+                                                                            .ofPattern("EEE h:mm a")
+                                                                    )
+                                                        ch.live -> schedule(ch).first.let { if (it == "No guide") "Live broadcast" else it }
+                                                        ch.show.isNotBlank() -> "TV Show"
+                                                        else -> "Movie"
+                                                    }
+                                                T(sub, 14, false, textSecondary, lines = 2)
+                                            }
+                                            MicroBadge(
+                                                if (upcoming) "Remind me"
+                                                else if (ch.live) "▶ Live" else "Details",
+                                                accent = true,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                 }
+            }
         }
     }
 }
@@ -225,38 +247,47 @@ fun Main.Surf(close: () -> Unit) {
             else -> channels
         }
     Column(
-        Modifier.fillMaxWidth().background(navy.copy(.96f)).padding(12.dp),
+        Modifier.fillMaxWidth().background(obsidian.copy(alpha = 0.94f)).border(1.dp, glassBorder).padding(14.dp),
         verticalArrangement = gap,
     ) {
         H {
             B("Close") { close() }
             listOf("All", "Favorites", "Recent").forEach { f -> B(f, f == mode) { mode = f } }
         }
-        if (rows.isEmpty()) T("Star a channel to add it here.")
+        if (rows.isEmpty()) T("Star a channel to add it here.", 16, false, textSecondary)
         else
             key(mode) {
                 val scroll =
                     rememberLazyListState(
                         rows.indexOfFirst { it.id == p.current.id }.coerceAtLeast(0)
                     )
-                LazyRow(state = scroll, horizontalArrangement = gap) {
+                LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(rows, key = { it.id }) { ch ->
                         val active = ch.id == p.current.id
-                        Column(
-                            Modifier.width(248.dp)
-                                .clip(round)
-                                .background(card)
-                                .border(2.dp, if (active) amber else line, round)
-                                .clickable {
-                                    close()
-                                    if (!active) tune(ch)
-                                }
-                                .padding(12.dp)
+                        val chScrub = scrubbedChannel(ch)
+                        GlassCard(
+                            Modifier.width(256.dp),
+                            shape = round,
+                            selected = active,
+                            onClick = {
+                                close()
+                                if (!active) tune(ch)
+                            },
                         ) {
-                            T(ch.title, 18, true, if (active) amber else cream, lines = 1)
-                            val info = schedule(ch)
-                            T(info.first, 17, true, lines = 1)
-                            T("Next · " + info.second, 15, false, muted, lines = 1)
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    T(chScrub.title, 16, true, if (active) amberHighlight else cream, Modifier.weight(1f, false), lines = 1)
+                                    chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
+                                }
+                                val info = schedule(ch)
+                                T(if (info.first == "No guide") "Live broadcast" else info.first, 15, true, cream, lines = 1)
+                                if (info.second != "—") {
+                                    T("Next · ${info.second}", 13, false, textSecondary, lines = 1)
+                                }
+                            }
                         }
                     }
                 }

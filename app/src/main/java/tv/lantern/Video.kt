@@ -70,26 +70,27 @@ fun Main.Video(expanded: Boolean) {
         )
         if (surf) Box(Modifier.align(Alignment.BottomCenter)) { Surf { surf = false } }
         else if (!expanded || controls || !p.playing || !local) {
+            val chScrub = scrubbedChannel(m)
+            val (nowProg, nextProg) = if (m.live) schedule(m) else "" to ""
             Column(
                 Modifier.align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(Color(0xd6000000), Color.Transparent))
+                        Brush.verticalGradient(listOf(obsidian.copy(alpha = 0.88f), Color.Transparent))
                     )
                     .padding(14.dp)
             ) {
                 H {
                     if (expanded) B("‹  Back") { closePlayer() }
                     if (expanded && m.live) B("Stats", statsOpen) { statsOpen = !statsOpen }
-                    if (m.live)
-                        T(
-                            "● LIVE",
-                            16,
-                            true,
-                            cream,
-                            Modifier.clip(round).background(Color(0xffcf3433)).padding(10.dp, 6.dp),
-                        )
-                    if (!local) T(p.destination, 16, true)
+                    if (m.live) {
+                        MicroBadge("LIVE", live = true)
+                        if (!expanded) {
+                            T(chScrub.title, 15, true, cream, lines = 1)
+                            chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
+                        }
+                    }
+                    if (!local) MicroBadge(p.destination, accent = true)
                     if (expanded) {
                         B(if (local) "Watch on TV" else "Back to tablet") { openTv() }
                         if (local) {
@@ -103,10 +104,10 @@ fun Main.Video(expanded: Boolean) {
                 Modifier.align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xed000000)))
+                        Brush.verticalGradient(listOf(Color.Transparent, obsidian.copy(alpha = 0.94f)))
                     )
                     .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!m.live && p.seekable && p.length > 0) {
                     var drag by remember(m) { mutableStateOf<Float?>(null) }
@@ -126,16 +127,19 @@ fun Main.Video(expanded: Boolean) {
                     }
                 }
                 val title =
-                    if (m.live) schedule(m).first.takeUnless { it == "No guide" } ?: m.title
-                    else m.label
+                    if (m.live) nowProg.takeUnless { it == "No guide" } ?: chScrub.title
+                    else scrubbed(m).title
                 if (expanded) {
-                    T(title, 24, true, lines = 2)
+                    T(title, 24, true, cream, lines = 2)
                     if (m.live)
                         T(
-                            m.title + "    ·    Next   " + schedule(m).second,
-                            17,
+                            buildString {
+                                append(chScrub.title)
+                                if (nextProg != "—") append("   ·   Next: $nextProg")
+                            },
+                            16,
                             false,
-                            cream,
+                            textSecondary,
                             lines = 2,
                         )
                     H {
@@ -181,10 +185,27 @@ fun Main.Video(expanded: Boolean) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = gap,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        T(title, 18, true, mod = Modifier.weight(1f), lines = 2)
-                        B("Full Screen") {
+                        Column(Modifier.weight(1f)) {
+                            T(title, 17, true, cream, lines = 1)
+                            if (m.live && nextProg != "—") {
+                                T("Next · $nextProg", 13, false, textSecondary, lines = 1)
+                            }
+                        }
+                        if (m.live) {
+                            val k = "star" + m.id
+                            B(if (p.flag(k)) "★" else "☆", p.flag(k)) {
+                                p.save(k, !p.flag(k))
+                            }
+                            B("↺ Last") {
+                                channels
+                                    .firstOrNull { it.id == p.text("previous") }
+                                    ?.let { p.start(it) }
+                                    ?: run { p.notice = "Choose a second channel first." }
+                            }
+                        }
+                        B("Full Screen", true) {
                             full = true
                             p.save("full", true)
                         }

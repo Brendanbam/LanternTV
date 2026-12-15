@@ -57,33 +57,60 @@ fun Main.remind(name: String, network: String, start: Long, end: Long) {
 fun Main.PickChannel(title: String, options: List<Item>, close: () -> Unit) {
     var q by remember { mutableStateOf("") }
     Dialog(onDismissRequest = close) {
-        Column(
-            Modifier.fillMaxWidth().background(navy, round).padding(16.dp),
-            verticalArrangement = gap,
+        GlassCard(
+            Modifier.fillMaxWidth().padding(4.dp),
+            shape = roundLg,
+            backgroundColor = surfaceElevated,
         ) {
-            T(title, 21, true)
-            B("Close") { close() }
-            OutlinedTextField(
-                q,
-                { q = it },
-                singleLine = true,
-                placeholder = { T("Find a channel") },
-            )
-            LazyColumn(verticalArrangement = gap) {
-                items(options.filter { it.title.contains(q, true) }) { ch ->
-                    val info = schedule(ch)
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .background(card, round)
-                            .clickable {
+            Column(Modifier.padding(18.dp), verticalArrangement = gap) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    T(title, 20, true, cream, Modifier.weight(1f))
+                    B("Close") { close() }
+                }
+                OutlinedTextField(
+                    q,
+                    { q = it },
+                    Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = round,
+                    placeholder = { T("Find a channel", 15, false, textSecondary) },
+                )
+                LazyColumn(
+                    Modifier.heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(options.filter { it.title.contains(q, true) }) { ch ->
+                        val chScrub = scrubbedChannel(ch)
+                        val info = schedule(ch)
+                        GlassCard(
+                            Modifier.fillMaxWidth(),
+                            shape = round,
+                            onClick = {
                                 close()
                                 tune(ch)
+                            },
+                        ) {
+                            Column(
+                                Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    T(chScrub.title, 17, true, amberHighlight, Modifier.weight(1f, false), lines = 1)
+                                    chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
+                                }
+                                T(if (info.first == "No guide") "Live broadcast" else info.first, 15, false, cream, lines = 1)
+                                if (info.second != "—") {
+                                    T("Next · ${info.second}", 14, false, textSecondary, lines = 1)
+                                }
                             }
-                            .padding(16.dp)
-                    ) {
-                        T(ch.title, 19, true, amber)
-                        T(info.first, 17)
-                        T("Next · " + info.second, 16, false, muted)
+                        }
                     }
                 }
             }
@@ -225,27 +252,34 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
     options?.let { PickChannel("Check the broadcast", it) { options = null } }
     selected?.let { m ->
         Dialog(onDismissRequest = { selected = null }) {
-            Column(Modifier.background(card, round).padding(16.dp), verticalArrangement = gap) {
-                T(m.name, 20, true)
-                m.sides.forEach { s ->
-                    val key = "team:" + s.name
-                    B((if (p.flag(key)) "★ " else "☆ ") + s.name, p.flag(key)) {
-                        p.save(key, !p.flag(key))
+            GlassCard(
+                Modifier.fillMaxWidth(),
+                shape = roundLg,
+                backgroundColor = surfaceElevated,
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = gap) {
+                    T(m.name, 20, true)
+                    m.sides.forEach { s ->
+                        val key = "team:" + s.name
+                        B((if (p.flag(key)) "★ " else "☆ ") + s.name, p.flag(key), Modifier.fillMaxWidth()) {
+                            p.save(key, !p.flag(key))
+                        }
                     }
+                    B("Done", true, Modifier.fillMaxWidth()) { selected = null }
                 }
-                B("Done") { selected = null }
             }
         }
     }
-    Column(verticalArrangement = gap) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         H {
-            T("Live Scores", 24, true)
+            LivePulseDot(9.dp)
+            T("Live Scores", 22, true, cream)
             B(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
             T(
                 if (channels.firstOrNull()?.local == true) "Sample scores" else scoreNote,
-                15,
+                14,
                 false,
-                muted,
+                textSecondary,
             )
         }
         if (matches.any { it.league != "Demo" })
@@ -257,9 +291,9 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
             T(
                 if (mode == "My teams") "Tap Teams on a game to follow a team."
                 else "No games here right now. Try All.",
-                17,
+                16,
                 false,
-                muted,
+                textSecondary,
             )
         if (matches.isEmpty()) {
             if (scoreNote == "Checking scores…") Skeleton()
@@ -267,12 +301,12 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                 T(
                     if (scoreNote == "Scores unavailable") "We’ll retry automatically."
                     else "No games listed today.",
-                    17,
+                    16,
                     false,
-                    muted,
+                    textSecondary,
                 )
         }
-        LazyRow(horizontalArrangement = gap) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(sorted) { m ->
                 val net = m.networks.joinToString(" / ")
                 val exact =
@@ -296,63 +330,113 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                     } else if (m.state == "pre") remind(m.name, net, m.start, m.start + 10800000)
                     else if (m.eventId != "" && m.league in leagues) box = m else selected = m
                 }
-                Column(
-                    Modifier.width(312.dp)
-                        .clip(round)
-                        .background(card)
-                        .clickable { action() }
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
+                GlassCard(
+                    modifier = Modifier.width(314.dp),
+                    shape = roundLg,
+                    selected = m.close && !hidden,
+                    onClick = action,
                 ) {
-                    T(
-                        m.league +
-                            "  ·  " +
-                            m.detail +
-                            if (m.close && !hidden) "  ·  Close" else "",
-                        16,
-                        true,
-                        amber,
-                        lines = 1,
-                    )
-                    if (m.sides.isEmpty()) T(m.name, 18, true, lines = 2)
-                    m.sides.take(2).forEach { s ->
+                    Column(
+                        Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Logo(s.logo, 28)
-                            T(s.name, 17, true, mod = Modifier.weight(1f), lines = 1)
-                            if (!hidden) T(s.points, 20, true)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (m.live) LivePulseDot(7.dp)
+                                T(
+                                    m.league + " · " + m.detail,
+                                    13,
+                                    true,
+                                    amberHighlight,
+                                    lines = 1,
+                                )
+                                if (m.close && !hidden && m.live) {
+                                    MicroBadge("CLOSE", accent = true)
+                                }
+                            }
+                            if (m.sides.isNotEmpty()) {
+                                Box(
+                                    Modifier.cinemaFocusable(shape = pill, onClick = { selected = m })
+                                        .background(if (isFavTeam) amber.copy(alpha = 0.16f) else glassLight, pill)
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    T(
+                                        if (isFavTeam) "★ Teams" else "☆ Teams",
+                                        12,
+                                        true,
+                                        if (isFavTeam) amber else textSecondary,
+                                        lines = 1,
+                                    )
+                                }
+                            }
                         }
-                    }
-                    if (m.eventId != "" && m.league in leagues)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+
+                        if (m.sides.isEmpty()) T(m.name, 17, true, cream, lines = 2)
+                        m.sides.take(2).forEach { s ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Logo(s.logo, 26)
+                                T(s.name, 16, true, cream, Modifier.weight(1f), lines = 1)
+                                if (!hidden) T(s.points, 20, true, cream)
+                            }
+                        }
+
+                        HorizontalDivider(color = glassBorder)
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             T(
                                 net.ifBlank { "TV guide" },
-                                16,
+                                13,
                                 false,
-                                muted,
+                                textSecondary,
                                 Modifier.weight(1f),
                                 lines = 1,
                             )
-                            TextButton(onClick = { box = m }) { T("Game stats", 16, true, amber) }
-                        }
-                    else T(net.ifBlank { "Check TV guide" }, 16, false, muted, lines = 1)
-                    H {
-                        B(
-                            if (m.live) if (exact.size == 1) "▶ Watch Live" else "Find channel"
-                            else if (m.state == "pre") "Remind me" else "Final",
-                            m.live,
-                        ) {
-                            action()
-                        }
-                        if (m.sides.isNotEmpty())
-                            B(
-                                if (m.sides.any { p.flag("team:" + it.name) }) "★ Teams"
-                                else "☆ Teams"
-                            ) {
-                                selected = m
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (m.eventId != "" && m.league in leagues) {
+                                    Box(
+                                        Modifier.cinemaFocusable(shape = round, onClick = { box = m })
+                                            .background(glassLight, round)
+                                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                                    ) {
+                                        T("Game stats", 12, true, cream, lines = 1)
+                                    }
+                                }
+                                Box(
+                                    Modifier.cinemaFocusable(
+                                        shape = round,
+                                        selected = m.live,
+                                        onClick = action,
+                                    )
+                                        .background(if (m.live) amber else glassLight, round)
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    T(
+                                        if (m.live) if (exact.size == 1) "▶ Watch Live" else "Find channel"
+                                        else if (m.state == "pre") "Remind me" else "Final",
+                                        12,
+                                        true,
+                                        if (m.live) obsidian else cream,
+                                        lines = 1,
+                                    )
+                                }
                             }
+                        }
                     }
                 }
             }
@@ -363,54 +447,68 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
 @Composable
 fun Skeleton() {
     Row(horizontalArrangement = gap) {
-        repeat(3) { Box(Modifier.width(240.dp).height(112.dp).background(card, round)) }
+        repeat(3) {
+            Box(
+                Modifier.width(240.dp)
+                    .height(112.dp)
+                    .background(surfaceElevated, roundLg)
+                    .border(1.dp, glassBorder, roundLg)
+            )
+        }
     }
 }
 
 @Composable
 fun Main.EventRow(label: String, entries: List<Airing>) {
-    Column(verticalArrangement = gap) {
-        T(label, 24, true)
-        LazyRow(horizontalArrangement = gap) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        T(label, 22, true, cream)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(entries.distinctBy { it.program.label to it.program.start }.take(60)) { a ->
                 val live = a.program.start <= clock
-                Column(
-                    Modifier.width(288.dp)
-                        .clip(round)
-                        .background(card)
-                        .clickable {
-                            if (live) tune(a.channel)
-                            else
-                                remind(
-                                    a.program.label,
-                                    a.channel.title,
-                                    a.program.start,
-                                    a.program.stop,
-                                )
-                        }
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                val chScrub = scrubbedChannel(a.channel)
+                GlassCard(
+                    modifier = Modifier.width(288.dp),
+                    shape = roundLg,
+                    onClick = {
+                        if (live) tune(a.channel)
+                        else
+                            remind(
+                                a.program.label,
+                                a.channel.title,
+                                a.program.start,
+                                a.program.stop,
+                            )
+                    },
                 ) {
-                    if (a.channel.local || a.program.image != null)
-                        BroadcastArt(a, Modifier.fillMaxWidth().height(94.dp).clip(round))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Logo(a.channel.artworkUrl)
-                        T(a.channel.title, 16, true, amber, lines = 1)
-                    }
-                    T(a.program.label, 20, true, lines = 2)
-                    if (live)
-                        Bar(
-                            ((clock - a.program.start).toFloat() /
-                                    (a.program.stop - a.program.start))
-                                .coerceIn(0f, 1f)
+                    Column(
+                        Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (a.channel.local || a.program.image != null)
+                            BroadcastArt(a, Modifier.fillMaxWidth().height(94.dp).clip(round))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Logo(a.channel.artworkUrl, 28)
+                            T(chScrub.title, 14, true, amberHighlight, Modifier.weight(1f, false), lines = 1)
+                            if (live) MicroBadge("LIVE", live = true)
+                        }
+                        T(a.program.label, 18, true, cream, lines = 2)
+                        if (live)
+                            Bar(
+                                ((clock - a.program.start).toFloat() /
+                                        (a.program.stop - a.program.start))
+                                    .coerceIn(0f, 1f)
+                            )
+                        T(
+                            if (live) "▶  Watch Live"
+                            else localTime(a.program.start) + "  ·  Remind me",
+                            14,
+                            true,
+                            if (live) amber else textSecondary,
                         )
-                    T(
-                        if (live) "▶  Watch Live"
-                        else localTime(a.program.start) + "  ·  Remind me",
-                        16,
-                        true,
-                        muted,
-                    )
+                    }
                 }
             }
         }

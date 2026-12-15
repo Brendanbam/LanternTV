@@ -2,11 +2,13 @@ package tv.lantern
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,26 +22,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
-
-val navy = Color(0xff101217)
-val card = Color(0xff1d222b)
-val amber = Color(0xffffc367)
-val cream = Color(0xfffff8ec)
-val mint = Color(0xffffc367)
-val muted = Color(0xffbbc5d0)
-val line = Color(0xff384254)
-val round = RoundedCornerShape(12.dp)
-val gap = Arrangement.spacedBy(8.dp)
-val palette =
-    darkColorScheme(
-        primary = amber,
-        onPrimary = navy,
-        background = navy,
-        surface = card,
-        onSurface = cream,
-        onBackground = cream,
-        secondary = mint,
-    )
 
 @Composable
 fun T(
@@ -55,7 +37,7 @@ fun T(
         mod,
         color = c,
         fontSize = size.sp,
-        lineHeight = (size * 1.24).sp,
+        lineHeight = (size * 1.26).sp,
         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         maxLines = lines,
         overflow = TextOverflow.Ellipsis,
@@ -64,23 +46,14 @@ fun T(
 
 @Composable
 fun B(s: String, on: Boolean = false, mod: Modifier = Modifier, action: () -> Unit) {
-    var focus by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focus) 1.035f else 1f, label = "Button focus")
     Box(
-        mod.defaultMinSize(56.dp, 56.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .onFocusChanged { focus = it.isFocused }
-            .clip(round)
-            .background(if (on) amber else card.copy(alpha = .92f))
-            .border(if (focus) 3.dp else 1.dp, if (focus) cream else if (on) amber else line, round)
-            .clickable(onClick = action)
-            .padding(15.dp, 10.dp),
+        mod.defaultMinSize(52.dp, 50.dp)
+            .cinemaFocusable(shape = round, selected = on, onClick = action)
+            .background(if (on) amber else glassSurface, round)
+            .padding(horizontal = 18.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
-        T(s, 17, true, if (on) navy else cream, lines = 2)
+        T(s, 16, true, if (on) obsidian else cream, lines = 2)
     }
 }
 
@@ -96,8 +69,8 @@ fun H(mod: Modifier = Modifier, body: @Composable RowScope.() -> Unit) {
 
 @Composable
 fun Bar(value: Float) {
-    Box(Modifier.fillMaxWidth().height(7.dp).clip(round).background(line)) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(value).background(mint))
+    Box(Modifier.fillMaxWidth().height(6.dp).clip(pill).background(glassLight)) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(value.coerceIn(0f, 1f)).clip(pill).background(amber))
     }
 }
 
@@ -109,22 +82,166 @@ private val destinations =
         Destination(0, "Live TV", "▣"),
         Destination(1, "Movies", "▶"),
         Destination(2, "TV Shows", "▤"),
+        Destination(LIST_PAGE, "My List", "★"),
         Destination(3, "Settings", "⚙"),
     )
 
 @Composable
 private fun Main.BottomNavigation() {
-    HorizontalDivider(color = line)
-    NavigationBar(containerColor = card, windowInsets = WindowInsets(0.dp)) {
-        destinations.forEach { tab ->
+    HorizontalDivider(color = glassBorder)
+    NavigationBar(containerColor = surfaceElevated, windowInsets = WindowInsets(0.dp)) {
+        destinations.filter { it.page != LIST_PAGE }.forEach { tab ->
             val active = tab.page == page || (tab.page == HOME_PAGE && page == LIST_PAGE)
             NavigationBarItem(
                 selected = active,
                 onClick = { go(tab.page) },
-                icon = { T(tab.icon, 20, true, if (active) navy else muted) },
-                label = { T(tab.label, 12, active, if (active) cream else muted, lines = 2) },
+                icon = { T(tab.icon, 20, true, if (active) obsidian else textSecondary) },
+                label = { T(tab.label, 12, active, if (active) cream else textSecondary, lines = 2) },
                 colors = NavigationBarItemDefaults.colors(indicatorColor = amber),
             )
+        }
+    }
+}
+
+@Composable
+private fun Main.LeftNavigationRail(
+    savedCount: Int,
+    onSearch: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val railWidth by
+        animateFloatAsState(
+            targetValue = if (expanded) 220f else 72f,
+            animationSpec = tween(durationMillis = 220),
+            label = "RailWidth",
+        )
+
+    Column(
+        Modifier.width(railWidth.dp)
+            .fillMaxHeight()
+            .background(glassSurface)
+            .border(1.dp, glassBorder)
+            .onFocusChanged { if (!it.hasFocus) expanded = false }
+            .padding(vertical = 16.dp, horizontal = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Brand emblem + expand toggle
+            Row(
+                Modifier.fillMaxWidth()
+                    .cinemaFocusable(
+                        shape = round,
+                        onFocused = { expanded = true },
+                        onClick = { expanded = !expanded },
+                    )
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LanternIcon()
+                if (expanded) {
+                    Column(Modifier.weight(1f)) {
+                        T("Lantern TV", 18, true, cream, lines = 1)
+                        T(
+                            if (provider == null) "DEMO" else "CINEMA OS",
+                            10,
+                            true,
+                            amber,
+                            lines = 1,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            // Search Trigger
+            RailItem(
+                icon = "⌕",
+                label = "Search",
+                expanded = expanded,
+                active = false,
+                onFocused = { expanded = true },
+                onClick = onSearch,
+            )
+
+            HorizontalDivider(color = glassBorder, modifier = Modifier.padding(vertical = 4.dp))
+
+            // Primary Navigation
+            destinations.filter { it.page != 3 }.forEach { dest ->
+                val isActive = dest.page == page
+                RailItem(
+                    icon = dest.icon,
+                    label = dest.label,
+                    expanded = expanded,
+                    active = isActive,
+                    liveDot = dest.page == 0,
+                    badge = if (dest.page == LIST_PAGE && savedCount > 0) savedCount.toString() else null,
+                    onFocused = { expanded = true },
+                    onClick = { go(dest.page) },
+                )
+            }
+        }
+
+        // Bottom Pinned: Watch on TV + Settings
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            HorizontalDivider(color = glassBorder, modifier = Modifier.padding(vertical = 4.dp))
+            RailItem(
+                icon = "⊡",
+                label = if (p.destination.isEmpty()) "Watch on TV" else "Casting",
+                expanded = expanded,
+                active = p.destination.isNotEmpty(),
+                onFocused = { expanded = true },
+                onClick = { openTv() },
+            )
+            RailItem(
+                icon = "⚙",
+                label = "Settings",
+                expanded = expanded,
+                active = page == 3,
+                onFocused = { expanded = true },
+                onClick = { go(3) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RailItem(
+    icon: String,
+    label: String,
+    expanded: Boolean,
+    active: Boolean,
+    liveDot: Boolean = false,
+    badge: String? = null,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .cinemaFocusable(
+                shape = round,
+                selected = active,
+                onFocused = onFocused,
+                onClick = onClick,
+            )
+            .background(if (active) amber.copy(alpha = 0.16f) else Color.Transparent, round)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            T(icon, 20, true, if (active) amber else textSecondary, lines = 1)
+            if (liveDot) {
+                LivePulseDot(size = 7.dp, modifier = Modifier.offset(x = 3.dp, y = (-2).dp))
+            }
+        }
+        if (expanded) {
+            T(label, 15, active, if (active) amberHighlight else cream, Modifier.weight(1f), lines = 1)
+            if (badge != null) {
+                MicroBadge(badge, accent = true)
+            }
         }
     }
 }
@@ -136,8 +253,11 @@ fun Main.Lantern() {
     CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
         MaterialTheme(colorScheme = palette) {
             BoxWithConstraints(
-                Modifier.fillMaxSize().background(navy).systemBarsPadding().imePadding()
+                Modifier.fillMaxSize().background(obsidian).systemBarsPadding().imePadding()
             ) {
+                val ambientEnabled = p.flag("ambientGlow", true)
+                AmbientLanternBackdrop(accent = amber, enabled = ambientEnabled)
+
                 if (!initialized) {
                     T(
                         if (connecting) loginStatus else "Lantern TV",
@@ -150,19 +270,16 @@ fun Main.Lantern() {
                 }
                 val savedScreens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 val wide = maxWidth >= 880.dp && maxWidth > maxHeight
-                val stacked = maxWidth < 1000.dp || LocalDensity.current.fontScale > 1.18f
-                val demo =
-                    if (provider != null) false
-                    else if (full) p.current.local
-                    else if (page == 0) channels.firstOrNull()?.local == true
-                    else if (page == 3)
-                        channels.firstOrNull()?.local == true ||
-                            p.catalog.firstOrNull()?.local == true
-                    else p.catalog.firstOrNull()?.local == true
+                val useRail = wide || maxWidth >= 600.dp
+                val stacked = !useRail
+                var spotlightSearch by remember { mutableStateOf(false) }
+                if (spotlightSearch) Finder { spotlightSearch = false }
+
                 BackHandler(
-                    statsOpen || full || detail != null || page != HOME_PAGE || sheet != ""
+                    spotlightSearch || statsOpen || full || detail != null || page != HOME_PAGE || sheet != ""
                 ) {
                     when {
+                        spotlightSearch -> spotlightSearch = false
                         sheet != "" -> sheet = ""
                         statsOpen -> statsOpen = false
                         full -> closePlayer()
@@ -174,129 +291,159 @@ fun Main.Lantern() {
                         else -> go(HOME_PAGE)
                     }
                 }
-                Column(Modifier.fillMaxSize()) {
-                    if (!full) {
-                        @Composable
-                        fun brand() {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                LanternIcon()
-                                Column {
-                                    T("Lantern TV", 24, true)
-                                    T(if (demo) "DEMO MODE" else "MY LIBRARY", 12, true, amber)
-                                }
-                            }
-                        }
-                        @Composable
-                        fun tabs() {
-                            H {
-                                destinations.forEach { tab ->
-                                    B(
-                                        tab.label,
-                                        tab.page == page ||
-                                            (tab.page == HOME_PAGE && page == LIST_PAGE),
+
+                val savedCount =
+                    remember(p.catalog, provider?.account, p.revision) {
+                        libraryState.bookmarks(p.catalog, provider?.account).size
+                    }
+
+                Row(Modifier.fillMaxSize()) {
+                    if (useRail && !full) {
+                        LeftNavigationRail(
+                            savedCount = savedCount,
+                            onSearch = { spotlightSearch = true },
+                        )
+                    }
+
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        if (!full) {
+                            // Minimal top-right utility strip (or compact portrait header)
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .padding(
+                                        horizontal = if (useRail) 24.dp else 16.dp,
+                                        vertical = 10.dp,
+                                    ),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!useRail) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        go(tab.page)
+                                        LanternIcon()
+                                        T("Lantern TV", 20, true)
+                                    }
+                                } else if (p.destination.isNotEmpty()) {
+                                    MicroBadge("Casting · ${p.destination}", accent = true)
+                                } else {
+                                    Spacer(Modifier.width(1.dp))
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (!useRail) {
+                                        Box(
+                                            Modifier.cinemaFocusable(
+                                                shape = pill,
+                                                onClick = { spotlightSearch = true },
+                                            )
+                                            .background(glassSurface, pill)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            T("⌕ Search", 14, true, cream, lines = 1)
+                                        }
+                                    }
+                                    Box(
+                                        Modifier.cinemaFocusable(
+                                            shape = pill,
+                                            selected = p.destination.isNotEmpty(),
+                                            onClick = { openTv() },
+                                        )
+                                        .background(glassSurface, pill)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        T(
+                                            if (p.destination.isEmpty()) "⊡ Watch on TV"
+                                            else "Back to tablet",
+                                            13,
+                                            true,
+                                            amberHighlight,
+                                            lines = 1,
+                                        )
+                                    }
+                                    Box(
+                                        Modifier.clip(pill)
+                                            .background(glassSurface)
+                                            .border(1.dp, glassBorder, pill)
+                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        T(localTime(clock), 13, true, cream, lines = 1)
                                     }
                                 }
                             }
                         }
-                        @Composable
-                        fun cast() {
-                            B(if (p.destination == "") "▣  Watch on TV" else "Back to tablet") {
-                                openTv()
-                            }
-                        }
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .background(Color(0xff101217))
-                                .padding(horizontal = 18.dp, vertical = 9.dp),
-                            verticalArrangement = gap,
+
+                        Box(
+                            if (full) Modifier.fillMaxSize()
+                            else Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (useRail) 24.dp else 16.dp)
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                brand()
-                                if (!stacked) tabs()
-                                cast()
-                            }
-                        }
-                        if (p.destination != "")
-                            T(
-                                "Watching on ${p.destination}",
-                                17,
-                                true,
-                                amber,
-                                Modifier.padding(start = 18.dp),
-                            )
-                    }
-                    Box(
-                        if (full) Modifier.fillMaxSize()
-                        else Modifier.weight(1f).fillMaxWidth().padding(24.dp, 16.dp)
-                    ) {
-                        if (full) {
-                            if (wide)
-                                Row(Modifier.fillMaxSize()) {
-                                    Box(Modifier.weight(1f)) { Video(true) }
-                                    if (statsOpen && p.current.live)
-                                        StatsPanel(Modifier.fillMaxHeight().fillMaxWidth(.39f))
-                                }
-                            else
-                                Column(Modifier.fillMaxSize()) {
-                                    Box(Modifier.weight(1f)) { Video(true) }
-                                    if (statsOpen && p.current.live)
-                                        StatsPanel(Modifier.fillMaxWidth().fillMaxHeight(.53f))
-                                }
-                        } else
-                            savedScreens.SaveableStateProvider(page) {
-                                when (page) {
-                                    0 ->
-                                        if (channels.isEmpty()) {
-                                            Column(verticalArrangement = gap) {
-                                                T("Live TV", 32, true)
-                                                if ("live" in sectionsLoading) {
-                                                    T("Updating channels…", 21, true, amber)
-                                                    T(
-                                                        "You can browse the other tabs while this finishes."
-                                                    )
-                                                    Skeleton()
-                                                } else {
-                                                    T(
-                                                        catalogErrors["live"]
-                                                            ?: "No US channels found. Check your provider’s country tags."
-                                                    )
-                                                    provider?.let { api ->
-                                                        B("Try again", true) {
-                                                            loadSection(api, "live")
+                            if (full) {
+                                if (wide)
+                                    Row(Modifier.fillMaxSize()) {
+                                        Box(Modifier.weight(1f)) { Video(true) }
+                                        if (statsOpen && p.current.live)
+                                            StatsPanel(Modifier.fillMaxHeight().fillMaxWidth(.39f))
+                                    }
+                                else
+                                    Column(Modifier.fillMaxSize()) {
+                                        Box(Modifier.weight(1f)) { Video(true) }
+                                        if (statsOpen && p.current.live)
+                                            StatsPanel(Modifier.fillMaxWidth().fillMaxHeight(.53f))
+                                    }
+                            } else
+                                savedScreens.SaveableStateProvider(page) {
+                                    when (page) {
+                                        0 ->
+                                            if (channels.isEmpty()) {
+                                                Column(verticalArrangement = gap) {
+                                                    T("Live TV", 32, true)
+                                                    if ("live" in sectionsLoading) {
+                                                        T("Updating channels…", 21, true, amber)
+                                                        T(
+                                                            "You can browse the other tabs while this finishes."
+                                                        )
+                                                        Skeleton()
+                                                    } else {
+                                                        T(
+                                                            catalogErrors["live"]
+                                                                ?: "No US channels found. Check your provider’s country tags."
+                                                        )
+                                                        provider?.let { api ->
+                                                            B("Try again", true) {
+                                                                loadSection(api, "live")
+                                                            }
                                                         }
                                                     }
+                                                    H {
+                                                        B("Home") { go(HOME_PAGE) }
+                                                        B("Settings") { go(3) }
+                                                    }
                                                 }
-                                                H {
-                                                    B("Home") { go(HOME_PAGE) }
-                                                    B("Settings") { go(3) }
-                                                }
-                                            }
-                                        } else Live(wide)
-                                    1 -> Library(false, wide)
-                                    2 ->
-                                        if (loadingEpisodes) Skeleton()
-                                        else if (
-                                            show != "" &&
-                                                p.catalog.any {
-                                                    it.show == show && it.seriesId.isEmpty()
-                                                }
-                                        )
-                                            Series(wide)
-                                        else Library(true, wide)
-                                    3 -> Settings(wide)
-                                    HOME_PAGE -> OpenHome(false, wide)
-                                    LIST_PAGE -> OpenHome(true, wide)
-                                    else -> Unit
+                                            } else Live(wide)
+                                        1 -> Library(false, wide)
+                                        2 ->
+                                            if (loadingEpisodes) Skeleton()
+                                            else if (
+                                                show != "" &&
+                                                    p.catalog.any {
+                                                        it.show == show && it.seriesId.isEmpty()
+                                                    }
+                                            )
+                                                Series(wide)
+                                            else Library(true, wide)
+                                        3 -> Settings(wide)
+                                        HOME_PAGE -> OpenHome(false, wide)
+                                        LIST_PAGE -> OpenHome(true, wide)
+                                        else -> Unit
+                                    }
                                 }
-                            }
+                        }
+                        if (stacked && !full) BottomNavigation()
                     }
-                    if (stacked && !full) BottomNavigation()
                 }
                 if (sheet != "") Sheet()
                 if (p.notice != "") {
@@ -311,12 +458,12 @@ fun Main.Lantern() {
                                 end = 18.dp,
                                 bottom = if (stacked && !full) 92.dp else 18.dp,
                             )
-                            .clip(round)
+                            .clip(pill)
                             .background(amber)
                             .clickable { p.notice = "" }
-                            .padding(16.dp)
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
                     ) {
-                        T(p.notice, 17, true, navy)
+                        T(p.notice, 16, true, obsidian)
                     }
                 }
             }
@@ -366,171 +513,298 @@ fun Main.Live(wide: Boolean) {
     var fav by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var channelSearch by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val current = p.current
-    Column(verticalArrangement = gap) {
-        H {
-            T("Live TV", 36, true, mod = if (wide) Modifier.width(144.dp) else Modifier)
-            if ("live" in sectionsLoading) T("Refreshing…", 16, false, muted)
-            else if ("live" in catalogErrors)
-                provider?.let { api -> B("Saved channels · Retry") { loadSection(api, "live") } }
-            B("Stats", statsOpen) { statsOpen = !statsOpen }
-            B("★  Favorites", fav) { fav = !fav }
-            B("↺  Last Channel") {
-                channels.find { it.id == p.text("previous") }?.let { p.start(it) }
-                    ?: run { p.notice = "Choose a second channel first." }
+
+    @Composable
+    fun playerStage(mod: Modifier) {
+        val chScrub = scrubbedChannel(current)
+        val prevCh = channels.find { it.id == p.text("previous") }
+        Column(mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .weight(1f)
+                    .clip(roundLg)
+                    .background(Color.Black)
+                    .border(1.dp, amber.copy(alpha = 0.25f), roundLg)
+            ) {
+                Video(false)
             }
-        }
-        H {
-            listOf("All", "Sports", "News", "Movies", "Kids").forEach { f ->
-                B(f, filter == f) { filter = f }
-            }
-        }
-        @Composable
-        fun guide(mod: Modifier) {
-            if (statsOpen) {
-                StatsPanel(mod.fillMaxHeight())
-                return
-            }
-            Column(mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().padding(start = 68.dp, end = 12.dp)) {
-                    T("Now", 18, true, muted, Modifier.weight(1f))
-                    T("Next", 18, true, muted, Modifier.weight(.72f))
-                }
-                OutlinedTextField(
-                    channelSearch,
-                    { channelSearch = it },
-                    Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = round,
-                    placeholder = { T("Find a channel", 16, false, muted) },
-                )
-                val rows =
-                    channels.filter {
-                        (!fav || p.flag("star" + it.id)) &&
-                            it.title.contains(channelSearch.trim(), true) &&
-                            (filter == "All" ||
-                                (if (filter == "Sports")
-                                    sportsPattern.containsMatchIn(
-                                        it.genre + " " + it.title + " " + it.now
-                                    )
-                                else
-                                    (it.genre + " " + it.title + " " + it.now).contains(
-                                        filter.removeSuffix("s"),
-                                        true,
-                                    )))
+            // Quick Info Strip below player
+            GlassCard(Modifier.fillMaxWidth(), shape = round) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        MicroBadge("LIVE", live = true)
+                        T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
+                        chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
+                        if ("live" in sectionsLoading) {
+                            T("Refreshing…", 13, false, textSecondary, lines = 1)
+                        } else if ("live" in catalogErrors) {
+                            provider?.let { api ->
+                                B("Retry") { loadSection(api, "live") }
+                            }
+                        }
                     }
-                if (rows.isEmpty())
-                    T(
-                        if (channelSearch.isNotBlank() || filter != "All")
-                            "No channels match your search."
-                        else "Tap a star beside a channel to add a favorite."
-                    )
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(rows, key = { it.id }) { m ->
-                        val active = current.id == m.id
-                        val (now, next) = schedule(m)
-                        val star = p.flag("star" + m.id)
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(round)
-                                .background(if (active) Color(0xff263643) else card)
-                                .border(
-                                    if (active) 2.dp else 1.dp,
-                                    if (active) amber else line,
-                                    round,
+                    if (prevCh != null) {
+                        val prevScrub = scrubbedChannel(prevCh)
+                        T("Prev: ${prevScrub.title}", 13, true, amberHighlight, lines = 1)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun sideDrawer(mod: Modifier) {
+        GlassCard(mod, shape = roundLg) {
+            Column(
+                Modifier.fillMaxSize().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // Segmented Switcher: Channel Guide vs Live Game Stats
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(round)
+                        .background(obsidian.copy(alpha = 0.65f))
+                        .border(1.dp, glassBorder, round)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(false to "Channel Guide", true to "Live Game Stats").forEach { (isStats, label) ->
+                        val active = statsOpen == isStats
+                        Box(
+                            Modifier.weight(1f)
+                                .cinemaFocusable(
+                                    shape = RoundedCornerShape(10.dp),
+                                    selected = active,
+                                    onClick = { statsOpen = isStats },
                                 )
-                                .clickable { if (!active) p.start(m) }
-                                .padding(8.dp, 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .background(if (active) amber else Color.Transparent, RoundedCornerShape(10.dp))
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                Modifier.size(50.dp)
-                                    .clip(round)
-                                    .background(
-                                        listOf(
-                                            Color(0xff295683),
-                                            Color(0xff6d4879),
-                                            Color(0xff12877e),
-                                            Color(0xff99643b),
-                                        )[(m.title.hashCode() and 3)]
+                            T(label, 14, true, if (active) obsidian else textSecondary, lines = 1)
+                        }
+                    }
+                }
+
+                if (statsOpen) {
+                    StatsPanel(Modifier.fillMaxSize())
+                } else {
+                    OutlinedTextField(
+                        channelSearch,
+                        { channelSearch = it },
+                        Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = round,
+                        placeholder = { T("Find a channel", 15, false, textSecondary) },
+                    )
+                    H {
+                        B("★ Favorites", fav) { fav = !fav }
+                        listOf("All", "Sports", "News", "Movies", "Kids").forEach { f ->
+                            B(f, filter == f) { filter = f }
+                        }
+                    }
+                    val rows =
+                        channels.filter {
+                            (!fav || p.flag("star" + it.id)) &&
+                                it.title.contains(channelSearch.trim(), true) &&
+                                (filter == "All" ||
+                                    (if (filter == "Sports")
+                                        sportsPattern.containsMatchIn(
+                                            it.genre + " " + it.title + " " + it.now
+                                        )
+                                    else
+                                        (it.genre + " " + it.title + " " + it.now).contains(
+                                            filter.removeSuffix("s"),
+                                            true,
+                                        )))
+                        }
+                    if (rows.isEmpty()) {
+                        T(
+                            if (channelSearch.isNotBlank() || filter != "All")
+                                "No channels match your search."
+                            else "Tap a star beside a channel to add a favorite.",
+                            15,
+                            false,
+                            textSecondary,
+                        )
+                    }
+                    LazyColumn(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(rows, key = { it.id }) { m ->
+                            val active = current.id == m.id
+                            val (now, next) = schedule(m)
+                            val star = p.flag("star" + m.id)
+                            val chScrub = scrubbedChannel(m)
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .cinemaFocusable(
+                                        shape = round,
+                                        selected = active,
+                                        onClick = { if (!active) p.start(m) },
                                     )
-                                    .clickable { p.save("star" + m.id, !star) },
-                                contentAlignment = Alignment.Center,
+                                    .background(
+                                        if (active) amber.copy(alpha = 0.14f) else glassLight,
+                                        round,
+                                    )
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                T(if (star) "★" else "☆", 28, true, if (star) amber else cream)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Logo(m.artworkUrl, 32)
-                                    T(m.title, 19, true, lines = 2)
+                                Box(
+                                    Modifier.size(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            listOf(
+                                                Color(0xFF1D4ED8),
+                                                Color(0xFF6D28D9),
+                                                Color(0xFF0F766E),
+                                                Color(0xFFB45309),
+                                            )[(m.title.hashCode() and 3)]
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (m.artworkUrl != null) Logo(m.artworkUrl, 34)
+                                    else T(chScrub.title.take(3).uppercase(), 12, true, cream, lines = 1)
                                 }
-                                T(now, 16, false, muted, lines = 2)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
+                                        chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
+                                    }
+                                    if (now == "No guide") {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            LivePulseDot(6.dp, emeraldLive)
+                                            T("Live broadcast", 13, false, textSecondary, lines = 1)
+                                        }
+                                    } else {
+                                        T(now, 13, false, textSecondary, lines = 1)
+                                    }
+                                    if (next != "—") {
+                                        T("Next · $next", 12, false, textMuted, lines = 1)
+                                    }
+                                }
+                                Box(
+                                    Modifier.size(38.dp)
+                                        .cinemaFocusable(shape = CircleShape, onClick = { p.save("star" + m.id, !star) })
+                                        .background(Color.Transparent, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    T(if (star) "★" else "☆", 20, true, if (star) amber else textMuted, lines = 1)
+                                }
                             }
-                            T(
-                                next,
-                                16,
-                                false,
-                                cream,
-                                Modifier.weight(.72f).padding(start = 10.dp),
-                                3,
-                            )
                         }
                     }
                 }
             }
         }
-        if (wide)
-            Row(Modifier.weight(1f), horizontalArrangement = gap) {
-                Box(Modifier.weight(1.3f).fillMaxHeight()) { Video(false) }
-                guide(Modifier.weight(1f))
-            }
-        else {
-            Box(Modifier.weight(.9f).fillMaxWidth()) { Video(false) }
-            guide(Modifier.weight(1.1f))
+    }
+
+    if (wide) {
+        Row(
+            Modifier.fillMaxSize().padding(bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            playerStage(Modifier.weight(1.6f).fillMaxHeight())
+            sideDrawer(Modifier.weight(1f).fillMaxHeight())
+        }
+    } else {
+        Column(
+            Modifier.fillMaxSize().padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            playerStage(Modifier.weight(0.85f).fillMaxWidth())
+            sideDrawer(Modifier.weight(1.15f).fillMaxWidth())
         }
     }
 }
 
 @Composable
 fun Main.Hero(m: Item, series: Boolean = false, details: Boolean = false) {
-    Box(Modifier.fillMaxWidth().clip(round).background(card)) {
+    val clean = scrubbed(m)
+    Box(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 250.dp, max = 350.dp)
+            .clip(roundLg)
+            .background(surfaceElevated)
+            .border(1.dp, glassBorder, roundLg)
+    ) {
         Art(m, Modifier.matchParentSize(), BiasAlignment(0f, if (series) -.65f else -.3f))
         Box(
             Modifier.matchParentSize()
                 .background(
                     Brush.horizontalGradient(
-                        listOf(Color(0xfa040b12), Color(0xca08121d), Color.Transparent)
+                        listOf(obsidian, obsidian.copy(alpha = 0.88f), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            Modifier.matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, obsidian.copy(alpha = 0.3f), obsidian.copy(alpha = 0.92f))
                     )
                 )
         )
         Column(
-            Modifier.padding(22.dp).widthIn(max = 540.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
+            Modifier.align(Alignment.BottomStart).padding(24.dp).widthIn(max = 580.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (series || details)
+            if (series || details) {
                 B(if (series) "‹  All Shows" else "‹  All Movies") {
                     if (series) {
                         show = ""
                         p.save("show", "")
                     } else detail = null
                 }
-            T(if (series) m.displayShow else m.displayTitle, 34, true)
-            T(
+            }
+            if (clean.badges.isNotEmpty() || (!series && !details)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!series && !details) {
+                        MicroBadge(if (p.progress(m) > 0) "CONTINUE WATCHING" else "FEATURED", accent = true)
+                    }
+                    clean.badges.take(3).forEach { MicroBadge(it, accent = it == "4K" || it == "UHD") }
+                }
+            }
+            T(clean.title, 34, true, cream, lines = 2)
+            if (clean.subtitle.isNotBlank()) {
+                T(clean.subtitle, 15, true, amberHighlight, lines = 1)
+            }
+            val desc =
                 if (series || details) m.description.ifEmpty { m.genre }
-                else if (p.progress(m) > 0) "Continue Watching" else "Featured movie",
-                19,
-                !series,
-            )
+                else m.description.ifEmpty { if (p.progress(m) > 0) "Resume where you left off" else m.genre }
+            if (desc.isNotBlank()) {
+                T(desc, 16, false, textSecondary, lines = 2)
+            }
             H {
                 if (series) {
                     B("▶  Play Next Episode", true) { watch(m) }
-                    T("S${m.season} · E${m.episode}", 18, true)
+                    MicroBadge("S${m.season} · E${m.episode}", accent = true)
                 } else {
                     if (p.progress(m) > 0) B("▶  Resume", true) { watch(m) }
                     if (details || p.progress(m) == 0L)
                         B("▶  Play", p.progress(m) == 0L) { watch(m, 0) }
                     if (details) B("Watch on TV") { watch(m, cast = true) }
                 }
+                if (series || details) SaveToList(m)
             }
             if (series || details) {
                 val info =
@@ -543,8 +817,7 @@ fun Main.Hero(m: Item, series: Boolean = false, details: Boolean = false) {
                                 .orEmpty(),
                         )
                         .filter { it.isNotBlank() }
-                if (info.isNotEmpty()) T(info.joinToString("   ·   "), 17, true, amber)
-                SaveToList(m)
+                if (info.isNotEmpty()) T(info.joinToString("   ·   "), 15, true, amberHighlight)
             }
             if (!series && p.ratio(m) > 0f) Box(Modifier.width(320.dp)) { Bar(p.ratio(m)) }
         }
@@ -561,25 +834,28 @@ fun Main.Library(series: Boolean, wide: Boolean) {
     var categorySearch by remember(series, pickingCategory) { mutableStateOf("") }
     if (pickingCategory)
         Dialog(onDismissRequest = { pickingCategory = false }) {
-            Surface(shape = round, color = card) {
+            GlassCard(shape = roundLg, backgroundColor = surfaceElevated) {
                 LazyColumn(
-                    Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(16.dp),
+                    Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(18.dp),
                     verticalArrangement = gap,
                 ) {
                     item {
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            T("Categories", 24, true)
+                            T("Categories", 22, true)
                             B("Close") { pickingCategory = false }
                         }
+                        Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
                             categorySearch,
                             { categorySearch = it },
                             Modifier.fillMaxWidth(),
                             singleLine = true,
-                            placeholder = { T("Find a category", 16, false, muted) },
+                            shape = round,
+                            placeholder = { T("Find a category", 15, false, textSecondary) },
                         )
                     }
                     item {
@@ -640,14 +916,16 @@ fun Main.Library(series: Boolean, wide: Boolean) {
         else {
             stickyHeader {
                 Column(
-                    Modifier.fillMaxWidth().background(navy).padding(bottom = 10.dp),
+                    Modifier.fillMaxWidth().background(obsidian.copy(alpha = 0.94f)).padding(bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (wide) T(if (series) "TV Shows" else "Movies", 32, true)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = gap,
                     ) {
+                        if (wide) {
+                            T(if (series) "TV Shows" else "Movies", 28, true, cream, Modifier.padding(end = 8.dp))
+                        }
                         OutlinedTextField(
                             q,
                             { q = it },
@@ -657,9 +935,9 @@ fun Main.Library(series: Boolean, wide: Boolean) {
                             placeholder = {
                                 T(
                                     if (series) "Search TV shows" else "Search movies",
-                                    17,
+                                    16,
                                     false,
-                                    muted,
+                                    textSecondary,
                                 )
                             },
                             trailingIcon =
@@ -669,7 +947,7 @@ fun Main.Library(series: Boolean, wide: Boolean) {
                         )
                         if (categories.isNotEmpty()) {
                             if (refreshingCatalog == kind || connecting)
-                                T("Loading catalog…", 16, false, muted)
+                                T("Loading catalog…", 15, false, textSecondary)
                             else
                                 B(if (wide) "Categories ▾" else "Filter") { pickingCategory = true }
                         }
@@ -677,7 +955,7 @@ fun Main.Library(series: Boolean, wide: Boolean) {
                             sort = (sort + 1) % 4
                         }
                     }
-                    if (activeCategory != null) T(activeCategory.name, 15, false, muted, lines = 1)
+                    if (activeCategory != null) T(activeCategory.name, 14, false, amberHighlight, lines = 1)
                     if (!series && categories.isEmpty() && list.any { it.genre.isNotBlank() })
                         H {
                             (listOf("All") +
@@ -755,22 +1033,37 @@ fun Main.Library(series: Boolean, wide: Boolean) {
                     B("Refresh library") { refreshCatalog(kind) }
                 }
             items(visible.chunked(columns)) { chunk ->
-                Row(horizontalArrangement = gap) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     chunk.forEach { m ->
+                        val clean = scrubbed(m)
                         Column(
-                            Modifier.weight(1f).clip(round).background(card).clickable {
-                                if (series) openSeries(m) else detail = m
-                            }
+                            Modifier.weight(1f)
+                                .cinemaFocusable(
+                                    shape = roundLg,
+                                    onClick = { if (series) openSeries(m) else detail = m },
+                                )
+                                .background(surfaceElevated, roundLg)
                         ) {
-                            LibraryArtwork(m, 2f / 3f)
-                            T(
-                                if (series) m.displayShow else m.displayTitle,
-                                17,
-                                true,
-                                cream,
-                                Modifier.fillMaxWidth().heightIn(min = 66.dp).padding(10.dp),
-                                3,
-                            )
+                            LibraryArtwork(m, 2f / 3f, clean.title)
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(11.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                T(clean.title, 15, true, cream, lines = 2)
+                                if (clean.badges.isNotEmpty() || m.rating.isNotBlank() && m.rating != "0") {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        if (m.rating.isNotBlank() && m.rating != "0") {
+                                            T("★ ${m.rating}", 12, true, amberHighlight, lines = 1)
+                                        }
+                                        clean.badges.take(2).forEach {
+                                            MicroBadge(it, accent = it == "4K" || it == "UHD")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }
@@ -787,11 +1080,14 @@ fun Main.Series(wide: Boolean) {
     val seasons = episodes.map { it.season }.distinct().sorted()
     val selected = if (season in seasons) season else m.season
     val n = if (wide) 3 else 2
-    LazyColumn(verticalArrangement = gap) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
+    ) {
         item { Hero(m, series = true) }
         item {
             H {
-                T("Episodes", 26, true)
+                T("Episodes", 24, true, cream)
                 seasons.forEach { i ->
                     B("Season $i", selected == i) {
                         season = i
@@ -801,22 +1097,31 @@ fun Main.Series(wide: Boolean) {
             }
         }
         items(episodes.filter { it.season == selected }.chunked(n)) { row ->
-            Row(horizontalArrangement = gap) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 row.forEach { e ->
-                    Column(
-                        Modifier.weight(1f).clickable { watch(e) },
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    val epClean = scrubbedEpisode(e)
+                    GlassCard(
+                        Modifier.weight(1f),
+                        shape = roundLg,
+                        onClick = { watch(e) },
                     ) {
-                        LibraryArtwork(e, 2f)
-                        if (p.ratio(e) > 0f) Bar(p.ratio(e))
-                        T(
-                            (if (p.flag("done" + e.id)) "✓ " else "") +
-                                "E${e.episode} · ${e.displayTitle}",
-                            19,
-                            true,
-                        )
-                        if (e.description.isNotBlank())
-                            T(e.description, 16, false, muted, lines = 2)
+                        LibraryArtwork(e, 16f / 9f, epClean.title)
+                        Column(
+                            Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (p.ratio(e) > 0f) Bar(p.ratio(e))
+                            T(
+                                (if (p.flag("done" + e.id)) "✓ " else "") +
+                                    "E${e.episode} · ${epClean.title}",
+                                16,
+                                true,
+                                cream,
+                                lines = 2,
+                            )
+                            if (e.description.isNotBlank())
+                                T(e.description, 14, false, textSecondary, lines = 2)
+                        }
                     }
                 }
                 repeat(n - row.size) { Spacer(Modifier.weight(1f)) }
@@ -827,30 +1132,38 @@ fun Main.Series(wide: Boolean) {
 
 @Composable
 fun Panel(title: String, mod: Modifier = Modifier, body: @Composable ColumnScope.() -> Unit) {
-    Column(mod.clip(round).background(card).border(1.dp, line, round).padding(24.dp, 16.dp)) {
-        T(title, 23, true, mod = Modifier.padding(bottom = 10.dp))
-        body()
+    GlassCard(mod, shape = roundLg) {
+        Column(Modifier.padding(22.dp, 18.dp)) {
+            T(title, 21, true, cream, mod = Modifier.padding(bottom = 10.dp))
+            body()
+        }
     }
 }
 
 @Composable
 fun Setting(title: String, value: String = "", checked: Boolean? = null, action: () -> Unit) {
-    HorizontalDivider(color = line)
+    HorizontalDivider(color = glassBorder)
     Row(
         Modifier.fillMaxWidth()
-            .heightIn(min = 65.dp)
-            .clickable(onClick = action)
-            .padding(vertical = 8.dp),
+            .defaultMinSize(minHeight = 60.dp)
+            .cinemaFocusable(shape = round, onClick = action)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        T(title, 19, true, mod = Modifier.weight(1f))
+        T(title, 17, true, cream, mod = Modifier.weight(1f))
         if (checked != null)
             Switch(
                 checked,
                 null,
-                colors = SwitchDefaults.colors(checkedTrackColor = mint, checkedThumbColor = cream),
+                colors =
+                    SwitchDefaults.colors(
+                        checkedTrackColor = amber,
+                        checkedThumbColor = obsidian,
+                        uncheckedTrackColor = glassLight,
+                        uncheckedThumbColor = cream,
+                    ),
             )
-        else T("$value  ›", 17, false, muted, Modifier.widthIn(max = 170.dp))
+        else T("$value  ›", 15, false, textSecondary, Modifier.widthIn(max = 170.dp))
     }
 }
 
@@ -907,26 +1220,58 @@ fun Main.Settings(wide: Boolean) {
     fun body(mod: Modifier) {
         Column(mod.verticalScroll(rememberScrollState()), verticalArrangement = gap) {
             when (section) {
-                "Appearance" ->
-                    Panel("Text size", Modifier.fillMaxWidth()) {
-                        H {
-                            B("Regular", !p.flag("largeMenus")) { p.save("largeMenus", false) }
-                            B("Large", p.flag("largeMenus")) { p.save("largeMenus", true) }
+                "Appearance" -> {
+                    val cleanOn = p.flag("cleanTitles", true)
+                    val ambientOn = p.flag("ambientGlow", true)
+                    val largeOn = p.flag("largeMenus", false)
+                    Panel("Warm Cinema & Readability", Modifier.fillMaxWidth()) {
+                        Setting("Smart IPTV Title Scrubber", checked = cleanOn) {
+                            p.save("cleanTitles", !cleanOn)
                         }
-                        T("Preview", 17, false, muted)
-                        Box(Modifier.fillMaxWidth().height(164.dp).clip(round)) {
-                            Art(Demo.channels[1], Modifier.matchParentSize())
-                            T(
-                                "Evening News",
-                                24,
-                                true,
-                                mod =
-                                    Modifier.align(Alignment.BottomStart)
-                                        .background(navy.copy(alpha = .8f))
-                                        .padding(12.dp),
-                            )
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .clip(round)
+                                .background(obsidian.copy(alpha = 0.65f))
+                                .border(1.dp, glassBorder, round)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            val espn = scrubTitle("4K| ESPN UHD", cleanOn)
+                            val munich = scrubTitle("Munich (2005) STEVEN SPIELBERG", cleanOn)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                T("4K| ESPN UHD", 13, false, textMuted, lines = 1)
+                                T("→", 13, true, amber, lines = 1)
+                                T(espn.title, 14, true, cream, lines = 1)
+                                espn.badges.forEach { MicroBadge(it, accent = true) }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                T("Munich (2005) STEVEN SPIELBERG", 13, false, textMuted, lines = 1)
+                                T("→", 13, true, amber, lines = 1)
+                                T(
+                                    if (munich.subtitle.isNotBlank()) "${munich.title} · ${munich.subtitle}"
+                                    else munich.title,
+                                    14,
+                                    true,
+                                    cream,
+                                    lines = 1,
+                                )
+                            }
+                        }
+                        Setting("Ambient Lantern Glow", checked = ambientOn) {
+                            p.save("ambientGlow", !ambientOn)
+                        }
+                        Setting("Large 10-Foot Text", checked = largeOn) {
+                            p.save("largeMenus", !largeOn)
                         }
                     }
+                }
                 "Playback" -> playback(Modifier.fillMaxWidth())
                 "Captions & TV" -> access(Modifier.fillMaxWidth())
                 "Sports" ->
@@ -1074,15 +1419,18 @@ fun Main.Sheet() {
                     else androidx.compose.ui.window.SecureFlagPolicy.Inherit
             ),
     ) {
-        Column(
-            Modifier.fillMaxWidth()
-                .clip(round)
-                .background(card)
-                .verticalScroll(rememberScrollState())
-                .padding(18.dp),
-            verticalArrangement = gap,
+        GlassCard(
+            Modifier.fillMaxWidth(),
+            shape = roundLg,
+            backgroundColor = surfaceElevated,
         ) {
-            T(sheet, 23, true)
+            Column(
+                Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(22.dp),
+                verticalArrangement = gap,
+            ) {
+                T(sheet, 23, true, cream)
             when (sheet) {
                 LOGIN -> Login()
                 "Guide link" -> {
@@ -1233,6 +1581,7 @@ fun Main.Sheet() {
                 }
             }
             if (!connecting) B("Close") { sheet = "" }
+            }
         }
     }
 }

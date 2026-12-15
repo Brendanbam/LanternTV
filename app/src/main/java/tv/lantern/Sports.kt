@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.net.URL
@@ -204,71 +205,119 @@ fun Main.StatsPanel(
             delay(if (selected == null || failed) 60000 else 30000)
         }
     }
-    Column(
-        mod.background(card, round).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    GlassCard(
+        modifier = mod,
+        shape = roundLg,
+        backgroundColor = glassSurface,
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            T(
-                if (p.flag("hideScores")) game?.name ?: "Game stats"
-                else data?.score ?: "Game stats",
-                21,
-                true,
-                amber,
-                Modifier.weight(1f),
-            )
-            B("Close") { close() }
-        }
-        H {
-            if (game != null) {
-                B("Games") { game = null }
-                B("Team", !players) { players = false }
-                B("Players", players) { players = true }
-            } else
-                leagues.keys.forEach { l ->
-                    B(l, league == l) {
-                        league = l
-                        p.save("league", l)
-                    }
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (game?.live == true) LivePulseDot(8.dp)
+                    T(
+                        if (p.flag("hideScores")) game?.name ?: "Game stats"
+                        else data?.score ?: "Game stats",
+                        19,
+                        true,
+                        amberHighlight,
+                        Modifier.weight(1f, false),
+                    )
                 }
-        }
-        T(
-            if (failed) "Update failed · Last check $updated"
-            else if (busy && updated == "") "Checking scores…"
-            else (data?.state ?: "Choose a game") + " · ESPN $updated",
-            15,
-            false,
-            muted,
-        )
-        if (failed) B("Retry") { reload++ }
-        key(league, game, players) {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (game == null) {
-                    if (options.isEmpty() && !busy && !failed)
-                        item { T("No games listed. Try another league.") }
-                    items(options) { g ->
-                        B(g.name + "  ·  " + g.status, g.live, Modifier.fillMaxWidth()) {
-                            game = g
-                            players = false
+                B("Close") { close() }
+            }
+            H {
+                if (game != null) {
+                    B("‹ Games") { game = null }
+                    B("Team", !players) { players = false }
+                    B("Players", players) { players = true }
+                } else
+                    leagues.keys.forEach { l ->
+                        B(l, league == l) {
+                            league = l
+                            p.save("league", l)
                         }
                     }
-                } else {
-                    val rows = if (players) data?.players else data?.teams
-                    if (rows.isNullOrEmpty() && !busy && !failed)
-                        item { T("Stats aren’t available for this game yet.") }
-                    items(rows.orEmpty()) { r ->
-                        if (r.values == "") T(r.title, 19, true, amber)
-                        else if (players)
-                            Column {
-                                T(r.title, 17, true)
-                                T(r.values, 15, false, muted, lines = 12)
-                                HorizontalDivider(color = line)
+            }
+            T(
+                if (failed) "Update failed · Last check $updated"
+                else if (busy && updated == "") "Checking scores…"
+                else (data?.state ?: "Choose a game") + " · ESPN $updated",
+                14,
+                false,
+                textSecondary,
+            )
+            if (failed) B("Retry", true) { reload++ }
+            key(league, game, players) {
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (game == null) {
+                        if (options.isEmpty() && !busy && !failed)
+                            item { T("No games listed. Try another league.", 15, false, textSecondary) }
+                        items(options) { g ->
+                            GlassCard(
+                                Modifier.fillMaxWidth(),
+                                shape = round,
+                                selected = g.live,
+                                onClick = {
+                                    game = g
+                                    players = false
+                                },
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    T(g.name, 15, true, cream, Modifier.weight(1f), lines = 2)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (g.live) LivePulseDot(7.dp)
+                                        T(g.status, 13, true, if (g.live) amberHighlight else textSecondary, lines = 1)
+                                    }
+                                }
                             }
-                        else
-                            Row {
-                                T(r.title, 16, false, cream, Modifier.weight(1f))
-                                T(r.values, 16, true, mint)
+                        }
+                    } else {
+                        val rows = if (players) data?.players else data?.teams
+                        if (rows.isNullOrEmpty() && !busy && !failed)
+                            item { T("Stats aren’t available for this game yet.", 15, false, textSecondary) }
+                        items(rows.orEmpty()) { r ->
+                            if (r.values == "") {
+                                T(r.title, 17, true, amberHighlight, Modifier.padding(top = 6.dp))
+                            } else if (players) {
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .background(glassLight, round)
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    T(r.title, 15, true, cream)
+                                    T(r.values, 14, false, textSecondary, lines = 12)
+                                }
+                            } else {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .background(glassLight, round)
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    T(r.title, 15, false, cream, Modifier.weight(1f))
+                                    T(r.values, 15, true, amberHighlight)
+                                }
                             }
+                        }
                     }
                 }
             }
