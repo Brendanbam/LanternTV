@@ -181,7 +181,7 @@ fun Main.scoreFeed(): List<Match> {
         )
     var board by remember { mutableStateOf<List<Match>>(emptyList()) }
     LaunchedEffect(Unit) {
-        val paths = leagues.keys + listOf("MLS", "EPL", "UFC", "F1", "NASCAR")
+        val paths = leagues.keys.toList()
         val limit = kotlinx.coroutines.sync.Semaphore(3)
         scoreNote = "Checking scores…"
         val cache = mutableMapOf<String, List<Match>>()

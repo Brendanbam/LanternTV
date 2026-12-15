@@ -18,12 +18,11 @@ import org.json.*
 val leagues =
     linkedMapOf(
         "NFL" to "football/nfl",
-        "NBA" to "basketball/nba",
         "NHL" to "hockey/nhl",
+        "NBA" to "basketball/nba",
         "MLB" to "baseball/mlb",
         "NCAAF" to "football/college-football",
         "NCAAM" to "basketball/mens-college-basketball",
-        "WNBA" to "basketball/wnba",
     )
 
 data class Game(val id: String, val name: String, val status: String, val live: Boolean)

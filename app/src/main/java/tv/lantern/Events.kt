@@ -45,7 +45,7 @@ data class Airing(val channel: Item, val program: Program, val sport: Boolean)
 
 val sportsPattern =
     Regex(
-        """(?i)\b(nfl|nba|mlb|nhl|football|basketball|baseball|hockey|soccer|golf|tennis|ufc|boxing|nascar|formula 1|f1|racing|wwe|premier league|ncaa|world cup|olympics|playoffs|super bowl|world series|vs|espn|sports)\b"""
+        """(?i)\b(nfl|nba|mlb|nhl|football|basketball|baseball|hockey|golf|tennis|ufc|boxing|nascar|formula 1|f1|racing|wwe|ncaa|olympics|playoffs|super bowl|world series|vs|espn|sports)\b"""
     )
 val eventPattern =
     Regex(

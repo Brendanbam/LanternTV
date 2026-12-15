@@ -40,7 +40,7 @@ private fun Main.weeklyScheduleForDay(
                     Match("NHL", "Bruins at Rangers", listOf(Side("Boston Bruins", "BOS"), Side("New York Rangers", "NYR")), "pre", "7:00 PM", at(1, 19, 0), listOf("TNT")),
                     Match("NFL", "Chiefs at Bills", listOf(Side("Kansas City Chiefs", "KC"), Side("Buffalo Bills", "BUF")), "pre", "8:15 PM", at(2, 20, 15), listOf("NBC")),
                     Match("NBA", "Lakers at Nuggets", listOf(Side("Los Angeles Lakers", "LAL"), Side("Denver Nuggets", "DEN")), "pre", "10:00 PM", at(3, 22, 0), listOf("TNT")),
-                    Match("EPL", "Arsenal vs Liverpool", listOf(Side("Arsenal", "ARS"), Side("Liverpool", "LIV")), "pre", "11:30 AM", at(4, 11, 30), listOf("NBC")),
+                    Match("NCAAM", "Duke at North Carolina", listOf(Side("Duke Blue Devils", "DUKE"), Side("North Carolina Tar Heels", "UNC")), "pre", "7:00 PM", at(4, 19, 0), listOf("ESPN")),
                     Match("NFL", "49ers at Lions", listOf(Side("San Francisco 49ers", "SF"), Side("Detroit Lions", "DET")), "pre", "4:25 PM", at(5, 16, 25), listOf("FOX")),
                     Match("NBA", "Bucks at 76ers", listOf(Side("Milwaukee Bucks", "MIL"), Side("Philadelphia 76ers", "PHI")), "pre", "6:00 PM", at(6, 18, 0), listOf("ABC")),
                 ).filter { Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() == selectedDay }
@@ -55,7 +55,7 @@ private fun Main.weeklyScheduleForDay(
         if (selectedDay in cache) return@LaunchedEffect
         loadingDay = selectedDay
         val ymd = selectedDay.format(DateTimeFormatter.BASIC_ISO_DATE)
-        val paths = leagues.keys + listOf("MLS", "EPL", "UFC", "F1", "NASCAR")
+        val paths = leagues.keys.toList()
         val limit = Semaphore(4)
         val perLeague = mutableMapOf<String, List<Match>>()
         coroutineScope {
