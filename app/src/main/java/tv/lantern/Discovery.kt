@@ -170,10 +170,10 @@ fun Main.Finder(close: () -> Unit) {
                                 contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                items(
+                                itemsIndexed(
                                     hits.orEmpty(),
-                                    key = { h -> "${h.item.id}|${h.program?.start ?: 0L}|${h.program?.label.orEmpty()}" },
-                                ) { hit ->
+                                    key = { i, h -> "$i-${h.item.id}|${h.program?.start ?: 0L}|${h.program?.label.orEmpty()}" },
+                                ) { _, hit ->
                                     val ch = hit.item
                                     val pr = hit.program
                                     val upcoming = pr != null && pr.start > now
@@ -275,7 +275,7 @@ fun Main.Surf(close: () -> Unit) {
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                    items(rows, key = { it.id }) { ch ->
+                    itemsIndexed(rows, key = { i, ch -> "$i-${ch.id}" }) { _, ch ->
                         val active = ch.id == p.current.id
                         val chScrub = scrubbedChannel(ch)
                         GlassCard(

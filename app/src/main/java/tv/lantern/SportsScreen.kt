@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -187,7 +188,7 @@ private fun Main.WeeklyScheduleSection(demo: Boolean) {
                 contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(filtered, key = { "${it.league}-${it.name}-${it.start}" }) { m ->
+                itemsIndexed(filtered, key = { i, m -> "$i-${m.league}-${m.name}-${m.start}" }) { _, m ->
                     val net = m.networks.joinToString(" / ")
                     val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
                     GlassCard(
@@ -390,7 +391,7 @@ fun Main.OpenSports(wide: Boolean) {
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(sportsChannels, key = { it.id }) { ch ->
+                        itemsIndexed(sportsChannels, key = { i, ch -> "$i-${ch.id}" }) { _, ch ->
                             val chScrub = scrubbedChannel(ch)
                             val (nowProg, _) = schedule(ch)
                             GlassCard(

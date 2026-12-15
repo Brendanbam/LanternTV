@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -141,10 +142,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     }
                 }
             } else {
-                items(
+                itemsIndexed(
                     saved.chunked(columns),
-                    key = { chunk -> chunk.joinToString("|") { it.id } },
-                ) { chunk ->
+                    key = { i, chunk -> "$i-${chunk.joinToString("|") { it.id }}" },
+                ) { _, chunk ->
                     Row(
                         Modifier.padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -185,7 +186,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 val (_, nextProg) = schedule(spot.channel)
                 Box(
                     Modifier.fillMaxWidth()
-                        .heightIn(min = 320.dp)
+                        .heightIn(min = if (wide) 380.dp else 320.dp)
                         .background(surfaceElevated)
                 ) {
                     BroadcastArt(spot, Modifier.matchParentSize())
@@ -193,7 +194,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         Modifier.matchParentSize()
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(obsidian, obsidian.copy(alpha = 0.84f), Color.Transparent)
+                                    0.0f to obsidian.copy(alpha = 0.86f),
+                                    0.32f to obsidian.copy(alpha = 0.48f),
+                                    0.58f to Color.Transparent,
+                                    1.0f to Color.Transparent,
                                 )
                             )
                     )
@@ -201,12 +205,11 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         Modifier.matchParentSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(
-                                        obsidian.copy(alpha = 0.65f),
-                                        Color.Transparent,
-                                        obsidian.copy(alpha = 0.45f),
-                                        obsidian,
-                                    )
+                                    0.0f to obsidian.copy(alpha = 0.30f),
+                                    0.20f to Color.Transparent,
+                                    0.65f to Color.Transparent,
+                                    0.88f to obsidian.copy(alpha = 0.72f),
+                                    1.0f to obsidian,
                                 )
                             )
                     )
@@ -221,10 +224,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             MicroBadge("LIVE", live = true)
-                            T(chScrub.title, 15, true, amberHighlight, lines = 1)
+                            T(chScrub.title, 15, true, cream.copy(alpha = 0.85f), lines = 1)
                             chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
                         }
-                        T(spot.program.label, if (wide) 36 else 26, true, cream, lines = 2)
+                        T(spot.program.label, if (wide) 42 else 28, true, cream, lines = 2)
                         if (nextProg != "—") {
                             T("Up next · $nextProg", 15, false, textSecondary, lines = 1)
                         }
@@ -243,15 +246,18 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 val ratingStr = formatRating(feature.rating)
                 Box(
                     Modifier.fillMaxWidth()
-                        .heightIn(min = 320.dp)
+                        .heightIn(min = if (wide) 380.dp else 320.dp)
                         .background(surfaceElevated)
                 ) {
-                    Art(feature, Modifier.matchParentSize(), Alignment.CenterEnd)
+                    Art(feature, Modifier.matchParentSize(), Alignment.Center)
                     Box(
                         Modifier.matchParentSize()
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(obsidian, obsidian.copy(alpha = 0.86f), Color.Transparent)
+                                    0.0f to obsidian.copy(alpha = 0.86f),
+                                    0.32f to obsidian.copy(alpha = 0.48f),
+                                    0.58f to Color.Transparent,
+                                    1.0f to Color.Transparent,
                                 )
                             )
                     )
@@ -259,12 +265,11 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         Modifier.matchParentSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(
-                                        obsidian.copy(alpha = 0.65f),
-                                        Color.Transparent,
-                                        obsidian.copy(alpha = 0.45f),
-                                        obsidian,
-                                    )
+                                    0.0f to obsidian.copy(alpha = 0.30f),
+                                    0.20f to Color.Transparent,
+                                    0.65f to Color.Transparent,
+                                    0.88f to obsidian.copy(alpha = 0.72f),
+                                    1.0f to obsidian,
                                 )
                             )
                     )
@@ -283,22 +288,22 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                 else if (feature.show.isBlank()) "FEATURED MOVIE" else "FEATURED SERIES",
                                 12,
                                 true,
-                                amberHighlight,
+                                cream.copy(alpha = 0.72f),
                                 lines = 1,
                             )
                             clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
                                 MicroBadge(it, accent = true)
                             }
-                            val meta =
-                                listOfNotNull(
-                                    feature.duration.takeIf { it.isNotBlank() },
-                                    ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
-                                ).joinToString(" · ")
-                            if (meta.isNotBlank()) T(meta, 13, true, textSecondary, lines = 1)
                         }
-                        T(clean.title, if (wide) 40 else 28, true, cream, lines = 2)
-                        if (clean.subtitle.isNotBlank()) {
-                            T(clean.subtitle, 15, true, amberHighlight, lines = 1)
+                        T(clean.title, if (wide) 44 else 30, true, cream, lines = 2)
+                        val metaParts =
+                            listOfNotNull(
+                                clean.subtitle.takeIf { it.isNotBlank() },
+                                feature.duration.takeIf { it.isNotBlank() },
+                                ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                            ).joinToString(" · ")
+                        if (metaParts.isNotBlank()) {
+                            T(metaParts, 15, false, textSecondary, lines = 1)
                         }
                         if (resume && feature.show.isNotBlank()) {
                             T(feature.label, 15, false, textSecondary, lines = 2)
@@ -328,7 +333,38 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             }
         }
 
-        // 2. Jump Back In Strip (Last Watched Live + In-Progress VOD)
+        // 2. Live Scores & Instant Tune Ribbon (immediately below Hero like Concept #1)
+        item { Box(Modifier.padding(horizontal = hPad)) { ScoreRow(board, now) } }
+
+        // 3. Recently Added Movies (2:3 Theatrical Posters)
+        if (movies.isNotEmpty()) {
+            item {
+                Box(Modifier.padding(horizontal = hPad)) {
+                    HomeShelf(
+                        if (movies.first().addedAt > 0) "Recently Added Movies" else "Browse Movies",
+                        movies,
+                        wide,
+                        action = ::openLibraryItem,
+                    )
+                }
+            }
+        }
+
+        // 4. Recently Updated Shows (2:3 Theatrical Posters)
+        if (shows.isNotEmpty()) {
+            item {
+                Box(Modifier.padding(horizontal = hPad)) {
+                    HomeShelf(
+                        if (shows.first().addedAt > 0) "Recently Updated Shows" else "Browse TV Shows",
+                        shows,
+                        wide,
+                        action = ::openLibraryItem,
+                    )
+                }
+            }
+        }
+
+        // 5. Jump Back In Strip (Last Watched Live + In-Progress VOD)
         if (recent.isNotEmpty() || continuing.isNotEmpty()) {
             item {
                 Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -343,7 +379,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(recent.take(3), key = { "recent-${it.id}" }) { ch ->
+                        itemsIndexed(recent.take(3), key = { i, ch -> "$i-recent-${ch.id}" }) { _, ch ->
                             val chScrub = scrubbedChannel(ch)
                             val (nowProg, _) = schedule(ch)
                             GlassCard(
@@ -381,7 +417,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                 }
                             }
                         }
-                        items(continuing.take(6), key = { "cont-${it.id}" }) { m ->
+                        itemsIndexed(continuing.take(6), key = { i, m -> "$i-cont-${m.id}" }) { _, m ->
                             val clean = scrubbed(m)
                             GlassCard(
                                 modifier = Modifier.width(if (wide) 290.dp else 250.dp),
@@ -426,7 +462,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        items(todayFeaturedEvents, key = { "${it.channel.id}-${it.program.start}" }) { a ->
+                        itemsIndexed(todayFeaturedEvents, key = { i, a -> "$i-${a.channel.id}-${a.program.start}" }) { _, a ->
                             val isLiveNow = a.program.start <= clock && a.program.stop > clock
                             val chScrub = scrubbedChannel(a.channel)
                             GlassCard(
@@ -506,37 +542,6 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             }
         }
 
-        // 4. Live Scores & Instant Tune Ribbon
-        item { Box(Modifier.padding(horizontal = hPad)) { ScoreRow(board, now) } }
-
-        // 4. Recently Added Movies (2:3 Theatrical Posters)
-        if (movies.isNotEmpty()) {
-            item {
-                Box(Modifier.padding(horizontal = hPad)) {
-                    HomeShelf(
-                        if (movies.first().addedAt > 0) "Recently Added Movies" else "Browse Movies",
-                        movies,
-                        wide,
-                        action = ::openLibraryItem,
-                    )
-                }
-            }
-        }
-
-        // 5. Recently Updated Shows (2:3 Theatrical Posters)
-        if (shows.isNotEmpty()) {
-            item {
-                Box(Modifier.padding(horizontal = hPad)) {
-                    HomeShelf(
-                        if (shows.first().addedAt > 0) "Recently Updated Shows" else "Browse TV Shows",
-                        shows,
-                        wide,
-                        action = ::openLibraryItem,
-                    )
-                }
-            }
-        }
-
         // 6. Favorite Channels
         if (favorites.isNotEmpty()) {
             item {
@@ -546,7 +551,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(favorites, key = { it.id }) { channel ->
+                        itemsIndexed(favorites, key = { i, channel -> "$i-${channel.id}" }) { _, channel ->
                             val chScrub = scrubbedChannel(channel)
                             val (nowProg, _) = schedule(channel)
                             GlassCard(
@@ -616,7 +621,7 @@ private fun Main.HomeShelf(
             contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            items(entries, key = { it.id }) { m ->
+            itemsIndexed(entries, key = { i, m -> "$i-${m.id}" }) { _, m ->
                 val clean = scrubbed(m)
                 val cardWidth = if (wide) 156.dp else 132.dp
                 val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }

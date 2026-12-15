@@ -179,10 +179,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                     plan.rebufferMs,
                 )
                 .build()
-        val builder =
-            ExoPlayer.Builder(ctx)
-                .setLoadControl(load)
-                .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
+        val builder = ExoPlayer.Builder(ctx).setLoadControl(load)
         if (testMode && !steady) {
             val normal = androidx.media3.datasource.DefaultDataSource.Factory(ctx)
             val slow =

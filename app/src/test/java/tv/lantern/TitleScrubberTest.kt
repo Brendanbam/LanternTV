@@ -66,4 +66,15 @@ class TitleScrubberTest {
         assertTrue(off.badges.isEmpty())
         assertEquals("", off.subtitle)
     }
+
+    @Test
+    fun scrubsProviderNoisePrefixesAndRawSuffixes() {
+        val nba1 = scrubTitle("TV| NBA TV RAW", enabled = true)
+        assertEquals("NBA TV", nba1.title)
+        assertTrue(nba1.badges.isEmpty())
+
+        val nba2 = scrubTitle("PRIME| NBA TV HDTV RAW", enabled = true)
+        assertEquals("NBA TV", nba2.title)
+        assertTrue(nba2.badges.isEmpty())
+    }
 }

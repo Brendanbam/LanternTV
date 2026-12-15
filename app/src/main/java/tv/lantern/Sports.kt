@@ -268,7 +268,7 @@ fun Main.StatsPanel(
                     if (game == null) {
                         if (options.isEmpty() && !busy && !failed)
                             item { T("No games listed. Try another league.", 15, false, textSecondary) }
-                        items(options, key = { it.id }) { g ->
+                        itemsIndexed(options, key = { i, g -> "$i-${g.id}" }) { _, g ->
                             GlassCard(
                                 Modifier.fillMaxWidth(),
                                 shape = round,
@@ -298,7 +298,7 @@ fun Main.StatsPanel(
                         val rows = if (players) data?.players else data?.teams
                         if (rows.isNullOrEmpty() && !busy && !failed)
                             item { T("Stats aren’t available for this game yet.", 15, false, textSecondary) }
-                        items(rows.orEmpty(), key = { r -> "${r.title}|${r.values}" }) { r ->
+                        itemsIndexed(rows.orEmpty(), key = { i, r -> "$i-${r.title}|${r.values}" }) { _, r ->
                             if (r.values == "") {
                                 T(r.title, 17, true, amberHighlight, Modifier.padding(top = 6.dp))
                             } else if (players) {

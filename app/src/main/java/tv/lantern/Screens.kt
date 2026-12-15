@@ -5,6 +5,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -112,18 +113,17 @@ private fun Main.TopGlassNavBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left: Lantern Brand Emblem
-        Box(
-            Modifier.size(40.dp)
-                .cinemaFocusable(
-                    shape = CircleShape,
-                    showIdleBorder = true,
-                    backgroundColor = glassPillBg,
-                    onClick = { go(HOME_PAGE) },
-                ),
-            contentAlignment = Alignment.Center,
+        // Left: Lantern Emblem + Wordmark (Apple TV+ Concept #1)
+        Row(
+            Modifier.cinemaFocusable(
+                shape = pill,
+                onClick = { go(HOME_PAGE) },
+            ).padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) { LanternIcon() }
+            T("Lantern TV", 18, true, cream, lines = 1)
         }
 
         // Center: Floating Frosted-Glass Pill Bar
@@ -638,7 +638,7 @@ fun Main.Live(wide: Boolean) {
                         contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(rows, key = { it.id }) { m ->
+                        itemsIndexed(rows, key = { i, m -> "$i-${m.id}" }) { _, m ->
                             val active = current.id == m.id
                             val (now, next) = schedule(m)
                             val star = p.flag("star" + m.id)
@@ -752,7 +752,10 @@ fun Main.Hero(
             Modifier.matchParentSize()
                 .background(
                     Brush.horizontalGradient(
-                        listOf(obsidian, obsidian.copy(alpha = 0.84f), Color.Transparent)
+                        0.0f to obsidian.copy(alpha = 0.86f),
+                        0.32f to obsidian.copy(alpha = 0.48f),
+                        0.58f to Color.Transparent,
+                        1.0f to Color.Transparent,
                     )
                 )
         )
@@ -760,12 +763,11 @@ fun Main.Hero(
             Modifier.matchParentSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            if (fullBleedTop) obsidian.copy(alpha = 0.65f) else Color.Transparent,
-                            Color.Transparent,
-                            obsidian.copy(alpha = 0.45f),
-                            obsidian,
-                        )
+                        0.0f to obsidian.copy(alpha = 0.30f),
+                        0.20f to Color.Transparent,
+                        0.65f to Color.Transparent,
+                        0.88f to obsidian.copy(alpha = 0.72f),
+                        1.0f to obsidian,
                     )
                 )
         )
@@ -884,10 +886,10 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                             refreshCatalog(kind, null)
                         }
                     }
-                    items(
+                    itemsIndexed(
                         categories.filter { it.name.contains(categorySearch, true) },
-                        key = { it.id },
-                    ) { entry ->
+                        key = { i, entry -> "$i-${entry.id}" },
+                    ) { _, entry ->
                         B(entry.name, entry == activeCategory, Modifier.fillMaxWidth()) {
                             pickingCategory = false
                             refreshCatalog(kind, entry)
@@ -1049,10 +1051,10 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     catalogErrors[kind]?.let { T(it, 16, false, muted) }
                     B("Refresh library") { refreshCatalog(kind) }
                 }
-            items(
+            itemsIndexed(
                 visible.chunked(columns),
-                key = { chunk -> chunk.joinToString("|") { it.id } },
-            ) { chunk ->
+                key = { i, chunk -> "$i-${chunk.joinToString("|") { it.id }}" },
+            ) { _, chunk ->
                 Row(
                     Modifier.padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1124,10 +1126,10 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
                 }
             }
         }
-        items(
+        itemsIndexed(
             episodes.filter { it.season == selected }.chunked(n),
-            key = { row -> row.joinToString("|") { it.id } },
-        ) { row ->
+            key = { i, row -> "$i-${row.joinToString("|") { it.id }}" },
+        ) { _, row ->
             Row(
                 Modifier.padding(horizontal = hPad),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),

@@ -13,16 +13,16 @@ data class ScrubbedTitle(
 )
 
 private val prefixTokenRegex =
-    Regex("""(?i)^\s*(?:(4K|UHD|FHD|HD|VIP|KIDS|SPORTS?|MOVIES?|NEWS|US|USA|UK|GB|CA|AU|EN|ENG|ES|NF|ENGLISH))\s*[|:\-]\s*""")
+    Regex("""(?i)^\s*(?:(4K|UHD|FHD|HD|VIP|KIDS|SPORTS?|MOVIES?|NEWS|TV|PRIME|RAW|HDTV|SD|HEVC|H265|BK|DIRECT|US|USA|UK|GB|CA|AU|EN|ENG|ES|NF|ENGLISH))\s*[|:\-]\s*""")
 
 private val trailingRegionParenRegex =
     Regex("""(?i)\s*\((?:US|USA|UK|GB|CA|AU|EN|ENG|ES|NF)\)\s*$""")
 
 private val trailingTagParenRegex =
-    Regex("""(?i)\s*\((MULTI[\s\-]?SUB|SUBBED|DUBBED|CAM|TS|HDR10\+?|HDR|4K(?:\s+UHD)?|UHD|FHD|HD|2160p|1080p|720p|NEW\s+SERIES)\)\s*$""")
+    Regex("""(?i)\s*\((MULTI[\s\-]?SUB|SUBBED|DUBBED|CAM|TS|HDR10\+?|HDR|4K(?:\s+UHD)?|UHD|FHD|HD|HDTV|RAW|2160p|1080p|720p|NEW\s+SERIES)\)\s*$""")
 
 private val trailingQualityWordRegex =
-    Regex("""(?i)\s+(4K\s+UHD|4K|UHD|FHD|2160p|1080p|720p|HDR10\+?|HDR|60FPS|NEW\s+SERIES)\s*$""")
+    Regex("""(?i)\s+(4K\s+UHD|4K|UHD|FHD|HDTV|RAW|SD|HEVC|H265|BK|DIRECT|2160p|1080p|720p|HDR10\+?|HDR|60FPS|NEW\s+SERIES)\s*$""")
 
 private val yearParenRegex = Regex("""\(((?:19|20)\d{2})\)""")
 
@@ -30,6 +30,7 @@ private val trailingAllCapsDirectorRegex =
     Regex("""^(.+?)\s*\(((?:19|20)\d{2})\)\s+([A-Z][A-Z\s.'\-]{3,})$""")
 
 private val regionTokens = setOf("US", "USA", "UK", "GB", "CA", "AU", "EN", "ENG", "ENGLISH", "NF", "ES")
+private val noiseTokens = setOf("TV", "PRIME", "RAW", "HDTV", "SD", "HEVC", "H265", "BK", "DIRECT")
 
 private fun toTitleCase(input: String): String =
     input
@@ -69,6 +70,7 @@ fun scrubTitle(
     val badges = mutableListOf<String>()
     fun addBadge(tag: String) {
         val upper = tag.trim().uppercase()
+        if (upper in noiseTokens) return
         if (!includeRegionBadges && upper in regionTokens) return
         val normalized =
             when (upper) {
