@@ -80,6 +80,7 @@ private val destinations =
     listOf(
         Destination(HOME_PAGE, "Home", "home"),
         Destination(0, "Live TV", "live"),
+        Destination(SPORTS_PAGE, "Sports", "sports"),
         Destination(1, "Movies", "movies"),
         Destination(2, "TV Shows", "shows"),
         Destination(LIST_PAGE, "My List", "list"),
@@ -90,7 +91,7 @@ private val destinations =
 private fun Main.BottomNavigation() {
     HorizontalDivider(color = glassBorder)
     NavigationBar(containerColor = surfaceElevated, windowInsets = WindowInsets(0.dp)) {
-        destinations.filter { it.page != LIST_PAGE }.forEach { tab ->
+        destinations.filter { it.page != LIST_PAGE && it.page != 3 }.forEach { tab ->
             val active = tab.page == page || (tab.page == HOME_PAGE && page == LIST_PAGE)
             NavigationBarItem(
                 selected = active,
@@ -352,6 +353,14 @@ fun Main.Lantern() {
                                     ) {
                                         CinemaIcon("cast", if (p.destination.isNotEmpty()) amber else cream, 18.dp)
                                     }
+                                    Box(
+                                        Modifier.size(38.dp)
+                                            .cinemaFocusable(shape = CircleShape, selected = page == 3, onClick = { go(3) })
+                                            .background(glassLight, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CinemaIcon("settings", if (page == 3) amber else cream, 18.dp)
+                                    }
                                 }
                             }
                         } else if (!full && p.destination.isNotEmpty()) {
@@ -430,6 +439,7 @@ fun Main.Lantern() {
                                         3 -> Settings(wide)
                                         HOME_PAGE -> OpenHome(false, wide)
                                         LIST_PAGE -> OpenHome(true, wide)
+                                        SPORTS_PAGE -> OpenSports(wide)
                                         else -> Unit
                                     }
                                 }
@@ -1161,6 +1171,8 @@ fun Main.Settings(wide: Boolean) {
     fun playback(mod: Modifier) {
         Panel("Playback", mod) {
             listOf(
+                    Triple("Automatic buffer adjustment", "autoBuffer", true),
+                    Triple("Auto-switch backup stream", "autoFailover", true),
                     Triple("Auto-skip intros", "autointro", true),
                     Triple("Auto-skip credits", "autocredits", false),
                     Triple("Play next episode", "autoNext", true),

@@ -374,15 +374,128 @@ fun guide(input: InputStream, clock: Long): Map<String, List<Program>> {
     return groups.mapValues { it.value.sortedBy { p -> p.start } }
 }
 
-class BufferPlan(var resilient: Boolean = false) {
+class BufferPlan(initialResilient: Boolean = false) {
+    var level: Int = if (initialResilient) 1 else 0
     var stalls = 0
     var tries = 0
 
+    var resilient: Boolean
+        get() = level >= 1
+        set(value) {
+            level = if (value) maxOf(level, 1) else 0
+        }
+
+    val label: String
+        get() =
+            when (level) {
+                0 -> "Fast"
+                1 -> "Balanced"
+                else -> "Deep"
+            }
+
+    val minBufferMs: Int
+        get() =
+            when (level) {
+                0 -> 12000
+                1 -> 30000
+                else -> 50000
+            }
+
+    val maxBufferMs: Int
+        get() =
+            when (level) {
+                0 -> 30000
+                1 -> 60000
+                else -> 90000
+            }
+
+    val startBufferMs: Int
+        get() =
+            when (level) {
+                0 -> 850
+                1 -> 3500
+                else -> 6000
+            }
+
+    val rebufferMs: Int
+        get() =
+            when (level) {
+                0 -> 2200
+                1 -> 7500
+                else -> 12000
+            }
+
     fun stall(): Boolean {
         if (resilient || ++stalls < 2) return false
-        resilient = true
+        level = 1
+        return true
+    }
+
+    fun escalate(): Boolean {
+        stalls++
+        return when {
+            level == 0 && stalls >= 2 -> {
+                level = 1
+                true
+            }
+            level == 1 && stalls >= 4 -> {
+                level = 2
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun stepDown(): Boolean {
+        if (level <= 0) return false
+        level--
+        stalls = 0
         return true
     }
 
     fun retry(): Long? = listOf(1000L, 2500L, 5000L).getOrNull(tries++)
+}
+
+private fun normalizeChannelName(raw: String): String =
+    scrubTitle(raw, enabled = true, includeRegionBadges = false)
+        .title
+        .lowercase()
+        .replace(Regex("""[^a-z0-9]+"""), " ")
+        .trim()
+
+fun findBackupStream(failed: Item, channels: List<Item>, triedIds: Set<String>): Item? {
+    if (!failed.live) return null
+    val targetName = normalizeChannelName(failed.title)
+    val candidates =
+        channels.filter {
+            it.live && it.url.isNotBlank() && it.id != failed.id && it.id !in triedIds
+        }
+    if (candidates.isEmpty()) return null
+
+    // 1. Exact normalized title match (e.g. "US| ESPN" -> "4K| ESPN UHD")
+    if (targetName.isNotEmpty()) {
+        candidates.firstOrNull { normalizeChannelName(it.title) == targetName }?.let {
+            return it
+        }
+    }
+
+    // 2. Same non-blank XMLTV/EPG channel ID
+    if (failed.channel.isNotBlank()) {
+        candidates.firstOrNull { it.channel.equals(failed.channel, ignoreCase = true) }?.let {
+            return it
+        }
+    }
+
+    // 3. Shared leading network name (e.g., "espn" <-> "espn backup")
+    if (targetName.length >= 3) {
+        candidates.firstOrNull { c ->
+            val other = normalizeChannelName(c.title)
+            other.length >= 3 &&
+                (other.startsWith("$targetName ") || targetName.startsWith("$other "))
+        }?.let {
+            return it
+        }
+    }
+
+    return null
 }

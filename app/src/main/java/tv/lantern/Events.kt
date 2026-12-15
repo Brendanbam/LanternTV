@@ -49,7 +49,7 @@ val sportsPattern =
     )
 val eventPattern =
     Regex(
-        """(?i)\b(awards?|vmas?|grammys?|oscars?|emmys?|concert|premiere|finale|debate|inauguration|parade|special|festival|live from|countdown|gala|golden globes|new year.s eve|telethon)\b"""
+        """(?i)\b(awards?|vmas?|grammys?|oscars?|emmys?|tonys?|bet awards?|cma awards?|acm awards?|billboard|peoples? choice|met gala|halftime|red carpet|live show|state of the union|town hall|election|championship|draft|all-star|home run derby|wrestlemania|ppv|main event|fight night|concert|premiere|finale|debate|inauguration|parade|special|festival|live from|countdown|gala|golden globes|new year.s eve|telethon)\b"""
     )
 
 fun events(channels: List<Item>, guide: Map<String, List<Program>>, now: Long): List<Airing> {

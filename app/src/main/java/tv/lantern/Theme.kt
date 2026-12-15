@@ -413,6 +413,23 @@ fun CinemaIcon(
                 drawLine(tint, Offset(w * 0.22f, h * 0.22f), Offset(w * 0.78f, h * 0.78f), strokeWidth = stroke.width * 1.15f, cap = StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.78f, h * 0.22f), Offset(w * 0.22f, h * 0.78f), strokeWidth = stroke.width * 1.15f, cap = StrokeCap.Round)
             }
+            "sports" -> {
+                // Championship trophy cup
+                val cup = Path().apply {
+                    moveTo(w * 0.28f, h * 0.18f)
+                    lineTo(w * 0.72f, h * 0.18f)
+                    lineTo(w * 0.66f, h * 0.48f)
+                    quadraticTo(w * 0.50f, h * 0.62f, w * 0.34f, h * 0.48f)
+                    close()
+                }
+                drawPath(cup, tint, style = stroke)
+                // Handles
+                drawArc(tint, 90f, 180f, false, Offset(w * 0.14f, h * 0.20f), Size(w * 0.20f, h * 0.24f), style = stroke)
+                drawArc(tint, -90f, 180f, false, Offset(w * 0.66f, h * 0.20f), Size(w * 0.20f, h * 0.24f), style = stroke)
+                // Stem + base
+                drawLine(tint, Offset(w * 0.50f, h * 0.56f), Offset(w * 0.50f, h * 0.78f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.32f, h * 0.80f), Offset(w * 0.68f, h * 0.80f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
         }
     }
 }

@@ -5,6 +5,7 @@ import org.json.JSONObject
 
 const val HOME_PAGE = 4
 const val LIST_PAGE = 5
+const val SPORTS_PAGE = 6
 
 private fun bookKey(m: Item) = if (m.show.isBlank()) m.id else "series:" + m.show
 

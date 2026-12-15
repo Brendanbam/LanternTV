@@ -317,6 +317,7 @@ class Main : ComponentActivity() {
         super.onCreate(state)
         kind = state?.getString("kind").orEmpty()
         p = Playback(this, lifecycleScope)
+        p.channelsProvider = { channels }
         libraryState = LibraryState(p)
         p.onStarted = { m -> libraryState.started(m, provider?.account) }
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)

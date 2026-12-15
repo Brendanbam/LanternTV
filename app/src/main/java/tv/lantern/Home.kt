@@ -86,6 +86,14 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
             favoriteGame?.let { m -> now.firstOrNull { verified(m, it) } }
         }
     val later = listings.filter { it.program.start > clock }
+    val upcomingSpecials =
+        remember(later, favIds) { highlights(later.filter { it.program.special }, favIds) }
+    val todayFeaturedEvents =
+        remember(specials, upcomingSpecials) {
+            (specials + upcomingSpecials)
+                .distinctBy { it.program.label.lowercase() to it.channel.id }
+                .take(18)
+        }
     val spot = gameSpot ?: specials.firstOrNull() ?: sports.firstOrNull()
     val columns = if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
 
@@ -370,7 +378,96 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean) {
             }
         }
 
-        // 3. Live Scores & Instant Tune Ribbon
+        // 3. Live & Today's Featured Events (VMAs, Awards, Concerts, Specials)
+        if (todayFeaturedEvents.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LivePulseDot(8.dp, amber)
+                        T("Live & Today's Featured Events", 20, true, cream)
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(todayFeaturedEvents, key = { "${it.channel.id}-${it.program.start}" }) { a ->
+                            val isLiveNow = a.program.start <= clock && a.program.stop > clock
+                            val chScrub = scrubbedChannel(a.channel)
+                            GlassCard(
+                                modifier = Modifier.width(if (wide) 316.dp else 280.dp),
+                                shape = roundLg,
+                                hairline = true,
+                                onClick = { tune(a.channel) },
+                            ) {
+                                Column(
+                                    Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (a.channel.local || a.program.image != null) {
+                                        BroadcastArt(a, Modifier.fillMaxWidth().height(98.dp).clip(round))
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Logo(a.channel.artworkUrl, 24)
+                                            T(chScrub.title, 13, true, amberHighlight, Modifier.weight(1f, false), lines = 1)
+                                            chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
+                                        }
+                                        if (isLiveNow) {
+                                            MicroBadge("LIVE", live = true)
+                                        } else {
+                                            MicroBadge("TODAY · ${localTime(a.program.start)}", accent = true)
+                                        }
+                                    }
+                                    T(a.program.label, 17, true, cream, lines = 2)
+                                    if (isLiveNow) {
+                                        Bar(
+                                            ((clock - a.program.start).toFloat() /
+                                                    (a.program.stop - a.program.start).coerceAtLeast(1))
+                                                .coerceIn(0f, 1f)
+                                        )
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            Modifier.weight(1f)
+                                                .cinemaFocusable(shape = pill, selected = true, onClick = { tune(a.channel) })
+                                                .background(amber, pill)
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            T("▶ Go to Channel", 13, true, obsidian, lines = 1)
+                                        }
+                                        if (!isLiveNow) {
+                                            Chip("Remind me") {
+                                                remind(
+                                                    a.program.label,
+                                                    a.channel.title,
+                                                    a.program.start,
+                                                    a.program.stop,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Live Scores & Instant Tune Ribbon
         item { ScoreRow(board, now) }
 
         // 4. Recently Added Movies (2:3 Theatrical Posters)

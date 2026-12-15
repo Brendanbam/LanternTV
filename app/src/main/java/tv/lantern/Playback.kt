@@ -128,6 +128,8 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
     }
 
     var onStarted: (Item) -> Unit = {}
+    var channelsProvider: () -> List<Item> = { emptyList() }
+    val triedFailoverIds = mutableSetOf<String>()
 
     fun start(m: Item, at: Long = progress(m), simulate: Boolean = false) {
         if (m.url.isBlank()) return
@@ -137,6 +139,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         }
         checkpoint()
         release()
+        triedFailoverIds.clear()
         testMode = simulate
         current = m
         position = if (m.live) 0 else at
@@ -148,7 +151,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         ignored.clear()
         undo = null
         pauseRequested = false
-        plan = BufferPlan(!simulate && flag("steady" + m.id))
+        plan = BufferPlan(!simulate && flag("autoBuffer", true) && flag("steady" + m.id))
         if (m.live) {
             if (text("channel") != m.id) save("previous", text("channel"))
             save("recentChannels", recordChannel(text("recentChannels"), m.id))
@@ -170,10 +173,10 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         val load =
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    if (steady) 30000 else 12000,
-                    if (steady) 60000 else 30000,
-                    if (steady) 3500 else 850,
-                    if (steady) 7500 else 2200,
+                    plan.minBufferMs,
+                    plan.maxBufferMs,
+                    plan.startBufferMs,
+                    plan.rebufferMs,
                 )
                 .build()
         val builder = ExoPlayer.Builder(ctx).setLoadControl(load)
@@ -198,13 +201,17 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         player = p
         p.setAudioAttributes(AudioAttributes.DEFAULT, true)
         p.setHandleAudioBecomingNoisy(true)
-        if (steady)
+        if (steady && flag("autoBuffer", true)) {
+            val maxBitrate = if (plan.level >= 2) 1200000 else 1800000
+            val maxWidth = if (plan.level >= 2) 960 else 1280
+            val maxHeight = if (plan.level >= 2) 540 else 720
             p.trackSelectionParameters =
                 p.trackSelectionParameters
                     .buildUpon()
-                    .setMaxVideoBitrate(1800000)
-                    .setMaxVideoSize(1280, 720)
+                    .setMaxVideoBitrate(maxBitrate)
+                    .setMaxVideoSize(maxWidth, maxHeight)
                     .build()
+        }
         p.addListener(
             object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
@@ -226,10 +233,13 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                             bufferSince = SystemClock.elapsedRealtime()
                             if (started && p.playWhenReady) {
                                 status = "Reconnecting…"
-                                if ((testMode || !current.local) && plan.stall()) {
+                                if (flag("autoBuffer", true) && (testMode || !current.local) && plan.escalate()) {
                                     if (testMode)
                                         notice = "Two stalls detected. Larger buffer enabled."
-                                    else save("steady" + current.id, true)
+                                    else {
+                                        save("steady" + current.id, true)
+                                        notice = "Auto-buffer adjusted to ${plan.label}."
+                                    }
                                     scope.launch {
                                         yield()
                                         if (
@@ -279,6 +289,22 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 p?.release()
                 playing = false
                 if (wait == null) {
+                    if (current.live && flag("autoFailover", true)) {
+                        triedFailoverIds.add(current.id)
+                        val backup = findBackupStream(current, channelsProvider(), triedFailoverIds)
+                        if (backup != null) {
+                            val cleanName = scrubTitle(backup.title, flag("cleanTitles", true)).title
+                            notice = "Stream unavailable · Switched to backup: $cleanName"
+                            current = backup
+                            position = 0
+                            plan = BufferPlan(flag("autoBuffer", true) && flag("steady" + backup.id))
+                            save("channel", backup.id)
+                            save("current", backup.id)
+                            retry = null
+                            prepare()
+                            return@launch
+                        }
+                    }
                     failed = true
                     status = "Can’t play this stream."
                     return@launch
@@ -375,6 +401,9 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 if (p.duration > 0) length = p.duration
                 seekable = !current.live && p.isCurrentMediaItemSeekable
                 if (now - readySince > 30000 && playing) plan.tries = 0
+                if (flag("autoBuffer", true) && plan.level > 0 && playing && now - readySince > 180_000L) {
+                    if (plan.stepDown()) readySince = now
+                }
             }
             if (
                 p.playbackState == Player.STATE_BUFFERING &&
