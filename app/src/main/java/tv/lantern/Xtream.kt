@@ -410,11 +410,15 @@ class Xtream(
         return CatalogLoad(items.values.toList(), hidden, partial, available)
     }
 
+    // A series response already contains both the episode list and the show metadata.
+    private val showInfo = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<VodDetails>>()
+
     fun episodes(m: Item): List<Item> {
         require(m.seriesId.numeric())
         val data = JSONObject(fetch(account.api("get_series_info&series_id=" + m.seriesId)))
         val info = data.optJSONObject("info")
         if (!m.englishVod && info != null && info.countryKey() && !usTitle(info)) throw NoUS()
+        showInfo[m.seriesId] = java.util.Optional.ofNullable(runCatching { parseVodDetails(info) }.getOrNull())
         val all = data.optJSONObject("episodes") ?: throw NoUS()
         return all.keys()
             .asSequence()
@@ -467,6 +471,7 @@ class Xtream(
 
     fun seriesDetails(m: Item): VodDetails? {
         val sid = m.parentSeriesId.ifBlank { m.seriesId }.takeIf { it.numeric() } ?: return null
+        showInfo[sid]?.let { return it.orElse(null) }
         val data = JSONObject(fetch(account.api("get_series_info&series_id=$sid")))
         return parseVodDetails(data.optJSONObject("info") ?: data)
     }

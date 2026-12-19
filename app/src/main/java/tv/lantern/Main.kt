@@ -30,7 +30,20 @@ class Main : ComponentActivity() {
     var loginStatus by mutableStateOf("")
     var sectionsLoading by mutableStateOf(emptySet<String>())
     var connecting by mutableStateOf(false)
-    var loadingEpisodes by mutableStateOf(false)
+    var pendingSeries by mutableStateOf<Item?>(null)
+    var episodeRequest = 0L
+    fun dismissPendingSeries() {
+        episodeRequest++
+        pendingSeries = null
+    }
+    val loadingEpisodes get() = pendingSeries != null
+    val providerInfo = mutableStateMapOf<String, VodDetails>()
+    val extraInfo = mutableStateMapOf<String, VodDetails>()
+    fun clearTitleDetails() {
+        providerInfo.clear()
+        extraInfo.clear()
+        vodDetailsCache.clear()
+    }
     var tv: Television? = null
     var channels by mutableStateOf(Demo.channels)
     var programs by mutableStateOf<Map<String, List<Program>>>(emptyMap())
@@ -496,6 +509,7 @@ class Main : ComponentActivity() {
         }
         full = false
         statsOpen = false
+        dismissPendingSeries()
         page = n
         detail = null
         sheet = ""

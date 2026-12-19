@@ -258,7 +258,8 @@ fun Main.Lantern() {
                         statsOpen -> statsOpen = false
                         full -> closePlayer()
                         detail != null -> detail = null
-                        page == 2 && show != "" -> {
+                        page == 2 && (loadingEpisodes || show != "") -> {
+                            dismissPendingSeries()
                             show = ""
                             p.save("show", "")
                         }
@@ -273,7 +274,7 @@ fun Main.Lantern() {
                 val isFullBleedPage =
                     page == HOME_PAGE ||
                         (page == 1 && detail != null) ||
-                        (page == 2 && hasActiveSeries)
+                        (page == 2 && (loadingEpisodes || hasActiveSeries))
                 val topInset = (74f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
                 val overlayTopInset = if (useTopPill) topInset else 20.dp
 
@@ -407,8 +408,7 @@ fun Main.Lantern() {
                                             } else Live(wide)
                                         1 -> Library(false, wide, overlayTopInset)
                                         2 ->
-                                            if (loadingEpisodes) Skeleton()
-                                            else if (hasActiveSeries)
+                                            if (loadingEpisodes || hasActiveSeries)
                                                 Series(wide, overlayTopInset)
                                             else Library(true, wide, overlayTopInset)
                                         3 -> Settings(wide)
@@ -1077,6 +1077,7 @@ fun Main.Hero(
                 if (series || details) {
                     Chip(if (series) "‹ All Shows" else "‹ All Movies") {
                         if (series) {
+                            dismissPendingSeries()
                             show = ""
                             p.save("show", "")
                         } else detail = null
@@ -1119,7 +1120,7 @@ fun Main.Hero(
                 }
                 FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
                 if (previewSeries) {
-                    B("View Episodes", true) { openSeries(m) }
+                    if (!loadingEpisodes) B("View Episodes", true) { openSeries(m) }
                 } else if (series) {
                         B("▶  Play S${m.season} · E${m.episode}", true) { watch(m) }
                     } else {
@@ -1320,6 +1321,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             else matches
         }
     val selected = detail
+    val movieInfo = if (selected != null && !series) titleDetails(selected, false) else null
     val columns = if (wide && LocalConfiguration.current.screenWidthDp >= 1160) 6 else if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
     val browseScroll = rememberLazyListState()
     val detailScroll = rememberLazyListState()
@@ -1344,27 +1346,11 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             item { Skeleton() }
         if (selected != null && !series) {
             item {
-                val vodInfo = vodDetailsCache[selected.id]
-                LaunchedEffect(selected.id, provider) {
-                    if (selected.id in vodDetailsCache) return@LaunchedEffect
-                    val api = provider
-                    val key = p.text("tmdbApiKey")
-                    val primary =
-                        if (api != null) {
-                            withContext(Dispatchers.IO) { runCatching { api.vodInfo(selected) }.getOrNull() }
-                        } else null
-                    val enriched =
-                        withContext(Dispatchers.IO) {
-                            runCatching { MetadataEnricher.enrich(selected, key) }.getOrNull()
-                        }
-                    val merged = mergeVodDetails(primary, enriched)
-                    if (merged != null) vodDetailsCache[selected.id] = merged
-                }
-                Hero(selected, details = true, overlayTopInset = overlayTopInset, vodDetails = vodInfo)
+                Hero(selected, details = true, overlayTopInset = overlayTopInset, vodDetails = movieInfo)
             }
             item {
                 AboutAndCastSection(
-                    withCatalogCast(vodDetailsCache[selected.id], selected),
+                    withCatalogCast(movieInfo, selected),
                     selected.description,
                     if (wide) 24.dp else 16.dp,
                     onActorClick = { actor ->
@@ -1538,28 +1524,25 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
 
 @Composable
 fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
-    val m = upNext() ?: return
+    val pending = pendingSeries
+    val m = pending ?: upNext() ?: return
+    val seriesDetails = titleDetails(m, true, pending != null)
+    if (pending != null) {
+        LazyColumn(verticalArrangement = gap) {
+            item { Hero(m, series = true, previewSeries = true, overlayTopInset = overlayTopInset, vodDetails = seriesDetails) }
+            item { T("Loading episodes…", 16, true, amber, Modifier.padding(horizontal = 16.dp)) }
+            item {
+                AboutAndCastSection(withCatalogCast(seriesDetails, m), m.description, 16.dp,
+                    onActorClick = { searchInitialQuery = it; searchOpen = true })
+            }
+        }
+        return
+    }
     val episodes = remember(p.catalog, show) { p.catalog.filter { it.seriesKey == show } }
     val seasons = remember(episodes) { episodes.map { it.season }.distinct().sorted() }
     val selected = if (season in seasons) season else m.season
     val n = if (wide) 3 else 2
     val hPad = if (wide) 24.dp else 16.dp
-    val seriesDetails = vodDetailsCache[m.id]
-    LaunchedEffect(m.id, provider) {
-        if (m.id in vodDetailsCache) return@LaunchedEffect
-        val api = provider
-        val key = p.text("tmdbApiKey")
-        val primary =
-            if (api != null) {
-                withContext(Dispatchers.IO) { runCatching { api.seriesDetails(m) }.getOrNull() }
-            } else null
-        val enriched =
-            withContext(Dispatchers.IO) {
-                runCatching { MetadataEnricher.enrich(m, key) }.getOrNull()
-            }
-        val merged = mergeVodDetails(primary, enriched)
-        if (merged != null) vodDetailsCache[m.id] = merged
-    }
     val episodeChunks =
         remember(episodes, selected, n) {
             episodes.filter { it.season == selected }.chunked(n)
@@ -1881,7 +1864,7 @@ fun Main.Settings(wide: Boolean) {
                             H {
                                 B("Save TMDB Key", tmdbDraft.trim().isNotEmpty()) {
                                     p.save("tmdbApiKey", tmdbDraft.trim())
-                                    vodDetailsCache.clear()
+                                    clearTitleDetails()
                                     creditCache.clear()
                                     p.notice = if (tmdbDraft.isBlank()) "TMDB key cleared" else "TMDB key saved"
                                 }
@@ -2283,4 +2266,35 @@ fun Main.Editor(m: Item) {
     }
     if (msg != "") T(msg, 16, true, amber)
     B("Other titles") { editing = null }
+}
+
+/** Show either source as soon as it arrives. Keep provider precedence regardless of completion order. */
+@Composable
+private fun Main.titleDetails(m: Item, series: Boolean, waitingForEpisodes: Boolean = false): VodDetails? {
+    val api = provider
+    val key = p.text("tmdbApiKey")
+    val id = if (series) "series:" + m.seriesKey else m.id
+    LaunchedEffect(id, api, waitingForEpisodes) {
+        if (api != null && !waitingForEpisodes && id !in providerInfo) {
+            val info = withContext(Dispatchers.IO) {
+                runCatching { if (series) api.seriesDetails(m) else api.vodInfo(m) }.getOrNull()
+            }
+            if (info != null && provider === api) providerInfo[id] = info
+        }
+    }
+    LaunchedEffect(id, api, key) {
+        if (id !in extraInfo) {
+            val info = withContext(Dispatchers.IO) {
+                runCatching { MetadataEnricher.enrich(m, key) }.getOrNull()
+            }
+            if (info != null && provider === api && key == p.text("tmdbApiKey")) extraInfo[id] = info
+        }
+    }
+    val primary = providerInfo[id]
+    val extra = extraInfo[id]
+    val combined = remember(primary, extra) { mergeVodDetails(primary, extra) }
+    LaunchedEffect(m.id, combined) {
+        if (combined != null && !waitingForEpisodes) vodDetailsCache[m.id] = combined
+    }
+    return combined
 }

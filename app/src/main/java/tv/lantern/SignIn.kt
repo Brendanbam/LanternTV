@@ -141,6 +141,7 @@ fun Main.connect(
             }
             p.checkpoint()
             p.release()
+            clearTitleDetails()
             provider = api
             actorLibrary = emptyMap()
             sectionsLoading = emptySet()
@@ -244,6 +245,7 @@ fun Main.disconnect() {
             }
             sectionsLoading = emptySet()
             p.release()
+            clearTitleDetails()
             provider = null
             actorLibrary = emptyMap()
             programs = emptyMap()
@@ -281,18 +283,19 @@ fun Main.openSeries(m: Item) {
     }
     val api = provider ?: return
     if (loadingEpisodes) return
-    loadingEpisodes = true
+    val request = ++episodeRequest
+    pendingSeries = m
     lifecycleScope.launch {
         try {
             val items = boundedRead(30000) { api.episodes(m) }
-            if (provider === api) {
+            if (request == episodeRequest && provider === api) {
                 p.catalog = p.catalog.filterNot { it.seriesKey == m.seriesKey } + items
                 if (page == 2 && !full) display()
             }
         } catch (e: Exception) {
-            p.notice = problem(e)
+            if (request == episodeRequest && provider === api) p.notice = problem(e)
         } finally {
-            loadingEpisodes = false
+            if (request == episodeRequest) pendingSeries = null
         }
     }
 }
