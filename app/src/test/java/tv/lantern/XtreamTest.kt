@@ -38,7 +38,19 @@ class XtreamTest {
             "https://example.invalid",
             Account.parse("https://example.invalid/", "", "u", "p").base,
         )
-        assertTrue(runCatching { Account.parse("http://example.invalid", "8080", "u", "p") }.isFailure)
+        val http = Account.parse("http://example.invalid", "8080", "u", "p")
+        assertEquals("http://example.invalid:8080", http.base)
+        assertTrue(http.api().startsWith("http://example.invalid:8080/player_api.php"))
+        assertTrue(http.guide.startsWith("http://example.invalid:8080/xmltv.php"))
+        assertEquals(
+            "http://example.invalid:8080/live/u/p/42.m3u8",
+            http.media("live", "42", "m3u8"),
+        )
+        assertEquals(
+            "http://example.invalid",
+            Account.parse("http://example.invalid:80", "", "u", "p").base,
+        )
+        assertTrue(isWebAddress(http.guide))
         assertFalse(isWebAddress("file:///sdcard/guide.xml"))
         assertTrue(
             runCatching { Account.parse("example.invalid:8443", "8080", "u", "p") }.isFailure
@@ -82,7 +94,7 @@ class XtreamTest {
                     }
                 }
             Thread(worker, "xtream-http-fixture").apply { isDaemon = true }.start()
-            val account = Account("http://127.0.0.1:${server.localPort}", "u", "p")
+            val account = Account.parse("http://127.0.0.1", server.localPort.toString(), "u", "p")
             Xtream(account).authenticate()
             val context = org.robolectric.RuntimeEnvironment.getApplication()
             GuideSync.activate(context, account, remember = false, restore = false)
@@ -177,6 +189,19 @@ class XtreamTest {
             ),
             actions,
         )
+    }
+
+    @Test
+    fun emptyEnglishGroupsFallBackToBulk() {
+        val api = Xtream(a) { url ->
+            when (url.substringAfter("&action=")) {
+                "get_vod_categories" -> """[{"category_id":1,"category_name":"|EN| DRAMA"}]"""
+                "get_vod_streams&category_id=1" -> "[]"
+                "get_vod_streams" -> """[{"stream_id":9,"category_id":1,"name":"Recovered"}]"""
+                else -> error("Unexpected action")
+            }
+        }
+        assertEquals("Recovered", api.library("vod").single().title)
     }
 
     @Test

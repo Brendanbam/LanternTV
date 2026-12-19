@@ -302,7 +302,7 @@ fun Main.Login() {
         val a = runCatching { Account.parse(host, port, name, pass) }.getOrNull()
         if (a == null) {
             loginStatus =
-                "Enter an HTTPS server address, optional port (1–65535), username and password."
+                "Enter an HTTP or HTTPS server address, optional port (1–65535), username and password."
             return
         }
         connect(a, persist, test)
@@ -314,7 +314,7 @@ fun Main.Login() {
         B("Sign out and forget login") { disconnect() }
     }
     T(
-        "Use your provider’s HTTPS server address and secure port. HTTP logins are blocked.",
+        "Use the full server address from your subscription. Include http:// if your provider uses HTTP.",
         15,
         false,
         muted,

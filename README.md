@@ -1,18 +1,26 @@
-# Lantern TV US · 2.3
+# Lantern TV US · 2.32
+
+## Changes in 2.32
+
+- Roku and DLNA sessions stay active during status checks. Use Back to tablet to stop the TV. Direct casting still sends the complete stream address to the receiver. Choose trusted devices and apps.
+- Movies and TV Shows can load beyond the first two English categories. Empty category results trigger a full-list request. Slow or unavailable providers can still produce partial results. Pick a category directly to retry it.
+- Provider series IDs separate episodes, bookmarks and playback history for shows with identical names. Imported shows without IDs still use their titles.
+- Game notifications wait for channel loading before tuning. Denied notifications and scheduling errors no longer report success.
+- HTTP and HTTPS provider addresses, playback and guide refresh remain supported.
 
 ## Install
 
-Open LanternTV-US-v2.3.apk on the tablet and tap Update over v2.2. Keep the old installation to preserve local settings. For a first install, allow My Files to install apps if prompted, install, then revoke that permission. Android 8 or newer is required. Build a debug APK using the instructions below. It includes no provider subscription.
+Open a newer APK signed with the same key on the tablet and tap Update. Keep the old installation to preserve local settings. For a first install, allow My Files to install apps if prompted, install, then revoke that permission. Android 8 or newer is required. Build a debug APK using the instructions below. It includes no provider subscription.
 
 New installations start in demo mode with original looping shorts, fictional schedules and sample scores. On an upgrade, select Home to see the new dashboard. Use Settings → Advanced for provider sign-in, imports, Smart Buffer, guide refresh and skip markers. The optional four-digit PIN prevents accidental settings changes. Record it before leaving Advanced. There is no recovery service.
 
-## Live TV recovery in 2.3
+## Live TV recovery
 
-After login, Live TV has up to 12 seconds before the other libraries and guide refresh start. After a dropped connection the app retries the full lineup once, then tries up to 40 recognized US groups if available, within the Live TV deadline. Results can be incomplete. Use Retry on Live TV to request the full list again. Partial group results can supplement saved channels without replacing the saved list.
+After login, Live TV has up to 12 seconds before the other libraries and guide refresh start. After a dropped connection the app retries the full lineup once, then tries recognized US groups if available, within the Live TV deadline. Results can be incomplete. Use Retry on Live TV to request the full list again. Partial group results can supplement saved channels without replacing the saved list.
 
-## Startup fix in 2.2
+## Startup
 
-Install over 2.1 without clearing storage. The account check has an 18-second deadline. After authentication and local account setup the main tabs open. Live TV gets up to 60 seconds and each on-demand section gets up to 120 seconds independently. If Live TV is unavailable, choose Try again on that tab. An expired request may finish in the background, but its result is discarded. A slow Live TV refresh cannot switch you away from Movies.
+The account check has an 18-second deadline. After authentication and local account setup the main tabs open. Live TV gets up to 60 seconds and each on-demand section gets up to 120 seconds independently. If Live TV is unavailable, choose Try again on that tab. When a request expires, Lantern interrupts its worker, asks the connection to disconnect and discards late results. A slow Live TV refresh cannot switch you away from Movies.
 
 Remember login also enables an encrypted, account-specific channel cache in the app cache directory after a successful channel download. The first upgrade still needs one successful load to populate it. On later launches after authentication, saved channels can appear while a fresh list downloads. The system can evict this cache. A failed refresh leaves saved channels available. Sign out from a connected account to remove its cache.
 
@@ -84,7 +92,7 @@ For a provider-specific adapter, supply redacted documentation or sample catalog
 2. Play the movie locally. At 0:15 tap Watch on TV and select the TV. Confirm the tablet video and sound stop, only the TV plays, and Lantern names the TV. Wait 10 seconds, then tap Back to tablet. Verify the TV stops and the tablet continues near 0:25.
 3. Reopen the chooser. The last successful TV should be starred and listed first when available. Repeat with a live channel and confirm the same channel returns at the live edge. For a single-connection provider, inspect its session dashboard for overlap.
 4. To test failure, start a handoff and switch off the receiver before it loads. Confirm the tablet position is retained. If Lantern cannot confirm the receiver stopped, stop the TV manually and tap Watch on tablet. Try again after reconnecting.
-5. For mirroring, swipe down twice on a supported Galaxy tablet, choose Smart View, approve the TV, play a demo and disconnect in Quick Settings. Mirroring shares the whole screen. Direct Cast uses the Google default receiver, which controls its own buffer and must support the media, network access and CORS. No dedicated Roku or Fire TV route.
+5. For mirroring, swipe down twice on a supported Galaxy tablet, choose Smart View, approve the TV, play a demo and disconnect in Quick Settings. Mirroring shares the whole screen. Direct Cast uses the Google default receiver, which controls its own buffer and must support the media, network access and CORS. Roku and DLNA have separate controls. For Fire TV, use a compatible receiver or screen mirroring.
 
 ## Playback checks
 
@@ -97,6 +105,6 @@ For a provider-specific adapter, supply redacted documentation or sample catalog
 
 The local JVM and Android 14 Robolectric suite covers playlists, guide, region and category rules, provider responses, match selection, score parsing, event timing, logo import, saved titles, progress, markers, Undo, next episode, retry policy and simulated route changes. The screenshots use Robolectric native graphics. It does not decode live video, so the player may show Loading. No physical Samsung, Google Cast receiver, Android emulator, production IPTV login, calendar alert, live data synchronization or real network interruption was verified here.
 
-## HTTP support in v0.4
+## HTTP support
 
 Xtream login, provider guide refresh, imported IPTV URLs and tablet playback accept HTTP and HTTPS. The tests cover HTTP endpoint formatting and complete a login and XMLTV refresh against a local HTTP server. Provider playback and TV receiver behavior still require device testing.

@@ -32,7 +32,7 @@ class Account(val base: String, val user: String, val password: String) {
             val uri = URI(if ("://" in host) host else "https://$host")
             val scheme = uri.scheme.lowercase()
             require(
-                scheme == "https" &&
+                scheme in setOf("http", "https") &&
                     uri.host != null &&
                     uri.userInfo == null &&
                     uri.query == null &&

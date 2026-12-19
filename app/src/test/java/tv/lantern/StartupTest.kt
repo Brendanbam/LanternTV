@@ -13,6 +13,53 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class StartupTest {
     @Test
+    fun timedOutWorkerIsInterrupted() {
+        val stopped = CountDownLatch(1)
+        val failure = runCatching {
+            runBlocking {
+                boundedRead(500) {
+                    try {
+                        Thread.sleep(10000)
+                    } finally {
+                        stopped.countDown()
+                    }
+                }
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is java.net.SocketTimeoutException)
+        assertTrue(stopped.await(2, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun sameTitleShowsAndNetworkPollingStayIndependent() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val playback = Playback(ctx, scope)
+        val tv = Television(playback)
+        try {
+            val first = Item("Pilot", "", 0, show = "Same", parentSeriesId = "1", version = "acct:episode:7", episode = 1)
+            val other = first.copy(parentSeriesId = "2", version = "acct:episode:8")
+            val next = first.copy(episode = 2, version = "acct:episode:9")
+            playback.catalog = listOf(first, other, next)
+            assertEquals(next, playback.next(first))
+            assertNull(playback.next(other))
+            assertEquals(first.seriesKey, first.copy(seriesId = "1", parentSeriesId = "", version = "acct:series:1").seriesKey)
+            for (protocol in CastProtocol.values()) {
+                val receiver = NetworkReceiver("id", "Living room", protocol, "", "")
+                tv.activeNetworkReceiver = receiver
+                playback.destination = receiver.name
+                repeat(8) { tv.poll() }
+                assertSame(receiver, tv.activeNetworkReceiver)
+                assertEquals(receiver.name, playback.destination)
+            }
+        } finally {
+            playback.destination = ""
+            tv.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun timeoutDoesNotWaitForBlockedSocket() {
         val gate = CountDownLatch(1)
         try {
