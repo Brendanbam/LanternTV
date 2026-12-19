@@ -131,6 +131,29 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
     var channelsProvider: () -> List<Item> = { emptyList() }
     val triedFailoverIds = mutableSetOf<String>()
 
+    private fun liveBufferFloor(m: Item): Int {
+        if (!m.live) return 0
+        return when (text("liveBuffer", "Auto")) {
+            "Balanced" -> 1
+            "Deep" -> 2
+            "Extra Deep" -> 3
+            else -> 0
+        }
+    }
+
+    private fun initialBufferPlan(m: Item, simulate: Boolean = false): BufferPlan {
+        if (simulate) return BufferPlan()
+        val floor = liveBufferFloor(m)
+        val savedLevel =
+            if (flag("autoBuffer", true)) {
+                maxOf(
+                    prefs.getInt("steadyLevel" + m.id, 0),
+                    if (flag("steady" + m.id)) 1 else 0,
+                )
+            } else 0
+        return BufferPlan(initialLevel = maxOf(floor, savedLevel), minLevel = floor)
+    }
+
     fun start(m: Item, at: Long = progress(m), simulate: Boolean = false) {
         if (m.url.isBlank()) return
         if (destination.isNotEmpty()) {
@@ -151,7 +174,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         ignored.clear()
         undo = null
         pauseRequested = false
-        plan = BufferPlan(!simulate && flag("autoBuffer", true) && flag("steady" + m.id))
+        plan = initialBufferPlan(m, simulate)
         if (m.live) {
             if (text("channel") != m.id) save("previous", text("channel"))
             save("recentChannels", recordChannel(text("recentChannels"), m.id))
@@ -239,6 +262,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                                         notice = "Two stalls detected. Larger buffer enabled."
                                     else {
                                         save("steady" + current.id, true)
+                                        prefs.edit().putInt("steadyLevel" + current.id, plan.level).apply()
                                         notice = "Auto-buffer adjusted to ${plan.label}."
                                     }
                                     scope.launch {
@@ -301,7 +325,8 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                             notice = "Stream unavailable · Switched to backup: $cleanName"
                             current = backup
                             position = 0
-                            plan = BufferPlan(flag("autoBuffer", true) && flag("steady" + backup.id))
+                            val backupFloor = liveBufferFloor(backup)
+                            plan = BufferPlan(initialLevel = maxOf(backupFloor, 1), minLevel = backupFloor)
                             save("channel", backup.id)
                             save("current", backup.id)
                             retry = null
@@ -313,7 +338,12 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                     status = "Can’t play this stream."
                     return@launch
                 }
-                status = "Reconnecting…  ${plan.tries} / 3"
+                if (flag("autoBuffer", true) && !current.local && plan.escalateOnReconnect()) {
+                    save("steady" + current.id, true)
+                    prefs.edit().putInt("steadyLevel" + current.id, plan.level).apply()
+                    notice = "Buffer lengthened to ${plan.label} (${plan.minBufferMs / 1000}s) to reduce reconnecting."
+                }
+                status = "Reconnecting…  ${plan.tries} / 3  ·  ${plan.label} buffer"
                 delay(wait)
                 retry = null
                 prepare()
@@ -406,31 +436,49 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 if (p.duration > 0) length = p.duration
                 seekable = !current.live && p.isCurrentMediaItemSeekable
                 if (now - readySince > 30000 && playing) plan.tries = 0
-                if (flag("autoBuffer", true) && plan.level > 0 && playing && now - readySince > 180_000L) {
+                if (flag("autoBuffer", true) && plan.level > 0 && playing && now - readySince > 300_000L) {
                     if (plan.stepDown()) {
                         readySince = now
+                        prefs.edit().putInt("steadyLevel" + current.id, plan.level).apply()
                         p.trackSelectionParameters =
-                            if (plan.level >= 1) {
-                                p.trackSelectionParameters
-                                    .buildUpon()
-                                    .setMaxVideoBitrate(1800000)
-                                    .setMaxVideoSize(1280, 720)
-                                    .build()
-                            } else {
-                                save("steady" + current.id, false)
-                                p.trackSelectionParameters
-                                    .buildUpon()
-                                    .clearVideoSizeConstraints()
-                                    .setMaxVideoBitrate(Int.MAX_VALUE)
-                                    .build()
+                            when {
+                                plan.level >= 2 -> {
+                                    p.trackSelectionParameters
+                                        .buildUpon()
+                                        .setMaxVideoBitrate(1200000)
+                                        .setMaxVideoSize(960, 540)
+                                        .build()
+                                }
+                                plan.level == 1 -> {
+                                    p.trackSelectionParameters
+                                        .buildUpon()
+                                        .setMaxVideoBitrate(1800000)
+                                        .setMaxVideoSize(1280, 720)
+                                        .build()
+                                }
+                                else -> {
+                                    save("steady" + current.id, false)
+                                    p.trackSelectionParameters
+                                        .buildUpon()
+                                        .clearVideoSizeConstraints()
+                                        .setMaxVideoBitrate(Int.MAX_VALUE)
+                                        .build()
+                                }
                             }
                     }
                 }
             }
+            val stallTimeout =
+                when (plan.level) {
+                    0 -> 20_000L
+                    1 -> 26_000L
+                    2 -> 32_000L
+                    else -> 40_000L
+                }
             if (
                 p.playbackState == Player.STATE_BUFFERING &&
                     p.playWhenReady &&
-                    now - bufferSince > 20000
+                    now - bufferSince > stallTimeout
             )
                 recover()
             if (playing) active()?.let { (k, s) -> if (flag("auto$k", k == "intro")) skip(s) }

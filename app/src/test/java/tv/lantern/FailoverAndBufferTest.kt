@@ -39,6 +39,26 @@ class FailoverAndBufferTest {
     }
 
     @Test
+    fun reconnectEscalatesUpToExtraDeepAndRespectsFloor() {
+        val plan = BufferPlan(initialLevel = 1, minLevel = 1)
+        assertEquals("Balanced", plan.label)
+        assertTrue(plan.escalateOnReconnect())
+        assertEquals(2, plan.level)
+        assertEquals("Deep", plan.label)
+        assertTrue(plan.escalateOnReconnect())
+        assertEquals(3, plan.level)
+        assertEquals("Extra Deep", plan.label)
+        assertEquals(75000, plan.minBufferMs)
+        assertFalse(plan.escalateOnReconnect())
+
+        assertTrue(plan.stepDown())
+        assertEquals(2, plan.level)
+        assertTrue(plan.stepDown())
+        assertEquals(1, plan.level)
+        assertFalse(plan.stepDown())
+    }
+
+    @Test
     fun findBackupStreamMatchesByNormalizedTitleThenEpgIdThenPrefix() {
         val primary = Item("4K| ESPN UHD", "https://example.invalid/1", 0, live = true, channel = "espn.us", version = "1")
         val exactMatch = Item("US| ESPN", "https://example.invalid/2", 0, live = true, channel = "other", version = "2")

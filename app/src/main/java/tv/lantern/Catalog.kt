@@ -375,15 +375,20 @@ fun guide(input: InputStream, clock: Long): Map<String, List<Program>> {
     return groups.mapValues { it.value.sortedBy { p -> p.start } }
 }
 
-class BufferPlan(initialResilient: Boolean = false) {
-    var level: Int = if (initialResilient) 1 else 0
+class BufferPlan(
+    initialResilient: Boolean = false,
+    initialLevel: Int = if (initialResilient) 1 else 0,
+    val minLevel: Int = 0,
+) {
+    private val floor = minLevel.coerceIn(0, 3)
+    var level: Int = initialLevel.coerceIn(floor, 3)
     var stalls = 0
     var tries = 0
 
     var resilient: Boolean
         get() = level >= 1
         set(value) {
-            level = if (value) maxOf(level, 1) else 0
+            level = if (value) maxOf(level, 1) else floor
         }
 
     val label: String
@@ -391,7 +396,8 @@ class BufferPlan(initialResilient: Boolean = false) {
             when (level) {
                 0 -> "Fast"
                 1 -> "Balanced"
-                else -> "Deep"
+                2 -> "Deep"
+                else -> "Extra Deep"
             }
 
     val minBufferMs: Int
@@ -399,7 +405,8 @@ class BufferPlan(initialResilient: Boolean = false) {
             when (level) {
                 0 -> 12000
                 1 -> 30000
-                else -> 50000
+                2 -> 50000
+                else -> 75000
             }
 
     val maxBufferMs: Int
@@ -407,7 +414,8 @@ class BufferPlan(initialResilient: Boolean = false) {
             when (level) {
                 0 -> 30000
                 1 -> 60000
-                else -> 90000
+                2 -> 90000
+                else -> 150000
             }
 
     val startBufferMs: Int
@@ -415,7 +423,8 @@ class BufferPlan(initialResilient: Boolean = false) {
             when (level) {
                 0 -> 850
                 1 -> 3500
-                else -> 6000
+                2 -> 6000
+                else -> 8000
             }
 
     val rebufferMs: Int
@@ -423,7 +432,8 @@ class BufferPlan(initialResilient: Boolean = false) {
             when (level) {
                 0 -> 2200
                 1 -> 7500
-                else -> 12000
+                2 -> 12000
+                else -> 16000
             }
 
     fun stall(): Boolean {
@@ -443,12 +453,23 @@ class BufferPlan(initialResilient: Boolean = false) {
                 level = 2
                 true
             }
+            level == 2 && stalls >= 6 -> {
+                level = 3
+                true
+            }
             else -> false
         }
     }
 
+    fun escalateOnReconnect(): Boolean {
+        if (level >= 3) return false
+        level++
+        stalls = 0
+        return true
+    }
+
     fun stepDown(): Boolean {
-        if (level <= 0) return false
+        if (level <= floor) return false
         level--
         stalls = 0
         return true

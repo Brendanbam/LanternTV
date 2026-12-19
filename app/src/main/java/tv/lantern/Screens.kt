@@ -1351,6 +1351,29 @@ fun Main.Settings(wide: Boolean) {
                         if (k == "autoNext") p.counter = 0
                     }
                 }
+            Spacer(Modifier.height(6.dp))
+            T("Live TV Buffer", 16, true, cream)
+            T(
+                "Handles buffer length, quality adaptation, and backup failover automatically.",
+                13,
+                false,
+                textSecondary,
+            )
+            val bufferMode = p.text("liveBuffer", "Auto")
+            H {
+                listOf(
+                        "Auto" to "Auto (Recommended)",
+                        "Balanced" to "Balanced (30s)",
+                        "Deep" to "Deep (50s)",
+                        "Extra Deep" to "Extra Deep (75s)",
+                    )
+                    .forEach { (value, label) ->
+                        Chip(label, bufferMode == value) {
+                            p.save("liveBuffer", value)
+                            p.notice = "Live TV buffer set to $value."
+                        }
+                    }
+            }
         }
     }
     @Composable
