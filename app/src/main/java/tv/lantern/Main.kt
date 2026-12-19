@@ -43,6 +43,8 @@ class Main : ComponentActivity() {
     var multiViewSecondChannel by mutableStateOf<Item?>(null)
     var heroAccent by mutableStateOf(amber)
     var searchOpen by mutableStateOf(false)
+    var trailerItem by mutableStateOf<Pair<String, String>?>(null)
+    var actorLibrary by mutableStateOf<Map<String, List<Item>>>(emptyMap())
     var searchInitialQuery by mutableStateOf("")
     var pendingReminder by mutableStateOf<Pair<String, String>?>(null)
     var detail by mutableStateOf<Item?>(null)

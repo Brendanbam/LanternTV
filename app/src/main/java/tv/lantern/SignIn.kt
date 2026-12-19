@@ -54,6 +54,9 @@ fun Main.refreshCatalog(kind: String, category: VodCategory? = selectedVodCatego
                 }
             if (provider !== api) return@launch
             val previous = p.catalog.filter { it.show.isNotBlank() == (kind == "series") }
+            if (category != null && selectedVodCategories[kind] == null)
+                actorLibrary = actorLibrary + (kind to previous)
+            if (category == null) actorLibrary = actorLibrary - kind
             val other = p.catalog.filterNot { it.show.isNotBlank() == (kind == "series") }
             val refreshed =
                 if (kind == "series") {
@@ -139,6 +142,7 @@ fun Main.connect(
             p.checkpoint()
             p.release()
             provider = api
+            actorLibrary = emptyMap()
             sectionsLoading = emptySet()
             vodLoads = emptyMap()
             vodCategories = emptyMap()
@@ -241,6 +245,7 @@ fun Main.disconnect() {
             sectionsLoading = emptySet()
             p.release()
             provider = null
+            actorLibrary = emptyMap()
             programs = emptyMap()
             lastGuide = 0
             p.current = Demo.channels.first()

@@ -11,7 +11,7 @@ import org.json.JSONObject
  * synopsis, and cast using TMDB (if API key configured) or zero-key iTunes/TVmaze.
  */
 object MetadataEnricher {
-    private fun fetchString(address: String): String {
+    internal fun fetchString(address: String): String {
         val conn = URL(address).openConnection() as HttpURLConnection
         conn.connectTimeout = 4500
         conn.readTimeout = 6500
@@ -212,7 +212,7 @@ fun mergeVodDetails(primary: VodDetails?, enriched: VodDetails?): VodDetails? {
     if (enriched == null) return primary
     return VodDetails(
         plot = primary.plot.ifBlank { enriched.plot },
-        cast = primary.cast.ifEmpty { enriched.cast },
+        cast = (primary.cast + enriched.cast).distinctBy { it.lowercase() },
         director = primary.director.ifBlank { enriched.director },
         genre = primary.genre.ifBlank { enriched.genre },
         duration = primary.duration.ifBlank { enriched.duration },

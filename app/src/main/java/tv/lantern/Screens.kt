@@ -243,6 +243,9 @@ fun Main.Lantern() {
             val useTopPill = maxWidth >= 900.dp && maxHeight >= 500.dp && maxWidth > maxHeight && fontScale <= 1.32f
                 val stacked = !useTopPill
                 if (searchOpen) Finder { searchOpen = false }
+                trailerItem?.let { (title, address) ->
+                    key(address) { TrailerDialog(title, address) { trailerItem = null } }
+                }
                 if (multiViewOpen) MultiViewOverlay { multiViewOpen = false }
                 var dismissedCrunchId by remember { mutableStateOf("") }
 
@@ -1126,10 +1129,9 @@ fun Main.Hero(
                         if (details) B("Watch on TV") { watch(m, cast = true) }
                     }
                 SaveToList(m)
-                    val trailer = vodDetails?.trailerUrl
+                    val trailer = vodDetails?.trailerUrl?.takeIf { trailerSource(it) != null }
                     if (!trailer.isNullOrBlank()) {
-                        val uriHandler = LocalUriHandler.current
-                        B("▶  Trailer") { runCatching { uriHandler.openUri(trailer) } }
+                        B("▶  Trailer") { trailerItem = m.displayShow.ifBlank { m.displayTitle } to trailer }
                     }
                 }
                 if (series || details) {
@@ -1362,7 +1364,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             }
             item {
                 AboutAndCastSection(
-                    vodDetailsCache[selected.id],
+                    withCatalogCast(vodDetailsCache[selected.id], selected),
                     selected.description,
                     if (wide) 24.dp else 16.dp,
                     onActorClick = { actor ->
@@ -1569,7 +1571,7 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
         item { Hero(m, series = true, overlayTopInset = overlayTopInset, vodDetails = seriesDetails) }
         item {
             AboutAndCastSection(
-                seriesDetails,
+                withCatalogCast(seriesDetails, m),
                 m.description,
                 hPad,
                 onActorClick = { actor ->

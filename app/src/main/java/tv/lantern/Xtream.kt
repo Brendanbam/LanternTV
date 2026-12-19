@@ -326,6 +326,7 @@ class Xtream(
                         live,
                         guideId,
                         genre = j.field("genre").ifBlank { group },
+                        castNames = catalogCast(j),
                         englishVod = english,
                         artworkUrl =
                             if (series)
@@ -491,13 +492,10 @@ fun parseVodDetails(info: JSONObject?): VodDetails? {
             .ifBlank { info.optString("description") }
             .ifBlank { info.optString("overview") }
             .trim()
-    val rawCast = info.optString("cast").ifBlank { info.optString("actors") }
-    val cast =
-        rawCast.split(",")
-            .map { it.trim() }
-            .filter { it.isNotBlank() && it.length > 1 }
-            .distinct()
-            .take(12)
+    val cast = catalogCast(info)
+    val trailer = listOf("youtube_trailer", "trailer_url", "trailer", "trailerUrl")
+        .asSequence().map { info.field(it).trim() }
+        .firstOrNull { trailerSource(it) != null }
     val director = info.optString("director").trim()
     val genre = info.optString("genre").trim()
     val duration = info.optString("duration").trim()
@@ -516,7 +514,7 @@ fun parseVodDetails(info: JSONObject?): VodDetails? {
             ?: info.optString("backdrop_path").trim().takeIf { isWebAddress(it) }
             ?: info.optString("backdrop").trim().takeIf { isWebAddress(it) }
 
-    if (plot.isEmpty() && cast.isEmpty() && director.isEmpty() && backdropUrl == null) return null
+    if (plot.isEmpty() && cast.isEmpty() && director.isEmpty() && backdropUrl == null && trailer == null) return null
     return VodDetails(
         plot = plot,
         cast = cast,
@@ -526,5 +524,6 @@ fun parseVodDetails(info: JSONObject?): VodDetails? {
         releaseDate = releaseDate,
         rating = rating,
         backdropUrl = backdropUrl,
+        trailerUrl = trailer,
     )
 }
