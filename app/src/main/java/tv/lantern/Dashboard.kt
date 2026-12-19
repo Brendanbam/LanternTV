@@ -430,19 +430,21 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                                     }
                                 }
                             }
-                            T(
-                                m.detail,
-                                12,
-                                true,
-                                if (m.live) cream.copy(alpha = 0.88f) else textSecondary,
-                                lines = 1,
-                            )
+                            if (m.state != "post") {
+                                T(
+                                    m.detail,
+                                    12,
+                                    true,
+                                    if (m.live) cream.copy(alpha = 0.88f) else textSecondary,
+                                    lines = 1,
+                                )
+                            }
                             Box(
                                 Modifier.cinemaFocusable(
                                     shape = pill,
                                     selected = m.live,
-                                    showIdleBorder = true,
-                                    backgroundColor = if (m.live) amber else glassLight,
+                                    showIdleBorder = !m.live,
+                                    backgroundColor = if (m.live) activePillBg else glassLight,
                                     onClick = action,
                                 )
                                     .padding(horizontal = 12.dp, vertical = 7.dp)

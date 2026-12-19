@@ -443,6 +443,88 @@ fun Main.Lantern() {
                     }
                 }
                 if (sheet != "") Sheet()
+                availableUpdate?.let { release ->
+                    if (!updateDismissed && !full && !showUpdateDialog) {
+                        GlassCard(
+                            Modifier.align(Alignment.BottomEnd)
+                                .padding(
+                                    end = 18.dp,
+                                    bottom = if (stacked && !full) 92.dp else 18.dp,
+                                ),
+                            shape = pill,
+                            backgroundColor = glassSurface,
+                            hairline = true,
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                LivePulseDot(8.dp, amber)
+                                T("Update ${release.tag} ready", 14, true, cream, lines = 1)
+                                B("Update", true) { showUpdateDialog = true }
+                                Chip("Later") { updateDismissed = true }
+                            }
+                        }
+                    }
+                    if (showUpdateDialog) {
+                        Dialog(onDismissRequest = { if (!updateDownloading) showUpdateDialog = false }) {
+                            GlassCard(
+                                Modifier.fillMaxWidth(),
+                                shape = roundLg,
+                                backgroundColor = surfaceElevated,
+                                hairline = true,
+                            ) {
+                                Column(
+                                    Modifier.padding(22.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    T("Update Available", 22, true, cream)
+                                    T(
+                                        "v${currentAppVersion()}  →  ${release.tag}",
+                                        15,
+                                        true,
+                                        amberHighlight,
+                                    )
+                                    if (release.notes.isNotBlank()) {
+                                        T(release.notes, 14, false, textSecondary, lines = 6)
+                                    }
+                                    if (updateDownloading) {
+                                        Bar(updateProgress)
+                                        T(
+                                            "Downloading… ${(updateProgress * 100).toInt()}%",
+                                            13,
+                                            true,
+                                            textSecondary,
+                                        )
+                                    }
+                                    if (updateError.isNotBlank()) {
+                                        T(updateError, 14, true, liveRed)
+                                    }
+                                    H {
+                                        val ready = downloadedApk?.exists() == true
+                                        B(
+                                            when {
+                                                updateDownloading -> "Downloading…"
+                                                ready -> "Install Update"
+                                                else -> "Download & Install"
+                                            },
+                                            true,
+                                        ) {
+                                            if (!updateDownloading) installAvailableUpdate()
+                                        }
+                                        if (!updateDownloading) {
+                                            Chip("Later") {
+                                                showUpdateDialog = false
+                                                updateDismissed = true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (p.notice != "") {
                     LaunchedEffect(p.notice) {
                         delay(5000)
@@ -731,14 +813,26 @@ fun Main.Live(wide: Boolean) {
                             pickingLiveCategory = true
                         }
                     }
-                    H {
-                        Chip("★ Favorites", fav) { fav = !fav }
-                        liveQuickCategories.forEach { f ->
-                            Chip(f, filter == f && providerCategory.isEmpty()) {
-                                filter = f
-                                providerCategory = ""
+                    Box(Modifier.fillMaxWidth()) {
+                        H(Modifier.padding(end = 24.dp)) {
+                            Chip("★ Favorites", fav) { fav = !fav }
+                            liveQuickCategories.forEach { f ->
+                                Chip(f, filter == f && providerCategory.isEmpty()) {
+                                    filter = f
+                                    providerCategory = ""
+                                }
                             }
                         }
+                        Box(
+                            Modifier.align(Alignment.CenterEnd)
+                                .width(28.dp)
+                                .height(38.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color.Transparent, surfaceElevated)
+                                    )
+                                )
+                        )
                     }
                     val rows =
                         remember(channels, fav, channelSearch, filter, providerCategory, p.revision) {
@@ -777,11 +871,12 @@ fun Main.Live(wide: Boolean) {
                                     .cinemaFocusable(
                                         shape = round,
                                         selected = active,
+                                        backgroundColor = if (active) Color(0x1CFFFFFF) else glassLight,
                                         onClick = { if (!active) p.start(m) },
                                     )
-                                    .background(
-                                        if (active) amber.copy(alpha = 0.14f) else glassLight,
-                                        round,
+                                    .then(
+                                        if (active) Modifier.border(1.dp, Color(0x40FFFFFF), round)
+                                        else Modifier
                                     )
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -809,6 +904,7 @@ fun Main.Live(wide: Boolean) {
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
+                                        if (active) MicroBadge("LIVE", live = true)
                                         chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
                                     }
                                     if (now == "No guide") {
@@ -952,8 +1048,7 @@ fun Main.Hero(
             }
             H {
                 if (series) {
-                    B("▶  Play Next Episode", true) { watch(m) }
-                    MicroBadge("S${m.season} · E${m.episode}", accent = true)
+                    B("▶  Play S${m.season} · E${m.episode}", true) { watch(m) }
                 } else {
                     if (p.progress(m) > 0) B("▶  Resume", true) { watch(m) }
                     if (details || p.progress(m) == 0L)
@@ -1084,9 +1179,6 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        if (wide) {
-                            T(if (series) "TV Shows" else "Movies", 26, true, cream, Modifier.padding(end = 4.dp))
-                        }
                         CinemaSearchBar(
                             value = q,
                             onValueChange = { q = it },
@@ -1268,14 +1360,21 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     GlassCard(
                         Modifier.weight(1f),
                         shape = roundLg,
+                        hairline = true,
                         onClick = { watch(e) },
                     ) {
-                        LibraryArtwork(e, 16f / 9f, epClean.title)
+                        Box(Modifier.fillMaxWidth()) {
+                            LibraryArtwork(e, 16f / 9f, epClean.title)
+                            if (p.ratio(e) > 0f) {
+                                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                                    Bar(p.ratio(e))
+                                }
+                            }
+                        }
                         Column(
                             Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            if (p.ratio(e) > 0f) Bar(p.ratio(e))
                             T(
                                 (if (p.flag("done" + e.id)) "✓ " else "") +
                                     "E${e.episode} · ${epClean.title}",
@@ -1394,26 +1493,37 @@ fun Main.Settings(wide: Boolean) {
     }
     @Composable
     fun menu(mod: Modifier) {
+        val sections =
+            listOf(
+                "Appearance" to "home",
+                "Captions & TV" to "cast",
+                "Playback" to "movies",
+                "Sports" to "sports",
+                "Advanced" to "settings",
+            )
         Column(mod.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            T("Settings", 30, true, cream, Modifier.padding(bottom = 8.dp))
-            listOf("Appearance", "Captions & TV", "Playback", "Sports", "Advanced").forEach { label ->
+            if (!wide) T("Settings", 30, true, cream, Modifier.padding(bottom = 8.dp))
+            sections.forEach { (label, icon) ->
                 val active = section == label
                 Row(
                     Modifier.fillMaxWidth()
                         .defaultMinSize(minHeight = 46.dp)
                         .cinemaFocusable(
                             shape = round,
-                            selected = false,
+                            selected = active,
+                            backgroundColor = if (active) Color(0x1CFFFFFF) else Color.Transparent,
                             onClick = {
                                 section = label
                                 unlocked = false
                                 pin = ""
                             },
                         )
-                        .background(if (active) glassLight else Color.Transparent, round)
+                        .then(if (active) Modifier.border(0.75.dp, glassBorder, round) else Modifier)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    CinemaIcon(icon, tint = if (active) cream else textSecondary, size = 18.dp)
                     T(label, 16, active, if (active) cream else textSecondary, lines = 1)
                 }
             }
@@ -1494,6 +1604,14 @@ fun Main.Settings(wide: Boolean) {
                     }
                 else ->
                     Panel("Advanced", Modifier.fillMaxWidth()) {
+                        Setting(
+                            "App updates",
+                            if (checkingUpdate) "Checking…"
+                            else if (availableUpdate != null) "Update ${availableUpdate!!.tag} available"
+                            else "v${currentAppVersion()}",
+                        ) {
+                            checkUpdates(manual = true)
+                        }
                         val savedPin = p.text("adminPin")
                         if (savedPin != "" && !unlocked) {
                             PinField(pin) { pin = it }

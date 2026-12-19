@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -163,7 +165,12 @@ fun Art(m: Item, mod: Modifier = Modifier, alignment: Alignment = Alignment.Cent
 fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
     val frame = artworkFrame(m)
     val bitmap = frame.bitmap
-    Box(Modifier.fillMaxWidth().aspectRatio(ratio)) {
+    Box(
+        Modifier.fillMaxWidth()
+            .aspectRatio(ratio)
+            .clip(round)
+            .border(0.75.dp, glassBorder, round)
+    ) {
         if (bitmap != null) {
             Image(
                 remember(bitmap) { bitmap.asImageBitmap() },

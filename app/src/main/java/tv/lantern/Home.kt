@@ -126,7 +126,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         T("PERSONAL LIBRARY", 12, true, amber)
                         T("My List", if (wide) 36 else 28, true)
                     }
-                    B("‹  Home") { go(HOME_PAGE) }
+                    if (!wide) B("‹  Home") { go(HOME_PAGE) }
                 }
             }
             if (saved.isEmpty()) {
@@ -162,6 +162,20 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                         .cinemaFocusable(shape = round, onClick = { openLibraryItem(item) })
                                 ) {
                                     LibraryArtwork(item, 2f / 3f, clean.title)
+                                    Box(
+                                        Modifier.align(Alignment.TopStart)
+                                            .padding(8.dp)
+                                            .size(28.dp)
+                                            .cinemaFocusable(
+                                                shape = androidx.compose.foundation.shape.CircleShape,
+                                                showIdleBorder = true,
+                                                backgroundColor = obsidian.copy(alpha = 0.72f),
+                                                onClick = { libraryState.toggle(item, account) },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CinemaIcon("close", cream, 12.dp)
+                                    }
                                     if (qualityBadge != null) {
                                         Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                                             MicroBadge(qualityBadge, accent = true)
@@ -169,7 +183,6 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     }
                                 }
                                 T(clean.title, 14, true, cream, lines = 1)
-                                Chip("Remove") { libraryState.toggle(item, account) }
                             }
                         }
                         repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }
@@ -344,6 +357,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         if (movies.first().addedAt > 0) "Recently Added Movies" else "Browse Movies",
                         movies,
                         wide,
+                        onSeeAll = { go(1) },
                         action = ::openLibraryItem,
                     )
                 }
@@ -358,6 +372,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         if (shows.first().addedAt > 0) "Recently Updated Shows" else "Browse TV Shows",
                         shows,
                         wide,
+                        onSeeAll = { go(2) },
                         action = ::openLibraryItem,
                     )
                 }
@@ -613,10 +628,18 @@ private fun Main.HomeShelf(
     title: String,
     entries: List<Item>,
     wide: Boolean,
+    onSeeAll: (() -> Unit)? = null,
     action: (Item) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        T(title, 20, true, cream)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            T(title, 20, true, cream)
+            if (onSeeAll != null) Chip("See All ›", onClick = onSeeAll)
+        }
         LazyRow(
             contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),

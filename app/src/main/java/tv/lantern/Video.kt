@@ -153,9 +153,15 @@ fun Main.Video(expanded: Boolean) {
                 Modifier.align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, obsidian.copy(alpha = 0.94f)))
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                obsidian.copy(alpha = 0.65f),
+                                obsidian.copy(alpha = 0.94f),
+                            )
+                        )
                     )
-                    .padding(14.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!m.live && p.seekable && p.length > 0) {
@@ -279,15 +285,30 @@ fun Main.Video(expanded: Boolean) {
                 )
             }
         }
-        if (p.status != "" || p.failed)
+        if (p.status != "" || p.failed) {
+            val statusShape = if (p.failed) roundLg else pill
             Column(
                 Modifier.align(Alignment.Center)
-                    .clip(round)
-                    .background(obsidian.copy(.93f))
-                    .padding(12.dp),
+                    .clip(statusShape)
+                    .background(glassSurface)
+                    .border(0.75.dp, glassBorder, statusShape)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = gap,
             ) {
-                T(p.status, 18, true)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (!p.failed) {
+                        CircularProgressIndicator(
+                            color = amber,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    T(p.status, 15, true, cream)
+                }
                 if (p.failed)
                     B(if (p.status.startsWith("Check")) "Watch on tablet" else "Try again", true) {
                         p.plan.tries = 0
@@ -295,6 +316,7 @@ fun Main.Video(expanded: Boolean) {
                         p.prepare()
                     }
             }
+        }
         if (expanded)
             H(Modifier.align(Alignment.CenterEnd).padding(16.dp)) {
                 p.active()?.let { (k, s) ->

@@ -43,6 +43,74 @@ class Main : ComponentActivity() {
     val scheduleCache = mutableStateMapOf<java.time.LocalDate, List<Match>>()
     var liveMatches by mutableStateOf<List<Match>>(emptyList())
     private var scorePollingStarted = false
+    var availableUpdate by mutableStateOf<AppRelease?>(null)
+    var updateDismissed by mutableStateOf(false)
+    var showUpdateDialog by mutableStateOf(false)
+    var checkingUpdate by mutableStateOf(false)
+    var updateDownloading by mutableStateOf(false)
+    var updateProgress by mutableFloatStateOf(0f)
+    var updateError by mutableStateOf("")
+    var downloadedApk by mutableStateOf<File?>(null)
+
+    fun currentAppVersion(): String =
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
+            .getOrDefault("2.18")
+
+    fun checkUpdates(manual: Boolean = false) {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        updateError = ""
+        lifecycleScope.launch {
+            val currentVer = currentAppVersion()
+            val result = runCatching { withContext(Dispatchers.IO) { AppUpdater.checkForUpdate(currentVer) } }
+            checkingUpdate = false
+            result.onSuccess { release ->
+                if (release != null) {
+                    availableUpdate = release
+                    updateDismissed = false
+                    if (manual) showUpdateDialog = true
+                } else if (manual) {
+                    p.notice = "Lantern TV is up to date (v$currentVer)."
+                }
+            }.onFailure {
+                if (manual) p.notice = "Couldn’t check for updates right now."
+            }
+        }
+    }
+
+    fun installAvailableUpdate() {
+        val release = availableUpdate ?: return
+        if (updateDownloading) return
+        val existing = downloadedApk
+        if (existing != null && existing.exists()) {
+            if (!AppUpdater.installApk(this, existing)) {
+                p.notice = "Allow Lantern TV to install updates, then tap Install again."
+            }
+            return
+        }
+        updateDownloading = true
+        updateProgress = 0f
+        updateError = ""
+        lifecycleScope.launch {
+            val result =
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        AppUpdater.downloadApk(applicationContext, release) { progress ->
+                            updateProgress = progress
+                        }
+                    }
+                }
+            updateDownloading = false
+            result.onSuccess { file ->
+                downloadedApk = file
+                if (!AppUpdater.installApk(this@Main, file)) {
+                    p.notice = "Allow Lantern TV to install updates, then tap Install again."
+                }
+            }.onFailure {
+                updateError = "Download failed. Check your connection and try again."
+            }
+        }
+    }
 
     fun ensureScorePolling() {
         if (scorePollingStarted) return
@@ -404,9 +472,21 @@ class Main : ComponentActivity() {
             restore()
         }
         lifecycleScope.launch {
+            delay(4000)
+            if (!android.os.Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
+                checkUpdates(manual = false)
+            }
+        }
+        lifecycleScope.launch {
             while (isActive) {
                 delay(60000)
                 if (initialized && p.foreground) sync()
+            }
+        }
+        lifecycleScope.launch {
+            delay(4000)
+            if (!android.os.Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
+                checkUpdates(manual = false)
             }
         }
         lifecycleScope.launch {
