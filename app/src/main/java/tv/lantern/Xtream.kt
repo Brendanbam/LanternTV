@@ -287,7 +287,7 @@ class Xtream(
         fun fetchCategories() {
             val start = System.nanoTime()
             var succeeded = 0
-            val limit = if (live) 40 else if (englishCatalog) 2 else 8
+            val limit = if (live) 80 else if (englishCatalog) 2 else 8
             for ((id, name) in eligible.take(limit)) {
                 if (succeeded > 0 && System.nanoTime() - start >= 25_000_000_000L) break
                 if (System.nanoTime() - start >= 75_000_000_000L) break

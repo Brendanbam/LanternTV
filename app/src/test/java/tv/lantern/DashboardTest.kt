@@ -166,5 +166,25 @@ https://example.invalid/abc
         assertTrue(matchesLiveCategory(office247, "24/7"))
         assertFalse(matchesLiveCategory(cnn, "Kids"))
         assertTrue(matchesLiveCategory(cnn, "All"))
+
+        val idChannel = Item("US| Investigation Discovery", "https://example.invalid/10", 0, true, genre = "US| CRIME")
+        val comedyCentral = Item("US| Comedy Central HD", "https://example.invalid/11", 0, true, genre = "US| COMEDY")
+        val amc = Item("US| AMC HD", "https://example.invalid/12", 0, true, genre = "US| DRAMA")
+        val grit = Item("US| Grit Westerns", "https://example.invalid/13", 0, true, genre = "US| WESTERNS")
+        val syfy = Item("US| Syfy HD", "https://example.invalid/14", 0, true, genre = "US| SCI-FI")
+        val foodNet = Item("US| Food Network", "https://example.invalid/15", 0, true, genre = "US| FOOD")
+        val motorTrend = Item("US| MotorTrend HD", "https://example.invalid/16", 0, true, genre = "US| AUTO")
+        val cnbc = Item("US| CNBC HD", "https://example.invalid/17", 0, true, genre = "US| BUSINESS")
+        val ppv = Item("US| PPV Event 1", "https://example.invalid/18", 0, true, genre = "US| PPV")
+
+        assertTrue(matchesLiveCategory(idChannel, "Crime & Mystery"))
+        assertTrue(matchesLiveCategory(comedyCentral, "Comedy"))
+        assertTrue(matchesLiveCategory(amc, "Drama"))
+        assertTrue(matchesLiveCategory(grit, "Westerns & Classics"))
+        assertTrue(matchesLiveCategory(syfy, "Action & Sci-Fi"))
+        assertTrue(matchesLiveCategory(foodNet, "Food & Home"))
+        assertTrue(matchesLiveCategory(motorTrend, "Outdoor & Auto"))
+        assertTrue(matchesLiveCategory(cnbc, "Weather & Business"))
+        assertTrue(matchesLiveCategory(ppv, "PPV & Live Events"))
     }
 }

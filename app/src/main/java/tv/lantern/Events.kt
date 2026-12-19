@@ -352,13 +352,22 @@ val liveQuickCategories =
         "Entertainment",
         "News",
         "Sports",
-        "Local",
+        "Local & Networks",
         "Movies",
         "Documentary",
-        "Lifestyle",
-        "Kids",
+        "Crime & Mystery",
+        "Comedy",
+        "Drama",
+        "Westerns & Classics",
+        "Action & Sci-Fi",
+        "Food & Home",
+        "Outdoor & Auto",
+        "Lifestyle & Reality",
+        "Kids & Family",
         "Music",
-        "24/7",
+        "Weather & Business",
+        "24/7 Channels",
+        "PPV & Live Events",
     )
 
 private val entertainmentPattern =
@@ -371,7 +380,7 @@ private val newsPattern =
     )
 private val localPattern =
     Regex(
-        """(?i)\b(local|abc|cbs|nbc|fox|pbs|cw|wgn|mynetwork|me ?tv|antenna tv|cozi|grit|ion|telemundo|univision)\b"""
+        """(?i)\b(local|network|abc|cbs|nbc|fox|pbs|cw|wgn|mynetwork|me ?tv|antenna tv|cozi|grit|ion|telemundo|univision)\b"""
     )
 private val movieChannelPattern =
     Regex(
@@ -381,9 +390,37 @@ private val documentaryPattern =
     Regex(
         """(?i)\b(doc|documentary|discovery|history|nat ?geo|national geographic|science|animal planet|smithsonian|investigation|id\b|crime|american heroes|curiosity|vice|a&e|tlc)\b"""
     )
+private val crimeMysteryPattern =
+    Regex(
+        """(?i)\b(crime|mystery|investigation|id\b|oxygen|court ?tv|law|justice|detective|forensic|true crime|hlN|a&e)\b"""
+    )
+private val comedyPattern =
+    Regex(
+        """(?i)\b(comedy|sitcom|stand-?up|tbs|comedy central|adult swim|trutv|ifc|funny|laugh)\b"""
+    )
+private val dramaPattern =
+    Regex(
+        """(?i)\b(drama|amc|fx|tnt|usa network|showtime|hbo|starz|paramount|hallmark|lifetime|own|sundance)\b"""
+    )
+private val westernClassicPattern =
+    Regex(
+        """(?i)\b(western|classic|retro|grit|tcm|turner classic|me ?tv|antenna|cozi|tv land|gettv|fetv|insp|cowboy|nostalgia)\b"""
+    )
+private val actionSciFiPattern =
+    Regex(
+        """(?i)\b(action|sci-?fi|syfy|thriller|horror|chiller|el rey|fx|fxx|comet|charge!?|shudder)\b"""
+    )
+private val foodHomePattern =
+    Regex(
+        """(?i)\b(food|cooking|hgtv|diy|magnolia|home|garden|kitchen|baking|taste|design|renovation)\b"""
+    )
+private val outdoorAutoPattern =
+    Regex(
+        """(?i)\b(outdoor|hunting|fishing|sportsman|pursuit|motor ?trend|velocity|auto|car|garage|mavtv|racing|camping)\b"""
+    )
 private val lifestylePattern =
     Regex(
-        """(?i)\b(lifestyle|food|hgtv|diy|cooking|magnolia|tlc|home|garden|travel|motor ?trend|outdoor|hunting|fishing|sportsman|pursuit|bravo|oprah|own)\b"""
+        """(?i)\b(lifestyle|reality|bravo|tlc|e!|travel|oprah|own|we tv|vh1|style|living)\b"""
     )
 private val kidsPattern =
     Regex(
@@ -391,7 +428,11 @@ private val kidsPattern =
     )
 private val musicPattern =
     Regex("""(?i)\b(music|mtv|vh1|cmt|vevo|stingray|radio|concert|bet soul|bet jams|gac|axs)\b""")
+private val weatherBusinessPattern =
+    Regex("""(?i)\b(weather|accuweather|fox weather|cnbc|bloomberg|fox business|business|finance|market)\b""")
 private val twentyFourSevenPattern = Regex("""(?i)(24/7|24-7|24x7)""")
+private val ppvEventsPattern =
+    Regex("""(?i)\b(ppv|pay[- ]per[- ]view|live event|special event|fight night|wrestle|ufc|boxing|concert)\b""")
 
 fun matchesLiveCategory(channel: Item, category: String): Boolean {
     if (category == "All") return true
@@ -400,13 +441,22 @@ fun matchesLiveCategory(channel: Item, category: String): Boolean {
         "Sports" -> sportsPattern.containsMatchIn(text)
         "Entertainment" -> entertainmentPattern.containsMatchIn(text)
         "News" -> newsPattern.containsMatchIn(text)
-        "Local" -> localPattern.containsMatchIn(text)
+        "Local", "Local & Networks" -> localPattern.containsMatchIn(text)
         "Movies" -> movieChannelPattern.containsMatchIn(text)
         "Documentary" -> documentaryPattern.containsMatchIn(text)
-        "Lifestyle" -> lifestylePattern.containsMatchIn(text)
-        "Kids" -> kidsPattern.containsMatchIn(text)
+        "Crime & Mystery" -> crimeMysteryPattern.containsMatchIn(text)
+        "Comedy" -> comedyPattern.containsMatchIn(text)
+        "Drama" -> dramaPattern.containsMatchIn(text)
+        "Westerns & Classics" -> westernClassicPattern.containsMatchIn(text)
+        "Action & Sci-Fi" -> actionSciFiPattern.containsMatchIn(text)
+        "Food & Home" -> foodHomePattern.containsMatchIn(text)
+        "Outdoor & Auto" -> outdoorAutoPattern.containsMatchIn(text)
+        "Lifestyle", "Lifestyle & Reality" -> lifestylePattern.containsMatchIn(text)
+        "Kids", "Kids & Family" -> kidsPattern.containsMatchIn(text)
         "Music" -> musicPattern.containsMatchIn(text)
-        "24/7" -> twentyFourSevenPattern.containsMatchIn(text)
+        "Weather & Business" -> weatherBusinessPattern.containsMatchIn(text)
+        "24/7", "24/7 Channels" -> twentyFourSevenPattern.containsMatchIn(text)
+        "PPV & Live Events" -> ppvEventsPattern.containsMatchIn(text)
         else -> channel.genre.equals(category, ignoreCase = true) || text.contains(category, ignoreCase = true)
     }
 }

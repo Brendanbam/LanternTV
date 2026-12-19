@@ -526,10 +526,28 @@ fun Main.Live(wide: Boolean) {
         }
 
     if (pickingLiveCategory) {
+        val genreChoices =
+            remember(channels, liveCatSearch) {
+                val q = liveCatSearch.trim()
+                liveQuickCategories
+                    .drop(1)
+                    .filter { q.isEmpty() || it.contains(q, true) }
+                    .map { cat -> cat to channels.count { matchesLiveCategory(it, cat) } }
+                    .sortedByDescending { it.second > 0 }
+            }
+        val providerChoices =
+            remember(liveCategories, liveCatSearch, cleanOn) {
+                val q = liveCatSearch.trim()
+                liveCategories.filter { (cat, _) ->
+                    q.isEmpty() ||
+                        cat.contains(q, true) ||
+                        scrubTitle(cat, cleanOn).title.contains(q, true)
+                }
+            }
         Dialog(onDismissRequest = { pickingLiveCategory = false }) {
             GlassCard(shape = roundLg, backgroundColor = surfaceElevated, hairline = true) {
                 LazyColumn(
-                    Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(18.dp),
+                    Modifier.fillMaxWidth().heightIn(max = 540.dp).padding(18.dp),
                     verticalArrangement = gap,
                 ) {
                     item {
@@ -550,23 +568,55 @@ fun Main.Live(wide: Boolean) {
                         )
                     }
                     item {
-                        B("All Categories", providerCategory.isEmpty(), Modifier.fillMaxWidth()) {
+                        B(
+                            "All Channels (${channels.size})",
+                            filter == "All" && providerCategory.isEmpty(),
+                            Modifier.fillMaxWidth(),
+                        ) {
+                            filter = "All"
                             providerCategory = ""
                             pickingLiveCategory = false
                         }
                     }
-                    itemsIndexed(
-                        liveCategories.filter { (cat, _) ->
-                            cat.contains(liveCatSearch.trim(), true) ||
-                                scrubTitle(cat, cleanOn).title.contains(liveCatSearch.trim(), true)
-                        },
-                        key = { i, (cat, _) -> "$i-$cat" },
-                    ) { _, (cat, count) ->
-                        val label = scrubTitle(cat, cleanOn).title.ifBlank { cat }
-                        B("$label ($count)", providerCategory == cat, Modifier.fillMaxWidth()) {
-                            providerCategory = cat
-                            filter = "All"
-                            pickingLiveCategory = false
+                    if (genreChoices.isNotEmpty()) {
+                        item {
+                            T(
+                                "BROWSE BY GENRE",
+                                12,
+                                true,
+                                amberHighlight,
+                                Modifier.padding(top = 6.dp),
+                            )
+                        }
+                        itemsIndexed(genreChoices, key = { i, (cat, _) -> "genre-$i-$cat" }) { _, (cat, count) ->
+                            B(
+                                "$cat ($count)",
+                                filter == cat && providerCategory.isEmpty(),
+                                Modifier.fillMaxWidth(),
+                            ) {
+                                filter = cat
+                                providerCategory = ""
+                                pickingLiveCategory = false
+                            }
+                        }
+                    }
+                    if (providerChoices.isNotEmpty()) {
+                        item {
+                            T(
+                                "PROVIDER CATEGORIES",
+                                12,
+                                true,
+                                amberHighlight,
+                                Modifier.padding(top = 6.dp),
+                            )
+                        }
+                        itemsIndexed(providerChoices, key = { i, (cat, _) -> "prov-$i-$cat" }) { _, (cat, count) ->
+                            val label = scrubTitle(cat, cleanOn).title.ifBlank { cat }
+                            B("$label ($count)", providerCategory == cat, Modifier.fillMaxWidth()) {
+                                providerCategory = cat
+                                filter = "All"
+                                pickingLiveCategory = false
+                            }
                         }
                     }
                 }
@@ -669,14 +719,16 @@ fun Main.Live(wide: Boolean) {
                             placeholder = "Find a channel",
                             modifier = Modifier.weight(1f),
                         )
-                        if (liveCategories.isNotEmpty()) {
-                            val catLabel =
-                                if (providerCategory.isNotEmpty())
+                        val activeCat = providerCategory.isNotEmpty() || filter != "All"
+                        val catLabel =
+                            when {
+                                providerCategory.isNotEmpty() ->
                                     "${scrubTitle(providerCategory, cleanOn).title.ifBlank { providerCategory }} ▾"
-                                else "Categories ▾"
-                            Chip(catLabel, selected = providerCategory.isNotEmpty()) {
-                                pickingLiveCategory = true
+                                filter != "All" -> "$filter ▾"
+                                else -> "Categories ▾"
                             }
+                        Chip(catLabel, selected = activeCat) {
+                            pickingLiveCategory = true
                         }
                     }
                     H {
