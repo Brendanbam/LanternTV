@@ -15,12 +15,15 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun T(
@@ -434,7 +437,17 @@ fun Main.Lantern() {
                         if (stacked && !full) BottomNavigation()
                     }
                     if (useTopPill && !full) {
-                        Box(Modifier.align(Alignment.TopCenter)) {
+                        Box(
+                            Modifier.align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to obsidian.copy(alpha = 0.90f),
+                                        0.65f to obsidian.copy(alpha = 0.45f),
+                                        1.0f to Color.Transparent,
+                                    )
+                                )
+                        ) {
                             TopGlassNavBar(
                                 savedCount = savedCount,
                                 onSearch = { spotlightSearch = true },
@@ -964,24 +977,51 @@ fun Main.Hero(
     series: Boolean = false,
     details: Boolean = false,
     overlayTopInset: Dp = 76.dp,
+    vodDetails: VodDetails? = null,
 ) {
     val clean = scrubbed(m)
     val fullBleedTop = series || details
+    val wideHero = LocalConfiguration.current.screenWidthDp >= 600
+    val backdropUrl = vodDetails?.backdropUrl
+    val backdropBmp by
+        key(backdropUrl) {
+            produceState(ArtworkCache.peek(backdropUrl, 1280), backdropUrl) {
+                if (value == null && backdropUrl != null) {
+                    value = ArtworkCache.load(backdropUrl, 1280)
+                }
+            }
+        }
+    val itemBmp = artworkBitmap(m, 1280)
+    val portraitHero = backdropBmp == null && isPortraitBitmap(itemBmp)
+    val heroImg = backdropBmp ?: itemBmp
+
     Box(
         Modifier.fillMaxWidth()
             .heightIn(min = if (fullBleedTop) 320.dp else 260.dp)
             .then(if (fullBleedTop) Modifier else Modifier.clip(roundLg))
             .background(surfaceElevated)
     ) {
-        Art(m, Modifier.matchParentSize(), BiasAlignment(0f, if (series) -.65f else -.3f))
+        if (heroImg != null) {
+            val bmp = remember(heroImg) { heroImg.asImageBitmap() }
+            Image(
+                bmp,
+                null,
+                Modifier.matchParentSize(),
+                alignment = if (backdropBmp != null) Alignment.Center else BiasAlignment(0f, if (series) -.65f else -.3f),
+                contentScale = ContentScale.Crop,
+                alpha = if (portraitHero) 0.24f else 1f,
+            )
+        } else if (m.local || m.live) {
+            Art(m, Modifier.matchParentSize(), BiasAlignment(0f, if (series) -.65f else -.3f))
+        }
         Box(
             Modifier.matchParentSize()
                 .background(
                     Brush.horizontalGradient(
-                        0.0f to obsidian.copy(alpha = 0.86f),
-                        0.32f to obsidian.copy(alpha = 0.48f),
-                        0.58f to Color.Transparent,
-                        1.0f to Color.Transparent,
+                        0.0f to obsidian.copy(alpha = if (portraitHero) 0.90f else 0.86f),
+                        0.32f to obsidian.copy(alpha = if (portraitHero) 0.65f else 0.48f),
+                        0.58f to if (portraitHero) obsidian.copy(alpha = 0.45f) else Color.Transparent,
+                        1.0f to if (portraitHero) obsidian.copy(alpha = 0.65f) else Color.Transparent,
                     )
                 )
         )
@@ -989,7 +1029,7 @@ fun Main.Hero(
             Modifier.matchParentSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to obsidian.copy(alpha = 0.30f),
+                        0.0f to obsidian.copy(alpha = 0.35f),
                         0.20f to Color.Transparent,
                         0.65f to Color.Transparent,
                         0.88f to obsidian.copy(alpha = 0.72f),
@@ -997,78 +1037,136 @@ fun Main.Hero(
                     )
                 )
         )
-        Column(
+        Row(
             Modifier.align(Alignment.BottomStart)
+                .fillMaxWidth()
                 .padding(
                     start = 24.dp,
                     end = 24.dp,
                     top = if (fullBleedTop) overlayTopInset else 24.dp,
                     bottom = 24.dp,
-                )
-                .widthIn(max = 580.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                ),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            if (series || details) {
-                Chip(if (series) "‹ All Shows" else "‹ All Movies") {
-                    if (series) {
-                        show = ""
-                        p.save("show", "")
-                    } else detail = null
-                }
-            }
-            val ratingStr = formatRating(m.rating)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                Modifier.weight(1f).widthIn(max = 600.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!series && !details) {
-                    T(
-                        if (p.progress(m) > 0) "CONTINUE WATCHING" else "FEATURED",
-                        12,
-                        true,
-                        amberHighlight,
-                        lines = 1,
-                    )
+                if (series || details) {
+                    Chip(if (series) "‹ All Shows" else "‹ All Movies") {
+                        if (series) {
+                            show = ""
+                            p.save("show", "")
+                        } else detail = null
+                    }
                 }
-                clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
-                    MicroBadge(it, accent = true)
-                }
-                if (ratingStr.isNotBlank()) {
-                    T("★ $ratingStr", 13, true, textSecondary, lines = 1)
-                }
-            }
-            T(clean.title, 34, true, cream, lines = 2)
-            if (clean.subtitle.isNotBlank()) {
-                T(clean.subtitle, 15, true, amberHighlight, lines = 1)
-            }
-            val desc =
-                if (series || details) m.description.ifEmpty { m.genre }
-                else m.description.ifEmpty { if (p.progress(m) > 0) "Resume where you left off" else m.genre }
-            if (desc.isNotBlank()) {
-                T(desc, 15, false, textSecondary, lines = 2)
-            }
-            H {
-                if (series) {
-                    B("▶  Play S${m.season} · E${m.episode}", true) { watch(m) }
-                } else {
-                    if (p.progress(m) > 0) B("▶  Resume", true) { watch(m) }
-                    if (details || p.progress(m) == 0L)
-                        B("▶  Play", p.progress(m) == 0L) { watch(m, 0) }
-                    if (details) B("Watch on TV") { watch(m, cast = true) }
-                }
-                if (series || details) SaveToList(m)
-            }
-            if (series || details) {
-                val info =
-                    listOf(
-                            m.releaseYear.takeIf { it > 0 }?.toString().orEmpty(),
-                            m.duration,
-                            ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" }.orEmpty(),
+                val ratingStr = formatRating(vodDetails?.rating?.ifBlank { m.rating } ?: m.rating)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!series && !details) {
+                        T(
+                            if (p.progress(m) > 0) "CONTINUE WATCHING" else "FEATURED",
+                            12,
+                            true,
+                            amberHighlight,
+                            lines = 1,
                         )
-                        .filter { it.isNotBlank() }
-                if (info.isNotEmpty()) T(info.joinToString("  ·  "), 14, true, textSecondary)
+                    }
+                    clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
+                        MicroBadge(it, accent = true)
+                    }
+                    if (ratingStr.isNotBlank()) {
+                        T("★ $ratingStr", 13, true, textSecondary, lines = 1)
+                    }
+                }
+                T(clean.title, 34, true, cream, lines = 2)
+                if (clean.subtitle.isNotBlank()) {
+                    T(clean.subtitle, 15, true, amberHighlight, lines = 1)
+                }
+                val desc =
+                    vodDetails?.plot?.ifBlank { null }
+                        ?: if (series || details) m.description.ifEmpty { m.genre }
+                        else m.description.ifEmpty { if (p.progress(m) > 0) "Resume where you left off" else m.genre }
+                if (desc.isNotBlank()) {
+                    T(desc, 15, false, textSecondary, lines = 2)
+                }
+                H {
+                    if (series) {
+                        B("▶  Play S${m.season} · E${m.episode}", true) { watch(m) }
+                    } else {
+                        if (p.progress(m) > 0) B("▶  Resume", true) { watch(m) }
+                        if (details || p.progress(m) == 0L)
+                            B("▶  Play", p.progress(m) == 0L) { watch(m, 0) }
+                        if (details) B("Watch on TV") { watch(m, cast = true) }
+                    }
+                    if (series || details) SaveToList(m)
+                }
+                if (series || details) {
+                    val info =
+                        listOf(
+                                (vodDetails?.releaseDate?.takeIf { it.isNotBlank() }?.take(4)
+                                    ?: m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()),
+                                vodDetails?.duration?.ifBlank { m.duration } ?: m.duration,
+                                vodDetails?.genre?.ifBlank { m.genre } ?: m.genre,
+                                ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" }.orEmpty(),
+                            )
+                            .filter { it.isNotBlank() }
+                    if (info.isNotEmpty()) T(info.joinToString("  ·  "), 14, true, textSecondary, lines = 2)
+                }
+                if (!series && p.ratio(m) > 0f) Box(Modifier.width(320.dp)) { Bar(p.ratio(m)) }
             }
-            if (!series && p.ratio(m) > 0f) Box(Modifier.width(320.dp)) { Bar(p.ratio(m)) }
+            if (wideHero && portraitHero) {
+                Box(
+                    Modifier.height(230.dp)
+                        .aspectRatio(2f / 3f)
+                        .clip(roundLg)
+                        .border(0.75.dp, glassBorder, roundLg)
+                ) {
+                    LibraryArtwork(m, 2f / 3f, clean.title)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutAndCastSection(details: VodDetails?, fallbackPlot: String, hPad: Dp) {
+    val plot = details?.plot?.ifBlank { fallbackPlot } ?: fallbackPlot
+    val director = details?.director.orEmpty()
+    val cast = details?.cast.orEmpty()
+    if (plot.isBlank() && director.isBlank() && cast.isEmpty()) return
+    GlassCard(
+        Modifier.fillMaxWidth().padding(horizontal = hPad),
+        shape = roundLg,
+        backgroundColor = surfaceElevated,
+        hairline = true,
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (plot.isNotBlank()) {
+                T("About", 16, true, cream)
+                T(plot, 15, false, cream.copy(alpha = 0.86f), lines = 6)
+            }
+            if (director.isNotBlank()) {
+                T("Director: $director", 14, true, textSecondary, lines = 1)
+            }
+            if (cast.isNotEmpty()) {
+                T("Cast", 15, true, cream)
+                H {
+                    cast.forEach { actor ->
+                        Box(
+                            Modifier.clip(pill)
+                                .background(glassLight, pill)
+                                .border(0.75.dp, glassBorder, pill)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            T(actor, 13, false, cream, lines = 1)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1171,7 +1269,26 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
     ) {
         if (list.isEmpty() && (kind in sectionsLoading || connecting || refreshingCatalog == kind))
             item { Skeleton() }
-        if (selected != null && !series) item { Hero(selected, details = true, overlayTopInset = overlayTopInset) }
+        if (selected != null && !series) {
+            item {
+                val vodInfo = vodDetailsCache[selected.id]
+                LaunchedEffect(selected.id, provider) {
+                    val api = provider
+                    if (api != null && selected.id !in vodDetailsCache) {
+                        val fetched = withContext(Dispatchers.IO) { runCatching { api.vodInfo(selected) }.getOrNull() }
+                        if (fetched != null) vodDetailsCache[selected.id] = fetched
+                    }
+                }
+                Hero(selected, details = true, overlayTopInset = overlayTopInset, vodDetails = vodInfo)
+            }
+            item {
+                AboutAndCastSection(
+                    vodDetailsCache[selected.id],
+                    selected.description,
+                    if (wide) 24.dp else 16.dp,
+                )
+            }
+        }
         else {
             stickyHeader {
                 Column(
@@ -1336,6 +1453,14 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val selected = if (season in seasons) season else m.season
     val n = if (wide) 3 else 2
     val hPad = if (wide) 24.dp else 16.dp
+    val seriesDetails = vodDetailsCache[m.id]
+    LaunchedEffect(m.id, provider) {
+        val api = provider
+        if (api != null && m.id !in vodDetailsCache) {
+            val fetched = withContext(Dispatchers.IO) { runCatching { api.seriesDetails(m) }.getOrNull() }
+            if (fetched != null) vodDetailsCache[m.id] = fetched
+        }
+    }
     val episodeChunks =
         remember(episodes, selected, n) {
             episodes.filter { it.season == selected }.chunked(n)
@@ -1344,7 +1469,8 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
-        item { Hero(m, series = true, overlayTopInset = overlayTopInset) }
+        item { Hero(m, series = true, overlayTopInset = overlayTopInset, vodDetails = seriesDetails) }
+        item { AboutAndCastSection(seriesDetails, m.description, hPad) }
         item {
             H(Modifier.padding(horizontal = hPad)) {
                 T("Episodes", 22, true, cream)

@@ -1,12 +1,25 @@
 package tv.lantern
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import java.net.URL
 import java.text.DateFormat
@@ -29,12 +42,41 @@ data class Game(val id: String, val name: String, val status: String, val live: 
 
 data class StatRow(val title: String, val values: String)
 
+data class TeamSummary(
+    val id: String,
+    val name: String,
+    val abbrev: String,
+    val score: String,
+    val logo: String?,
+    val stats: Map<String, String> = emptyMap(),
+)
+
+data class PlayerStatLine(
+    val name: String,
+    val position: String,
+    val jersey: String,
+    val headshotUrl: String?,
+    val stats: List<Pair<String, String>>,
+)
+
+data class ShotEvent(
+    val x: Float,
+    val y: Float,
+    val made: Boolean,
+    val teamIndex: Int,
+    val text: String,
+    val period: String,
+)
+
 data class GameStats(
     val score: String,
     val state: String,
     val teams: List<StatRow>,
     val players: List<StatRow>,
     val final: Boolean,
+    val teamSummaries: List<TeamSummary> = emptyList(),
+    val playerGroups: List<Pair<String, List<PlayerStatLine>>> = emptyList(),
+    val shots: List<ShotEvent> = emptyList(),
 )
 
 internal fun JSONObject.rows(k: String): List<JSONObject> {
@@ -65,71 +107,125 @@ fun gameStats(root: JSONObject): GameStats {
     val comps = header.optJSONArray("competitions")
     val comp = comps?.takeIf { it.length() > 0 }?.optJSONObject(0)
         ?: throw IllegalArgumentException("Missing competition")
+    val competitors = comp.rows("competitors")
     val score =
-        comp.rows("competitors").joinToString("    ") {
+        competitors.joinToString("    ") {
             it.getJSONObject("team").optString("abbreviation") + "  " + it.optString("score", "–")
         }
     require(score.isNotBlank())
     val box = root.optJSONObject("boxscore") ?: JSONObject()
     val teams = mutableListOf<StatRow>()
     val players = mutableListOf<StatRow>()
+    val teamStatMaps = mutableMapOf<String, Map<String, String>>()
     for (team in box.rows("teams")) {
-        val name = team.getJSONObject("team").optString("displayName")
+        val teamObj = team.getJSONObject("team")
+        val teamId = teamObj.optString("id")
+        val name = teamObj.optString("displayName")
         val values = mutableListOf<StatRow>()
+        val statMap = linkedMapOf<String, String>()
         for (s in team.rows("statistics")) {
             for (v in s.rows("stats").ifEmpty { listOf(s) }) {
                 val value = v.optString("displayValue")
-                if (value.isNotBlank())
-                    values +=
-                        StatRow(
-                            v.optString("label", v.optString("displayName", v.optString("name"))),
-                            value,
-                        )
+                if (value.isNotBlank()) {
+                    val label = v.optString("label", v.optString("displayName", v.optString("name")))
+                    values += StatRow(label, value)
+                    statMap[label] = value
+                }
             }
         }
+        if (teamId.isNotBlank()) teamStatMaps[teamId] = statMap
         if (values.isNotEmpty()) {
             teams += StatRow(name, "")
             teams += values
         }
     }
+    val teamSummaries =
+        competitors.map { c ->
+            val t = c.optJSONObject("team") ?: JSONObject()
+            val tid = t.optString("id")
+            val logo =
+                t.optString("logo").takeIf { it.isNotBlank() }
+                    ?: t.optJSONArray("logos")?.optJSONObject(0)?.optString("href")?.takeIf { it.isNotBlank() }
+            TeamSummary(
+                id = tid,
+                name = t.optString("displayName", t.optString("name")),
+                abbrev = t.optString("abbreviation"),
+                score = c.optString("score", "–"),
+                logo = logo,
+                stats = teamStatMaps[tid].orEmpty(),
+            )
+        }
+    val playerGroups = mutableListOf<Pair<String, List<PlayerStatLine>>>()
     for (team in box.rows("players")) {
         val name = team.getJSONObject("team").optString("abbreviation")
         for (group in team.rows("statistics")) {
             val labels = group.optJSONArray("labels") ?: continue
+            val groupTitle =
+                name +
+                    "  " +
+                    group.optString(
+                        "text",
+                        group.optString("name", group.optString("type")),
+                    )
+            val structured = mutableListOf<PlayerStatLine>()
             val list =
                 group.rows("athletes").mapNotNull { person ->
                     val stats = person.optJSONArray("stats") ?: return@mapNotNull null
-                    val athlete =
-                        person.optJSONObject("athlete")?.optString("displayName")
-                            ?: return@mapNotNull null
-                    val values =
+                    val athleteObj = person.optJSONObject("athlete") ?: return@mapNotNull null
+                    val athlete = athleteObj.optString("displayName").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val headshot =
+                        athleteObj.optJSONObject("headshot")?.optString("href")?.takeIf { it.isNotBlank() }
+                            ?: athleteObj.optString("headshot").takeIf { it.startsWith("https://") }
+                    val jersey = athleteObj.optString("jersey")
+                    val pos = athleteObj.optJSONObject("position")?.optString("abbreviation").orEmpty()
+                    val pairs =
                         (0 until minOf(labels.length(), stats.length())).mapNotNull { i ->
                             val value = stats.optString(i, "")
-                            if (value.isBlank()) null else labels.optString(i) + " " + value
+                            if (value.isBlank()) null else labels.optString(i) to value
                         }
-                    if (values.isEmpty()) null else StatRow(athlete, values.joinToString("    "))
+                    if (pairs.isEmpty()) null
+                    else {
+                        structured += PlayerStatLine(athlete, pos, jersey, headshot, pairs)
+                        StatRow(athlete, pairs.joinToString("    ") { "${it.first} ${it.second}" })
+                    }
                 }
             if (list.isNotEmpty()) {
-                players +=
-                    StatRow(
-                        name +
-                            "  " +
-                            group.optString(
-                                "text",
-                                group.optString("name", group.optString("type")),
-                            ),
-                        "",
-                    )
+                players += StatRow(groupTitle, "")
                 players += list
+                playerGroups += groupTitle.trim() to structured
             }
         }
     }
+    val teamIndexById = teamSummaries.mapIndexed { idx, t -> t.id to idx }.toMap()
+    val shots =
+        root.rows("plays").mapNotNull { play ->
+            val coord = play.optJSONObject("coordinate") ?: return@mapNotNull null
+            val x = coord.optDouble("x", Double.NaN).toFloat()
+            val y = coord.optDouble("y", Double.NaN).toFloat()
+            if (x.isNaN() || y.isNaN()) return@mapNotNull null
+            val typeText = play.optJSONObject("type")?.optString("text").orEmpty()
+            val isShot =
+                play.optBoolean("shootingPlay", false) ||
+                    typeText.contains("shot", ignoreCase = true) ||
+                    typeText.contains("goal", ignoreCase = true) ||
+                    typeText.contains("dunk", ignoreCase = true) ||
+                    typeText.contains("layup", ignoreCase = true)
+            if (!isShot) return@mapNotNull null
+            val teamId = play.optJSONObject("team")?.optString("id").orEmpty()
+            val tIdx = teamIndexById[teamId] ?: 0
+            val made = play.optBoolean("scoringPlay", false) || typeText.equals("Goal", ignoreCase = true)
+            val period = play.optJSONObject("period")?.optString("displayValue").orEmpty()
+            ShotEvent(x, y, made, tIdx, play.optString("text"), period)
+        }
     return GameStats(
-        score,
-        comp.status().optString("shortDetail"),
-        teams,
-        players,
-        comp.status().optString("state") == "post",
+        score = score,
+        state = comp.status().optString("shortDetail"),
+        teams = teams,
+        players = players,
+        final = comp.status().optString("state") == "post",
+        teamSummaries = teamSummaries,
+        playerGroups = playerGroups,
+        shots = shots,
     )
 }
 
@@ -177,7 +273,8 @@ fun Main.StatsPanel(
         }
     var options by remember(league) { mutableStateOf(emptyList<Game>()) }
     var data by remember(league, game) { mutableStateOf<GameStats?>(null) }
-    var players by remember { mutableStateOf(false) }
+    var tab by remember { mutableIntStateOf(0) } // 0 = Team, 1 = Players, 2 = Shot Chart
+    var shotTeamFilter by remember { mutableIntStateOf(-1) } // -1 = Both, 0 = Team 0, 1 = Team 1
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
@@ -210,38 +307,77 @@ fun Main.StatsPanel(
             delay(if (selected == null || failed) 60000 else 30000)
         }
     }
+    val hasShotChart =
+        game != null && (league in listOf("NBA", "NCAAM", "NHL") || data?.shots?.isNotEmpty() == true)
     val body: @Composable ColumnScope.() -> Unit = {
         Column(
-            Modifier.fillMaxSize().padding(if (embedded) 0.dp else 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxSize().padding(if (embedded) 0.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Pro Broadcast Header
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (game?.live == true) LivePulseDot(8.dp)
-                    T(
-                        if (p.flag("hideScores")) game?.name ?: "Game stats"
-                        else data?.score ?: "Game stats",
-                        19,
-                        true,
-                        amberHighlight,
-                        Modifier.weight(1f, false),
-                    )
+                val summaries = data?.teamSummaries.orEmpty()
+                if (game != null && summaries.size == 2 && !p.flag("hideScores")) {
+                    val away = summaries[0]
+                    val home = summaries[1]
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        if (game?.live == true) LivePulseDot(8.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Logo(away.logo, 28)
+                            T(away.abbrev, 17, true, amberHighlight, lines = 1)
+                            T(away.score, 22, true, cream, lines = 1)
+                        }
+                        T("–", 16, false, textMuted)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            T(home.score, 22, true, cream, lines = 1)
+                            T(home.abbrev, 17, true, Color(0xFF38BDF8), lines = 1)
+                            Logo(home.logo, 28)
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (game?.live == true) LivePulseDot(8.dp)
+                        T(
+                            if (p.flag("hideScores")) game?.name ?: "Game stats"
+                            else data?.score ?: "Game stats",
+                            19,
+                            true,
+                            amberHighlight,
+                            Modifier.weight(1f, false),
+                        )
+                    }
                 }
-                if (!embedded) B("Close") { close() }
+                if (!embedded) Chip("Close") { close() }
             }
             H {
                 if (game != null) {
-                    Chip("‹ Games") { game = null }
-                    Chip("Team", !players) { players = false }
-                    Chip("Players", players) { players = true }
+                    Chip("‹ Games") {
+                        game = null
+                        tab = 0
+                    }
+                    Chip("Team", tab == 0) { tab = 0 }
+                    Chip("Players", tab == 1) { tab = 1 }
+                    if (hasShotChart) {
+                        Chip(if (league == "NHL") "Ice Chart" else "Shot Chart", tab == 2) { tab = 2 }
+                    }
                 } else
                     leagues.keys.forEach { l ->
                         Chip(l, league == l) {
@@ -254,12 +390,12 @@ fun Main.StatsPanel(
                 if (failed) "Update failed · Last check $updated"
                 else if (busy && updated == "") "Checking scores…"
                 else (data?.state ?: "Choose a game") + " · ESPN $updated",
-                14,
+                13,
                 false,
                 textSecondary,
             )
             if (failed) B("Retry", true) { reload++ }
-            key(league, game, players) {
+            key(league, game, tab, shotTeamFilter) {
                 LazyColumn(
                     Modifier.weight(1f),
                     contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
@@ -275,7 +411,7 @@ fun Main.StatsPanel(
                                 selected = g.live,
                                 onClick = {
                                     game = g
-                                    players = false
+                                    tab = 0
                                 },
                             ) {
                                 Row(
@@ -294,32 +430,179 @@ fun Main.StatsPanel(
                                 }
                             }
                         }
-                    } else {
-                        val rows = if (players) data?.players else data?.teams
-                        if (rows.isNullOrEmpty() && !busy && !failed)
-                            item { T("Stats aren’t available for this game yet.", 15, false, textSecondary) }
-                        itemsIndexed(rows.orEmpty(), key = { i, r -> "$i-${r.title}|${r.values}" }) { _, r ->
-                            if (r.values == "") {
-                                T(r.title, 17, true, amberHighlight, Modifier.padding(top = 6.dp))
-                            } else if (players) {
-                                Column(
-                                    Modifier.fillMaxWidth()
-                                        .background(glassLight, round)
-                                        .padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    T(r.title, 15, true, cream)
-                                    T(r.values, 14, false, textSecondary, lines = 12)
+                    } else if (tab == 2) {
+                        val allShots = data?.shots.orEmpty()
+                        val summaries = data?.teamSummaries.orEmpty()
+                        val awayName = summaries.getOrNull(0)?.abbrev ?: "Away"
+                        val homeName = summaries.getOrNull(1)?.abbrev ?: "Home"
+                        val visibleShots =
+                            if (shotTeamFilter < 0) allShots
+                            else allShots.filter { it.teamIndex == shotTeamFilter }
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                H {
+                                    Chip("Both", shotTeamFilter == -1) { shotTeamFilter = -1 }
+                                    Chip(awayName, shotTeamFilter == 0) { shotTeamFilter = 0 }
+                                    Chip(homeName, shotTeamFilter == 1) { shotTeamFilter = 1 }
                                 }
-                            } else {
+                                if (league == "NHL") {
+                                    HockeyRinkChart(visibleShots)
+                                } else {
+                                    BasketballCourtChart(visibleShots)
+                                }
                                 Row(
-                                    Modifier.fillMaxWidth()
-                                        .background(glassLight, round)
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    T(r.title, 15, false, cream, Modifier.weight(1f))
-                                    T(r.values, 15, true, amberHighlight)
+                                    ShotLegendDot(amber, true, "$awayName Made/Goal")
+                                    ShotLegendDot(amber, false, "$awayName Miss")
+                                    ShotLegendDot(Color(0xFF38BDF8), true, "$homeName Made/Goal")
+                                    ShotLegendDot(Color(0xFF38BDF8), false, "$homeName Miss")
+                                }
+                            }
+                        }
+                        if (visibleShots.isEmpty()) {
+                            item {
+                                T(
+                                    "No shot coordinates reported by ESPN for this game yet.",
+                                    14,
+                                    false,
+                                    textSecondary,
+                                    Modifier.padding(top = 6.dp),
+                                )
+                            }
+                        } else {
+                            itemsIndexed(
+                                visibleShots.asReversed().take(25),
+                                key = { i, s -> "shot-$i-${s.period}-${s.x}-${s.y}" },
+                            ) { _, s ->
+                                val teamColor = if (s.teamIndex == 0) amberHighlight else Color(0xFF38BDF8)
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(round)
+                                        .background(Color(0xFF141A26))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    ShotLegendDot(teamColor, s.made, "")
+                                    T(s.period.ifBlank { "Play" }, 12, true, teamColor, lines = 1)
+                                    T(s.text.ifBlank { if (s.made) "Made shot" else "Missed shot" }, 13, false, cream, Modifier.weight(1f), lines = 2)
+                                }
+                            }
+                        }
+                    } else if (tab == 1) {
+                        val groups = data?.playerGroups.orEmpty()
+                        if (groups.isEmpty() && !busy && !failed)
+                            item { T("Player stats aren’t available for this game yet.", 15, false, textSecondary) }
+                        groups.forEach { (groupTitle, list) ->
+                            item(key = "hdr-$groupTitle") {
+                                T(groupTitle, 16, true, amberHighlight, Modifier.padding(top = 6.dp))
+                            }
+                            itemsIndexed(list, key = { i, pl -> "$groupTitle-$i-${pl.name}" }) { _, pl ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(round)
+                                        .background(Color(0xFF141A26))
+                                        .border(0.75.dp, glassBorder, round)
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    PlayerAvatar(pl.headshotUrl, pl.name)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            T(pl.name, 15, true, cream, lines = 1)
+                                            val meta = listOfNotNull(
+                                                pl.jersey.takeIf { it.isNotBlank() }?.let { "#$it" },
+                                                pl.position.takeIf { it.isNotBlank() },
+                                            ).joinToString(" · ")
+                                            if (meta.isNotBlank()) T(meta, 12, false, textMuted, lines = 1)
+                                        }
+                                        H {
+                                            pl.stats.forEach { (lbl, valStr) ->
+                                                val highlight = lbl in setOf("PTS", "G", "TD", "HR", "RBI")
+                                                Box(
+                                                    Modifier.clip(RoundedCornerShape(6.dp))
+                                                        .background(if (highlight) amber.copy(alpha = 0.16f) else glassLight)
+                                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                                ) {
+                                                    T(
+                                                        "$lbl $valStr",
+                                                        12,
+                                                        highlight,
+                                                        if (highlight) amberHighlight else textSecondary,
+                                                        lines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val summaries = data?.teamSummaries.orEmpty()
+                        if (summaries.size == 2 && summaries[0].stats.isNotEmpty() && summaries[1].stats.isNotEmpty()) {
+                            val away = summaries[0]
+                            val home = summaries[1]
+                            val keys = (away.stats.keys + home.stats.keys).distinct()
+                            itemsIndexed(keys, key = { i, k -> "cmp-$i-$k" }) { _, k ->
+                                val av = away.stats[k].orEmpty().ifBlank { "–" }
+                                val hv = home.stats[k].orEmpty().ifBlank { "–" }
+                                val an = av.substringBefore('-').trim().toFloatOrNull() ?: 0f
+                                val hn = hv.substringBefore('-').trim().toFloatOrNull() ?: 0f
+                                val total = (an + hn).coerceAtLeast(1f)
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .clip(round)
+                                        .background(Color(0xFF141A26))
+                                        .border(0.75.dp, glassBorder, round)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        T(av, 15, true, amberHighlight, lines = 1)
+                                        T(k, 13, false, textSecondary, lines = 1)
+                                        T(hv, 15, true, Color(0xFF38BDF8), lines = 1)
+                                    }
+                                    if (an > 0f || hn > 0f) {
+                                        Row(
+                                            Modifier.fillMaxWidth().height(4.dp).clip(pill).background(glassLight),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Box(Modifier.weight((an / total).coerceAtLeast(0.02f)).fillMaxHeight().background(amber))
+                                            Box(Modifier.weight((hn / total).coerceAtLeast(0.02f)).fillMaxHeight().background(Color(0xFF38BDF8)))
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            val rows = data?.teams.orEmpty()
+                            if (rows.isEmpty() && !busy && !failed)
+                                item { T("Stats aren’t available for this game yet.", 15, false, textSecondary) }
+                            itemsIndexed(rows, key = { i, r -> "$i-${r.title}|${r.values}" }) { _, r ->
+                                if (r.values == "") {
+                                    T(r.title, 17, true, amberHighlight, Modifier.padding(top = 6.dp))
+                                } else {
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .clip(round)
+                                            .background(Color(0xFF141A26))
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        T(r.title, 15, false, cream, Modifier.weight(1f))
+                                        T(r.values, 15, true, amberHighlight)
+                                    }
                                 }
                             }
                         }
@@ -334,9 +617,150 @@ fun Main.StatsPanel(
         GlassCard(
             modifier = mod,
             shape = roundLg,
-            backgroundColor = glassSurface,
+            backgroundColor = Color(0xFF0B0F17),
             hairline = true,
             content = body,
         )
+    }
+}
+
+@Composable
+private fun PlayerAvatar(url: String?, name: String) {
+    val initial = remember(url) { ArtworkCache.peek(url, 96) }
+    val image by
+        key(url) {
+            produceState(initial, url) {
+                if (value == null && url != null) value = ArtworkCache.load(url, 96)
+            }
+        }
+    val initials =
+        remember(name) {
+            name.split(" ")
+                .filter { it.isNotBlank() }
+                .take(2)
+                .joinToString("") { it.first().uppercase() }
+                .ifBlank { "?" }
+        }
+    Box(
+        Modifier.size(38.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF1E2638))
+            .border(0.75.dp, glassBorder, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = image
+        if (bmp != null) {
+            val img = remember(bmp) { bmp.asImageBitmap() }
+            Image(img, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        } else {
+            T(initials, 13, true, cream, lines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ShotLegendDot(color: Color, filled: Boolean, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Canvas(Modifier.size(10.dp)) {
+            if (filled) drawCircle(color)
+            else drawCircle(color, style = Stroke(width = 2.dp.toPx()))
+        }
+        if (label.isNotBlank()) T(label, 12, false, textSecondary, lines = 1)
+    }
+}
+
+@Composable
+private fun BasketballCourtChart(shots: List<ShotEvent>) {
+    Box(
+        Modifier.fillMaxWidth()
+            .height(230.dp)
+            .clip(roundLg)
+            .background(Color(0xFF111827))
+            .border(0.75.dp, glassBorder, roundLg)
+            .padding(12.dp)
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val line = Color(0x45FFFFFF)
+            val w = size.width
+            val h = size.height
+            val stroke = 1.5.dp.toPx()
+            // Half-court boundary
+            drawRect(line, style = Stroke(stroke))
+            // Key / Paint
+            val keyW = w * 0.32f
+            val keyH = h * 0.42f
+            drawRect(line, Offset((w - keyW) / 2f, h - keyH), Size(keyW, keyH), style = Stroke(stroke))
+            // Free throw circle
+            drawCircle(line, radius = keyW * 0.35f, center = Offset(w / 2f, h - keyH), style = Stroke(stroke))
+            // 3-point arc
+            drawArc(
+                color = line,
+                startAngle = 195f,
+                sweepAngle = 150f,
+                useCenter = false,
+                topLeft = Offset(w * 0.08f, h * 0.14f),
+                size = Size(w * 0.84f, h * 1.45f),
+                style = Stroke(stroke),
+            )
+            // Hoop & Backboard
+            drawLine(amber, Offset(w * 0.44f, h * 0.93f), Offset(w * 0.56f, h * 0.93f), strokeWidth = 2.5.dp.toPx())
+            drawCircle(amber, radius = 5.dp.toPx(), center = Offset(w / 2f, h * 0.89f), style = Stroke(2.dp.toPx()))
+            // Plot shots (ESPN x: 0..50, y: 0..47)
+            shots.forEach { s ->
+                val nx = (s.x / 50f).coerceIn(0.03f, 0.97f)
+                val ny = (s.y / 47f).coerceIn(0.04f, 0.94f)
+                val cx = nx * w
+                val cy = h - ny * h
+                val c = if (s.teamIndex == 0) amber else Color(0xFF38BDF8)
+                if (s.made) drawCircle(c, radius = 5.dp.toPx(), center = Offset(cx, cy))
+                else drawCircle(c, radius = 4.5.dp.toPx(), center = Offset(cx, cy), style = Stroke(1.8.dp.toPx()))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HockeyRinkChart(shots: List<ShotEvent>) {
+    Box(
+        Modifier.fillMaxWidth()
+            .height(210.dp)
+            .clip(roundLg)
+            .background(Color(0xFF0E1726))
+            .border(0.75.dp, glassBorder, roundLg)
+            .padding(12.dp)
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val stroke = 1.5.dp.toPx()
+            // Rink boards
+            drawRoundRect(
+                Color(0x50FFFFFF),
+                cornerRadius = CornerRadius(h * 0.28f, h * 0.28f),
+                style = Stroke(stroke),
+            )
+            // Center red line & blue lines
+            drawLine(liveRed.copy(alpha = 0.55f), Offset(w / 2f, 0f), Offset(w / 2f, h), strokeWidth = 2.dp.toPx())
+            drawLine(Color(0x6638BDF8), Offset(w * 0.34f, 0f), Offset(w * 0.34f, h), strokeWidth = 2.dp.toPx())
+            drawLine(Color(0x6638BDF8), Offset(w * 0.66f, 0f), Offset(w * 0.66f, h), strokeWidth = 2.dp.toPx())
+            // Goal lines
+            drawLine(liveRed.copy(alpha = 0.4f), Offset(w * 0.08f, h * 0.06f), Offset(w * 0.08f, h * 0.94f), strokeWidth = stroke)
+            drawLine(liveRed.copy(alpha = 0.4f), Offset(w * 0.92f, h * 0.06f), Offset(w * 0.92f, h * 0.94f), strokeWidth = stroke)
+            // Center faceoff circle
+            drawCircle(Color(0x5538BDF8), radius = h * 0.17f, center = Offset(w / 2f, h / 2f), style = Stroke(stroke))
+            // Goal creases
+            drawCircle(Color(0x4538BDF8), radius = h * 0.08f, center = Offset(w * 0.08f, h / 2f))
+            drawCircle(Color(0x4538BDF8), radius = h * 0.08f, center = Offset(w * 0.92f, h / 2f))
+            // Plot shots (ESPN NHL x: -100..100, y: -42.5..42.5)
+            shots.forEach { s ->
+                val nx = ((s.x + 100f) / 200f).coerceIn(0.03f, 0.97f)
+                val ny = ((s.y + 42.5f) / 85f).coerceIn(0.05f, 0.95f)
+                val cx = nx * w
+                val cy = h - ny * h
+                val c = if (s.teamIndex == 0) amber else Color(0xFF38BDF8)
+                if (s.made) drawCircle(c, radius = 5.5.dp.toPx(), center = Offset(cx, cy))
+                else drawCircle(c, radius = 4.5.dp.toPx(), center = Offset(cx, cy), style = Stroke(1.8.dp.toPx()))
+            }
+        }
     }
 }

@@ -187,4 +187,111 @@ https://example.invalid/abc
         assertTrue(matchesLiveCategory(cnbc, "Weather & Business"))
         assertTrue(matchesLiveCategory(ppv, "PPV & Live Events"))
     }
+
+    @Test
+    fun `parseVodDetails extracts plot cast director genre runtime rating and backdrop`() {
+        val info = JSONObject(
+            """
+            {
+              "plot": "A fast-paced pool hall drama.",
+              "cast": "Paul Newman, Tom Cruise, Mary Elizabeth Mastrantonio",
+              "director": "Martin Scorsese",
+              "genre": "Drama / Sport",
+              "duration": "119 min",
+              "releasedate": "1986-10-17",
+              "rating": "7.0",
+              "backdrop_path": ["https://example.invalid/backdrop.jpg"]
+            }
+            """.trimIndent()
+        )
+        val details = parseVodDetails(info)
+        assertNotNull(details)
+        assertEquals("A fast-paced pool hall drama.", details!!.plot)
+        assertEquals(listOf("Paul Newman", "Tom Cruise", "Mary Elizabeth Mastrantonio"), details.cast)
+        assertEquals("Martin Scorsese", details.director)
+        assertEquals("Drama / Sport", details.genre)
+        assertEquals("119 min", details.duration)
+        assertEquals("1986-10-17", details.releaseDate)
+        assertEquals("7.0", details.rating)
+        assertEquals("https://example.invalid/backdrop.jpg", details.backdropUrl)
+    }
+
+    @Test
+    fun `gameStats parses team summaries player headshots and shot coordinates`() {
+        val root = JSONObject(
+            """
+            {
+              "header": {
+                "competitions": [{
+                  "competitors": [
+                    {
+                      "homeAway": "away",
+                      "score": "90",
+                      "team": { "id": "28", "abbreviation": "TOR", "displayName": "Toronto Raptors" }
+                    },
+                    {
+                      "homeAway": "home",
+                      "score": "91",
+                      "team": { "id": "9", "abbreviation": "GS", "displayName": "Golden State Warriors" }
+                    }
+                  ],
+                  "status": { "type": { "shortDetail": "10:11 - 4th" } }
+                }]
+              },
+              "boxscore": {
+                "teams": [
+                  {
+                    "team": { "id": "28", "abbreviation": "TOR", "displayName": "Toronto Raptors" },
+                    "statistics": [
+                      { "name": "fieldGoalsMade-fieldGoalsAttempted", "label": "FG", "displayValue": "33-70" }
+                    ]
+                  },
+                  {
+                    "team": { "id": "9", "abbreviation": "GS", "displayName": "Golden State Warriors" },
+                    "statistics": [
+                      { "name": "fieldGoalsMade-fieldGoalsAttempted", "label": "FG", "displayValue": "35-65" }
+                    ]
+                  }
+                ],
+                "players": [
+                  {
+                    "team": { "id": "9", "abbreviation": "GS", "displayName": "Golden State Warriors" },
+                    "statistics": [{
+                      "labels": ["MIN", "PTS", "FG", "REB", "AST"],
+                      "athletes": [{
+                        "athlete": {
+                          "displayName": "Stephen Curry",
+                          "jersey": "30",
+                          "position": { "abbreviation": "G" },
+                          "headshot": { "href": "https://example.invalid/curry.png" }
+                        },
+                        "stats": ["25", "14", "3-7", "4", "4"]
+                      }]
+                    }]
+                  }
+                ]
+              },
+              "plays": [
+                {
+                  "text": "Stephen Curry makes 26-foot three point jumper",
+                  "shootingPlay": true,
+                  "scoringPlay": true,
+                  "team": { "id": "9" },
+                  "coordinate": { "x": 25.0, "y": 28.0 },
+                  "period": { "displayValue": "4th" },
+                  "clock": { "displayValue": "10:11" }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val stats = gameStats(root)
+        assertTrue(stats.teamSummaries.isNotEmpty())
+        assertEquals(1, stats.playerGroups.size)
+        val curry = stats.playerGroups.first().second.first()
+        assertEquals("Stephen Curry", curry.name)
+        assertEquals("https://example.invalid/curry.png", curry.headshotUrl)
+        assertEquals(1, stats.shots.size)
+        assertTrue(stats.shots.first().made)
+    }
 }

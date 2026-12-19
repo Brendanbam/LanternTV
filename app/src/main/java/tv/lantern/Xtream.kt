@@ -447,4 +447,75 @@ class Xtream(
             .toList()
             .also { require(it.isNotEmpty()) }
     }
+
+    fun vodInfo(m: Item): VodDetails? {
+        val streamId =
+            m.version.split(":").getOrNull(2)?.takeIf { it.numeric() }
+                ?: m.url.substringAfterLast('/').substringBefore('.').takeIf { it.numeric() }
+                ?: return null
+        val data = JSONObject(fetch(account.api("get_vod_info&vod_id=$streamId")))
+        return parseVodDetails(data.optJSONObject("info") ?: data.optJSONObject("movie_data") ?: data)
+    }
+
+    fun seriesDetails(m: Item): VodDetails? {
+        val sid = m.parentSeriesId.ifBlank { m.seriesId }.takeIf { it.numeric() } ?: return null
+        val data = JSONObject(fetch(account.api("get_series_info&series_id=$sid")))
+        return parseVodDetails(data.optJSONObject("info") ?: data)
+    }
+}
+
+data class VodDetails(
+    val plot: String = "",
+    val cast: List<String> = emptyList(),
+    val director: String = "",
+    val genre: String = "",
+    val duration: String = "",
+    val releaseDate: String = "",
+    val rating: String = "",
+    val backdropUrl: String? = null,
+)
+
+fun parseVodDetails(info: JSONObject?): VodDetails? {
+    if (info == null) return null
+    val plot =
+        info.optString("plot")
+            .ifBlank { info.optString("description") }
+            .ifBlank { info.optString("overview") }
+            .trim()
+    val rawCast = info.optString("cast").ifBlank { info.optString("actors") }
+    val cast =
+        rawCast.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it.length > 1 }
+            .distinct()
+            .take(12)
+    val director = info.optString("director").trim()
+    val genre = info.optString("genre").trim()
+    val duration = info.optString("duration").trim()
+    val releaseDate =
+        info.optString("releasedate")
+            .ifBlank { info.optString("releaseDate") }
+            .ifBlank { info.optString("year") }
+            .trim()
+    val rating = info.optString("rating").trim()
+    val backdropArray = info.optJSONArray("backdrop_path")
+    val backdropUrl =
+        (0 until (backdropArray?.length() ?: 0))
+            .asSequence()
+            .mapNotNull { i -> backdropArray?.optString(i)?.trim() }
+            .firstOrNull { isWebAddress(it) }
+            ?: info.optString("backdrop_path").trim().takeIf { isWebAddress(it) }
+            ?: info.optString("backdrop").trim().takeIf { isWebAddress(it) }
+
+    if (plot.isEmpty() && cast.isEmpty() && director.isEmpty() && backdropUrl == null) return null
+    return VodDetails(
+        plot = plot,
+        cast = cast,
+        director = director,
+        genre = genre,
+        duration = duration,
+        releaseDate = releaseDate,
+        rating = rating,
+        backdropUrl = backdropUrl,
+    )
 }

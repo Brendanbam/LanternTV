@@ -76,5 +76,10 @@ class TitleScrubberTest {
         val nba2 = scrubTitle("PRIME| NBA TV HDTV RAW", enabled = true)
         assertEquals("NBA TV", nba2.title)
         assertTrue(nba2.badges.isEmpty())
+
+        val color = scrubTitle("The Color Of Money (MULTI) PAUL NEWMAN", enabled = true)
+        assertEquals("The Color Of Money", color.title)
+        assertEquals("Paul Newman", color.subtitle)
+        assertTrue("MULTI" in color.badges)
     }
 }

@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -258,20 +260,33 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 val resume = p.progress(feature) > 0 && feature.url.isNotBlank()
                 val clean = scrubbed(feature)
                 val ratingStr = formatRating(feature.rating)
+                val heroBmp = artworkBitmap(feature, 1280)
+                val portraitHero = isPortraitBitmap(heroBmp)
                 Box(
                     Modifier.fillMaxWidth()
                         .heightIn(min = if (wide) 380.dp else 320.dp)
                         .background(surfaceElevated)
                 ) {
-                    Art(feature, Modifier.matchParentSize(), Alignment.Center)
+                    if (heroBmp != null) {
+                        val img = remember(heroBmp) { heroBmp.asImageBitmap() }
+                        androidx.compose.foundation.Image(
+                            img,
+                            null,
+                            Modifier.matchParentSize(),
+                            contentScale = ContentScale.Crop,
+                            alpha = if (portraitHero) 0.24f else 1f,
+                        )
+                    } else if (feature.local || feature.live) {
+                        Art(feature, Modifier.matchParentSize(), Alignment.Center)
+                    }
                     Box(
                         Modifier.matchParentSize()
                             .background(
                                 Brush.horizontalGradient(
-                                    0.0f to obsidian.copy(alpha = 0.86f),
-                                    0.32f to obsidian.copy(alpha = 0.48f),
-                                    0.58f to Color.Transparent,
-                                    1.0f to Color.Transparent,
+                                    0.0f to obsidian.copy(alpha = if (portraitHero) 0.90f else 0.86f),
+                                    0.32f to obsidian.copy(alpha = if (portraitHero) 0.65f else 0.48f),
+                                    0.58f to if (portraitHero) obsidian.copy(alpha = 0.45f) else Color.Transparent,
+                                    1.0f to if (portraitHero) obsidian.copy(alpha = 0.65f) else Color.Transparent,
                                 )
                             )
                     )
@@ -279,7 +294,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         Modifier.matchParentSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0.0f to obsidian.copy(alpha = 0.30f),
+                                    0.0f to obsidian.copy(alpha = 0.35f),
                                     0.20f to Color.Transparent,
                                     0.65f to Color.Transparent,
                                     0.88f to obsidian.copy(alpha = 0.72f),
@@ -287,49 +302,68 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                 )
                             )
                     )
-                    Column(
+                    Row(
                         Modifier.align(Alignment.BottomStart)
-                            .fillMaxWidth(if (wide) 0.66f else 1f)
+                            .fillMaxWidth()
                             .padding(start = hPad, end = hPad, top = overlayTopInset, bottom = 26.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.Bottom,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Column(
+                            Modifier.weight(1f).widthIn(max = 620.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            T(
-                                if (resume) "CONTINUE WATCHING"
-                                else if (feature.show.isBlank()) "FEATURED MOVIE" else "FEATURED SERIES",
-                                12,
-                                true,
-                                cream.copy(alpha = 0.72f),
-                                lines = 1,
-                            )
-                            clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
-                                MicroBadge(it, accent = true)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                T(
+                                    if (resume) "CONTINUE WATCHING"
+                                    else if (feature.show.isBlank()) "FEATURED MOVIE" else "FEATURED SERIES",
+                                    12,
+                                    true,
+                                    cream.copy(alpha = 0.72f),
+                                    lines = 1,
+                                )
+                                clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
+                                    MicroBadge(it, accent = true)
+                                }
+                            }
+                            T(clean.title, if (wide) 44 else 30, true, cream, lines = 2)
+                            val metaParts =
+                                listOfNotNull(
+                                    clean.subtitle.takeIf { it.isNotBlank() },
+                                    feature.releaseYear.takeIf { it > 0 }?.toString(),
+                                    feature.duration.takeIf { it.isNotBlank() },
+                                    ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                                ).joinToString(" · ")
+                            if (metaParts.isNotBlank()) {
+                                T(metaParts, 15, false, textSecondary, lines = 1)
+                            }
+                            if (resume && feature.show.isNotBlank()) {
+                                T(feature.label, 15, false, textSecondary, lines = 2)
+                            } else if (feature.description.isNotBlank()) {
+                                T(feature.description, 15, false, textSecondary, lines = 2)
+                            }
+                            if (resume && p.ratio(feature) > 0f) {
+                                Box(Modifier.width(260.dp).padding(vertical = 2.dp)) { Bar(p.ratio(feature)) }
+                            }
+                            H {
+                                B(if (resume) "▶  Resume" else "▶  View Details", true) {
+                                    if (resume) watch(feature) else openLibraryItem(feature)
+                                }
+                                if (resume) B("View Details") { openLibraryItem(feature) }
+                                SaveToList(feature)
                             }
                         }
-                        T(clean.title, if (wide) 44 else 30, true, cream, lines = 2)
-                        val metaParts =
-                            listOfNotNull(
-                                clean.subtitle.takeIf { it.isNotBlank() },
-                                feature.duration.takeIf { it.isNotBlank() },
-                                ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
-                            ).joinToString(" · ")
-                        if (metaParts.isNotBlank()) {
-                            T(metaParts, 15, false, textSecondary, lines = 1)
-                        }
-                        if (resume && feature.show.isNotBlank()) {
-                            T(feature.label, 15, false, textSecondary, lines = 2)
-                        } else if (feature.description.isNotBlank()) {
-                            T(feature.description, 15, false, textSecondary, lines = 2)
-                        }
-                        H {
-                            B(if (resume) "▶  Resume" else "▶  View Details", true) {
-                                if (resume) watch(feature) else openLibraryItem(feature)
+                        if (wide && portraitHero) {
+                            Box(
+                                Modifier.height(256.dp)
+                                    .aspectRatio(2f / 3f)
+                                    .cinemaFocusable(shape = roundLg, onClick = { openLibraryItem(feature) })
+                            ) {
+                                LibraryArtwork(feature, 2f / 3f, clean.title)
                             }
-                            if (resume) B("View Details") { openLibraryItem(feature) }
-                            SaveToList(feature)
                         }
                     }
                 }

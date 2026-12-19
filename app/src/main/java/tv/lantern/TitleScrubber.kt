@@ -19,7 +19,10 @@ private val trailingRegionParenRegex =
     Regex("""(?i)\s*\((?:US|USA|UK|GB|CA|AU|EN|ENG|ES|NF)\)\s*$""")
 
 private val trailingTagParenRegex =
-    Regex("""(?i)\s*\((MULTI[\s\-]?SUB|SUBBED|DUBBED|CAM|TS|HDR10\+?|HDR|4K(?:\s+UHD)?|UHD|FHD|HD|HDTV|RAW|2160p|1080p|720p|NEW\s+SERIES)\)\s*$""")
+    Regex("""(?i)\s*\((MULTI[\s\-]?SUB|MULTI|SUBBED|DUBBED|CAM|TS|HDR10\+?|HDR|4K(?:\s+UHD)?|UHD|FHD|HD|HDTV|RAW|2160p|1080p|720p|NEW\s+SERIES)\)\s*$""")
+
+private val tagParenFollowedByAllCapsRegex =
+    Regex("""^(.+?)\s+\((?i)(MULTI[\s\-]?SUB|MULTI|SUBBED|DUBBED)\)\s+([A-Z][A-Z\s.'\-]{3,})$""")
 
 private val trailingQualityWordRegex =
     Regex("""(?i)\s+(4K\s+UHD|4K|UHD|FHD|HDTV|RAW|SD|HEVC|H265|BK|DIRECT|2160p|1080p|720p|HDR10\+?|HDR|60FPS|NEW\s+SERIES)\s*$""")
@@ -138,8 +141,14 @@ private fun computeScrubTitle(
         break
     }
 
-    // 3. Detect "Title (2005) STEVEN SPIELBERG" pattern
+    // 3. Detect "Title (2005) STEVEN SPIELBERG" or "Title (MULTI) PAUL NEWMAN" patterns
     var subtitle = ""
+    val tagPersonMatch = tagParenFollowedByAllCapsRegex.find(working)
+    if (tagPersonMatch != null) {
+        working = tagPersonMatch.groupValues[1].trim()
+        addBadge(tagPersonMatch.groupValues[2])
+        subtitle = toTitleCase(tagPersonMatch.groupValues[3])
+    }
     val dirMatch = trailingAllCapsDirectorRegex.find(working)
     if (dirMatch != null) {
         val cleanName = dirMatch.groupValues[1].trim()

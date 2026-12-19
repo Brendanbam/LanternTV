@@ -41,6 +41,7 @@ class Main : ComponentActivity() {
     var initialized by mutableStateOf(false)
     var clock by mutableLongStateOf(System.currentTimeMillis())
     val scheduleCache = mutableStateMapOf<java.time.LocalDate, List<Match>>()
+    val vodDetailsCache = mutableStateMapOf<String, VodDetails>()
     var liveMatches by mutableStateOf<List<Match>>(emptyList())
     private var scorePollingStarted = false
     var availableUpdate by mutableStateOf<AppRelease?>(null)

@@ -130,11 +130,6 @@ internal object ArtworkCache {
                 options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
             }
             options.inJustDecodeBounds = false
-            if (!options.outMimeType.equals("image/png", ignoreCase = true) &&
-                !options.outMimeType.equals("image/webp", ignoreCase = true)
-            ) {
-                options.inPreferredConfig = Bitmap.Config.RGB_565
-            }
             return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         } finally {
             connection.disconnect()
@@ -187,9 +182,15 @@ private fun ArtworkCredit(match: ArtworkMatch, mod: Modifier) {
     }
 }
 
+fun isPortraitBitmap(bitmap: Bitmap?): Boolean =
+    bitmap != null && bitmap.height > bitmap.width * 1.1f
+
+@Composable
+fun artworkBitmap(m: Item, maxDim: Int = 1280): Bitmap? = artworkFrame(m, maxDim).bitmap
+
 @Composable
 fun Art(m: Item, mod: Modifier = Modifier, alignment: Alignment = Alignment.Center) {
-    val frame = artworkFrame(m, 960)
+    val frame = artworkFrame(m, 1280)
     val bitmap = frame.bitmap
     if (bitmap != null) {
         Image(remember(bitmap) { bitmap.asImageBitmap() }, null, mod, alignment, ContentScale.Crop)
@@ -200,7 +201,7 @@ fun Art(m: Item, mod: Modifier = Modifier, alignment: Alignment = Alignment.Cent
 
 @Composable
 fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
-    val frame = artworkFrame(m, 480)
+    val frame = artworkFrame(m, 720)
     val bitmap = frame.bitmap
     Box(
         Modifier.fillMaxWidth()
