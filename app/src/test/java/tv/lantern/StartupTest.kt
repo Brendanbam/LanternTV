@@ -74,6 +74,42 @@ class StartupTest {
     }
 
     @Test
+    fun notificationWaitsForChannelsAndDeniedAlarmsStayUnset() {
+        val ctrl = org.robolectric.Robolectric.buildActivity(Main::class.java).setup()
+        val a = ctrl.get()
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        try {
+            repeat(80) {
+                if (!a.initialized) {
+                    Thread.sleep(15)
+                    looper.idleFor(50, TimeUnit.MILLISECONDS)
+                }
+            }
+            assertTrue(a.initialized)
+            val channels = a.channels
+            a.channels = emptyList()
+            a.sectionsLoading = setOf("live")
+            a.pendingReminder = "Game" to channels.first().title
+            looper.idleFor(500, TimeUnit.MILLISECONDS)
+            assertNotNull(a.pendingReminder)
+            a.channels = channels
+            a.sectionsLoading = emptySet()
+            looper.idleFor(500, TimeUnit.MILLISECONDS)
+            assertNull(a.pendingReminder)
+            assertEquals(0, a.page)
+            assertTrue(a.full)
+            val app = org.robolectric.RuntimeEnvironment.getApplication()
+            org.robolectric.Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+            val start = System.currentTimeMillis() + 600000
+            val failed = runCatching { GameReminderManager.toggle(app, a.p, "Game", "TV", start) }
+            assertTrue(failed.isFailure)
+            assertFalse(GameReminderManager.isReminded(a.p, "Game", start))
+        } finally {
+            ctrl.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun slowLiveDoesNotBlockMovies() {
         val ctrl = org.robolectric.Robolectric.buildActivity(Main::class.java).setup()
         val a = ctrl.get()

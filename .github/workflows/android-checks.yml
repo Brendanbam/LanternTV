@@ -3,6 +3,9 @@ on:
   push:
     branches: [main, fix/lantern-232-audit]
   workflow_dispatch:
+concurrency:
+  group: android-checks-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -17,3 +20,20 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - run: bash gradlew --no-daemon testDebugUnitTest assembleDebug
+      - name: Summarize tests
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              for k in ('tests', 'failures', 'errors', 'skipped'):
+                  line = f'{k} = {sum(int(s.get(k, 0)) for s in suites)}'
+                  print(line)
+                  print(line, file=summary)
+              for s in suites:
+                  for case in s.findall('testcase'):
+                      if case.find('failure') is not None:
+                          print(s.get('name'), case.get('name'), case.find('failure').text[:1200])
+          assert suites, 'No test results found'
+          PY
