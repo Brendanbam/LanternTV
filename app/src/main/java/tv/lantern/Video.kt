@@ -36,6 +36,60 @@ fun Main.Video(expanded: Boolean) {
         }
     }
     var controls by remember(expanded, m) { mutableStateOf(true) }
+    val audioPlayer = p.player
+    var mutedAudio by remember(audioPlayer) { mutableStateOf(audioPlayer?.volume == 0f) }
+    @Composable
+    fun sound() {
+        if (local && audioPlayer != null) {
+            B(if (mutedAudio) "Unmute" else "Mute") {
+                mutedAudio = !mutedAudio
+                audioPlayer.volume = if (mutedAudio) 0f else 1f
+            }
+        }
+    }
+    val compactControls = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 700 ||
+        androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+    fun lastChannel() {
+        val previous = channels.firstOrNull { it.id == p.text("previous") }
+        if (previous == null) p.notice = "Choose a second channel first."
+        else if (expanded) tune(previous) else p.start(previous)
+    }
+    var more by remember(m.id) { mutableStateOf(false) }
+    if (more) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { more = false }) {
+            GlassCard(Modifier.fillMaxWidth(), shape = roundLg, backgroundColor = surfaceElevated) {
+                Column(Modifier.padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = gap) {
+                    T("Playback options", 22, true)
+                    val info = listOfNotNull(p.detectedQuality.takeIf { it.isNotBlank() },
+                        p.detectedFps.takeIf { it > 0 }?.let { "${it}fps" },
+                        "HDR".takeIf { p.detectedHdr }, "5.1".takeIf { p.detectedAudioChannels >= 6 })
+                    if (info.isNotEmpty()) T(info.joinToString("  ·  "), 15, false, textSecondary)
+                    if (compactControls) {
+                        Setting("Captions") { more = false; sheet = "Captions" }
+                        Setting(if (mutedAudio) "Unmute" else "Mute") {
+                            mutedAudio = !mutedAudio
+                            audioPlayer?.volume = if (mutedAudio) 0f else 1f
+                        }
+                        if (m.live) {
+                            Setting("Last channel") { more = false; lastChannel() }
+                            if (expanded) Setting("Game stats") { more = false; statsOpen = !statsOpen }
+                            Setting("Favorite", checked = p.flag("star" + m.id)) {
+                                p.save("star" + m.id, !p.flag("star" + m.id))
+                            }
+                        }
+                    }
+                    val aspect = p.text("aspectMode", "Fit")
+                    Setting("Picture size", aspect) {
+                        p.save("aspectMode", when (aspect) { "Fit" -> "Fill"; "Fill" -> "Zoom"; else -> "Fit" })
+                    }
+                    Setting("Audio track") { more = false; sheet = "Audio" }
+                    if (m.live) Setting("Multi-View") { more = false; multiViewOpen = true }
+                    Setting("Picture-in-picture") { more = false; enterPip() }
+                    B("Done", true) { more = false }
+                }
+            }
+        }
+    }
     var guide by remember { mutableStateOf(false) }
     if (guide) TvGuideGrid(channels) { guide = false }
     var surf by remember(m.id) { mutableStateOf(false) }
@@ -46,9 +100,9 @@ fun Main.Video(expanded: Boolean) {
         keep.keepScreenOn = p.playing && !p.failed
         onDispose { keep.keepScreenOn = false }
     }
-    LaunchedEffect(controls, p.playing, sheet, guide, surf, m.id) {
-        if (controls && p.playing && expanded && sheet == "" && !guide && !surf) {
-            delay(6000)
+    LaunchedEffect(controls, p.playing, sheet, guide, surf, more, m.id) {
+        if (controls && p.playing && expanded && sheet == "" && !guide && !surf && !more) {
+            delay(8000)
             controls = false
         }
     }
@@ -149,38 +203,20 @@ fun Main.Video(expanded: Boolean) {
             ) {
                 H {
                     if (expanded) B("‹  Back") { closePlayer() }
-                    if (expanded && m.live) B("Stats", statsOpen) { statsOpen = !statsOpen }
-                    if (m.live) {
+                    if (!compactControls && expanded && m.live) B("Stats", statsOpen) { statsOpen = !statsOpen }
+                    if (m.live && (!expanded || !compactControls)) {
                         MicroBadge("LIVE", live = true)
                         if (!expanded) {
                             T(chScrub.title, 15, true, cream, lines = 1)
                             chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
                         }
                     }
-                    if (p.detectedQuality.isNotBlank()) MicroBadge(p.detectedQuality, accent = true)
-                    if (p.detectedFps >= 50) MicroBadge("${p.detectedFps}fps")
-                    if (p.detectedHdr) MicroBadge("HDR", accent = true)
-                    if (p.detectedAudioChannels >= 6) MicroBadge("5.1")
                     if (!local) MicroBadge(p.destination, accent = true)
                     if (expanded) {
                         B(if (local) "Watch on TV" else "Back to tablet") { openTv() }
                         if (local) {
-                            val curAspect = p.text("aspectMode", "Fit")
-                            B("Aspect: $curAspect") {
-                                val nextAspect =
-                                    when (curAspect) {
-                                        "Fit" -> "Fill"
-                                        "Fill" -> "Zoom"
-                                        else -> "Fit"
-                                    }
-                                p.save("aspectMode", nextAspect)
-                            }
-                            if (m.live) {
-                                B("Multi-View") { multiViewOpen = true }
-                            }
-                            B("PiP") { enterPip() }
-                            B("Captions") { sheet = "Captions" }
-                            B("Audio") { sheet = "Audio" }
+                    if (!compactControls) B("Captions") { sheet = "Captions" }
+                    B("More") { more = true }
                         }
                     }
                 }
@@ -247,53 +283,34 @@ fun Main.Video(expanded: Boolean) {
                             ) {
                                 p.toggle()
                             }
-                            if (m.live && local && channels.isNotEmpty()) {
-                                B("Channels") { surf = true }
-                                B("Channel −") { step(-1) }
-                                B("Channel +") { step(1) }
-                                B("Guide") { guide = true }
-                                B("Last Channel") {
-                                    channels
-                                        .firstOrNull { it.id == p.text("previous") }
-                                        ?.let { tune(it) }
-                                        ?: run { p.notice = "Choose a second channel first." }
-                                }
+                            if (!compactControls) sound()
+                        if (m.live && local && channels.isNotEmpty()) {
+                            B("Channels") { surf = true }
+                            B("Guide") { guide = true }
+                            if (!compactControls) {
+                                B("Last Channel") { lastChannel() }
                                 val k = "star" + m.id
                                 B(if (p.flag(k)) "★ Favorite" else "☆ Favorite", p.flag(k)) {
                                     p.save(k, !p.flag(k))
                                 }
                             }
-                            if (p.seekable) {
+                        }
+                        if (p.seekable) {
                                 B("−10s") { p.seek((p.position - 10000).coerceAtLeast(0)) }
                                 B("+30s") { p.seek((p.position + 30000).coerceAtMost(p.length)) }
                             }
                         }
                     }
                 } else {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            T(title, 17, true, cream, lines = 1)
-                            if (m.live && nextProg != "—") {
-                                T("Next · $nextProg", 13, false, textSecondary, lines = 1)
-                            }
-                        }
-                        if (m.live) {
-                            val k = "star" + m.id
-                            B(if (p.flag(k)) "★" else "☆", p.flag(k)) {
-                                p.save(k, !p.flag(k))
-                            }
-                            B("↺ Last") {
-                                channels
-                                    .firstOrNull { it.id == p.text("previous") }
-                                    ?.let { p.start(it) }
-                                    ?: run { p.notice = "Choose a second channel first." }
-                            }
-                        }
-                        B("Full Screen", true) {
+                H {
+                    if (!p.failed) B(if (p.playing) "Pause" else "Play") { p.toggle() }
+                    if (local && compactControls) B("More") { more = true }
+                    if (local && !compactControls) {
+                        sound()
+                        B("CC") { sheet = "Captions" }
+                        B("↺ Last") { lastChannel() }
+                    }
+                    B("Full Screen", true) {
                             statsOpen = false
                             full = true
                             p.save("full", true)

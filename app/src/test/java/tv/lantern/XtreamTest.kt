@@ -192,6 +192,19 @@ class XtreamTest {
     }
 
     @Test
+    fun emptyEnglishGroupsFallBackToBulk() {
+        val api = Xtream(a) { url ->
+            when (url.substringAfter("&action=")) {
+                "get_vod_categories" -> """[{"category_id":1,"category_name":"|EN| DRAMA"}]"""
+                "get_vod_streams&category_id=1" -> "[]"
+                "get_vod_streams" -> """[{"stream_id":9,"category_id":1,"name":"Recovered"}]"""
+                else -> error("Unexpected action")
+            }
+        }
+        assertEquals("Recovered", api.library("vod").single().title)
+    }
+
+    @Test
     fun providerEnglishCategoriesAreDirectlyBrowsable() {
         val calls = mutableListOf<String>()
         val api =
@@ -222,9 +235,9 @@ class XtreamTest {
                 }
             }
         val movies = api.loadCatalog("vod")
-        assertEquals(listOf("Apple movie", "UK movie"), movies.items.map { it.title })
+        assertEquals(listOf("Apple movie", "UK movie", "New movie"), movies.items.map { it.title })
         assertEquals(listOf("1", "3", "4"), movies.categories.map { it.id })
-        assertTrue(movies.partial)
+        assertFalse(movies.partial)
         val chosen = api.loadCatalog("vod", category = movies.categories.last())
         assertEquals(listOf("New movie"), chosen.items.map { it.title })
         assertEquals(1, calls.count { it == "get_vod_categories" })

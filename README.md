@@ -1,18 +1,43 @@
-# Lantern TV US · 2.3
+# Lantern TV US · 2.34
+
+## New in 2.34
+
+- Tap Trailer on a movie or show to view it in Lantern. Direct video previews use a separate player and YouTube uses its embedded player. Close or Back returns to details. Some publishers disable embedded playback.
+- Tap a cast member or type a name and select Find actor. Lantern combines provider cast data with matching credits from TMDB when configured, otherwise Apple movie search and TVmaze. Only the requested actor name is used as the search term. Your IPTV login and library are not sent to the credit services.
+- Results show available matches in loaded categories. Credits can be incomplete, especially for alternate titles or missing years. Local matches stay available when a lookup fails.
+
+## Version 2.33
+
+## New in 2.33
+
+- Home leads with Continue Watching and channel shortcuts. For You matches loaded genres from Continue Watching and My List on this device.
+- Live TV keeps channels beside the picture on landscape tablets. More opens categories, Multi-View and the guide. Tap a future listing to set a reminder. Full Screen opens the player, where More includes audio tracks, picture size and picture-in-picture.
+- Movies and TV Shows have featured banners, genres and a sort menu. Watch progress belongs to individual titles and episodes.
+- Sports and Home share one score visibility preference. Pick favorite teams using the star on a game.
+- Settings → General → Start on controls startup. Last screen remains the default. Accessibility holds captions and large text. Watch on TV holds receiver preferences. Simple Mode has been removed.
+- The Android checks workflow retains demo screenshots for seven days. Robolectric does not render decoded video frames. Verify real video, TV handoff and network behavior on hardware.
+
+## Changes in 2.32
+
+- Roku and DLNA sessions stay active during status checks. Use Back to tablet to stop the TV. Direct casting still sends the complete stream address to the receiver. Choose trusted devices and apps.
+- Movies and TV Shows can load beyond the first two English categories. Empty category results trigger a full-list request. Slow or unavailable providers can still produce partial results. Pick a category directly to retry it.
+- Provider series IDs separate episodes, bookmarks and playback history for shows with identical names. Imported shows without IDs still use their titles.
+- Game notifications wait for channel loading before tuning. Denied notifications and scheduling errors no longer report success.
+- HTTP and HTTPS provider addresses, playback and guide refresh remain supported.
 
 ## Install
 
-Open LanternTV-US-v2.3.apk on the tablet and tap Update over v2.2. Keep the old installation to preserve local settings. For a first install, allow My Files to install apps if prompted, install, then revoke that permission. Android 8 or newer is required. Build a debug APK using the instructions below. It includes no provider subscription.
+Open a newer APK signed with the same key on the tablet and tap Update. Keep the old installation to preserve local settings. For a first install, allow My Files to install apps if prompted, install, then revoke that permission. Android 8 or newer is required. Build a debug APK using the instructions below. It includes no provider subscription.
 
 New installations start in demo mode with original looping shorts, fictional schedules and sample scores. On an upgrade, select Home to see the new dashboard. Use Settings → Advanced for provider sign-in, imports, Smart Buffer, guide refresh and skip markers. The optional four-digit PIN prevents accidental settings changes. Record it before leaving Advanced. There is no recovery service.
 
-## Live TV recovery in 2.3
+## Live TV recovery
 
-After login, Live TV has up to 12 seconds before the other libraries and guide refresh start. After a dropped connection the app retries the full lineup once, then tries up to 40 recognized US groups if available, within the Live TV deadline. Results can be incomplete. Use Retry on Live TV to request the full list again. Partial group results can supplement saved channels without replacing the saved list.
+After login, Live TV has up to 12 seconds before the other libraries and guide refresh start. After a dropped connection the app retries the full lineup once, then tries recognized US groups if available, within the Live TV deadline. Results can be incomplete. Use Retry on Live TV to request the full list again. Partial group results can supplement saved channels without replacing the saved list.
 
-## Startup fix in 2.2
+## Startup
 
-Install over 2.1 without clearing storage. The account check has an 18-second deadline. After authentication and local account setup the main tabs open. Live TV gets up to 60 seconds and each on-demand section gets up to 120 seconds independently. If Live TV is unavailable, choose Try again on that tab. An expired request may finish in the background, but its result is discarded. A slow Live TV refresh cannot switch you away from Movies.
+The account check has an 18-second deadline. After authentication and local account setup the main tabs open. Live TV gets up to 60 seconds and each on-demand section gets up to 120 seconds independently. If Live TV is unavailable, choose Try again on that tab. When a request expires, Lantern interrupts its worker, asks the connection to disconnect and discards late results. A slow Live TV refresh cannot switch you away from Movies.
 
 Remember login also enables an encrypted, account-specific channel cache in the app cache directory after a successful channel download. The first upgrade still needs one successful load to populate it. On later launches after authentication, saved channels can appear while a fresh list downloads. The system can evict this cache. A failed refresh leaves saved channels available. Sign out from a connected account to remove its cache.
 
@@ -33,7 +58,7 @@ Tests use a blocked catalog response to check navigation and a separate blocked 
 - Tap Teams to favorite a team. Hide scores suppresses score numbers on Home and the optional player ticker. Settings → Sports enables the ticker. For detailed statistics, open Stats in live playback and choose a supported league and game.
 - A single matching live guide entry for both team names can open directly. Otherwise Find channel offers network candidates or the full guide. Check the listed program. Similar team names, blackouts and inaccurate provider schedules can still cause mismatches.
 - Trending sports and events are local guide highlights selected from English titles. These are not popularity rankings. Without matching XMLTV entries these rows may be absent. The guide supplies channel, title and available images. No separate entertainment artwork or popularity service is connected.
-- Tap an upcoming card and save the calendar entry with an alert. Delivery depends on your calendar settings. Upcoming game durations default to three hours. Demo times are illustrative.
+- Tap Remind Me for an upcoming game and allow notifications. Upcoming game durations default to three hours. Demo times are illustrative.
 - Movie and TV sort cycles through provider order, alphabetical, year and date added or updated. Metadata depends on the provider. Missing posters use provider art first and then TVmaze or eligible Wikimedia results. If a reliable match is unavailable, a readable title remains.
 
 ## Check at home
@@ -41,7 +66,7 @@ Tests use a blocked catalog response to check navigation and a separate blocked 
 1. Refresh the guide in Advanced. Open Home during a game and compare two successive updates with a trusted scoreboard. Select Teams and mark a favorite. Toggle Hide scores and check the ticker disappears.
 2. Check the network before tuning. Open Guide in the full-screen player, browse without selecting and close it. Confirm the same channel continues. Test Channel + and Channel − and star a channel.
 3. Save a reminder for an upcoming program in the calendar. Confirm its local time, network and alert. Check that opening a live event plays the listed channel.
-4. Verify Settings → Captions & TV, then rotate the tablet with larger menus enabled.
+4. Verify Settings → Accessibility and Watch on TV, then rotate the tablet with larger menus enabled.
 
 ## Xtream Codes
 
@@ -84,7 +109,7 @@ For a provider-specific adapter, supply redacted documentation or sample catalog
 2. Play the movie locally. At 0:15 tap Watch on TV and select the TV. Confirm the tablet video and sound stop, only the TV plays, and Lantern names the TV. Wait 10 seconds, then tap Back to tablet. Verify the TV stops and the tablet continues near 0:25.
 3. Reopen the chooser. The last successful TV should be starred and listed first when available. Repeat with a live channel and confirm the same channel returns at the live edge. For a single-connection provider, inspect its session dashboard for overlap.
 4. To test failure, start a handoff and switch off the receiver before it loads. Confirm the tablet position is retained. If Lantern cannot confirm the receiver stopped, stop the TV manually and tap Watch on tablet. Try again after reconnecting.
-5. For mirroring, swipe down twice on a supported Galaxy tablet, choose Smart View, approve the TV, play a demo and disconnect in Quick Settings. Mirroring shares the whole screen. Direct Cast uses the Google default receiver, which controls its own buffer and must support the media, network access and CORS. No dedicated Roku or Fire TV route.
+5. For mirroring, swipe down twice on a supported Galaxy tablet, choose Smart View, approve the TV, play a demo and disconnect in Quick Settings. Mirroring shares the whole screen. Direct Cast uses the Google default receiver, which controls its own buffer and must support the media, network access and CORS. Roku and DLNA have separate controls. For Fire TV, use a compatible receiver or screen mirroring.
 
 ## Playback checks
 
@@ -97,6 +122,6 @@ For a provider-specific adapter, supply redacted documentation or sample catalog
 
 The local JVM and Android 14 Robolectric suite covers playlists, guide, region and category rules, provider responses, match selection, score parsing, event timing, logo import, saved titles, progress, markers, Undo, next episode, retry policy and simulated route changes. The screenshots use Robolectric native graphics. It does not decode live video, so the player may show Loading. No physical Samsung, Google Cast receiver, Android emulator, production IPTV login, calendar alert, live data synchronization or real network interruption was verified here.
 
-## HTTP support in v0.4
+## HTTP support
 
 Xtream login, provider guide refresh, imported IPTV URLs and tablet playback accept HTTP and HTTPS. The tests cover HTTP endpoint formatting and complete a login and XMLTV refresh against a local HTTP server. Provider playback and TV receiver behavior still require device testing.

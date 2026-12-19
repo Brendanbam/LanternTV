@@ -5,30 +5,41 @@ import java.net.SocketTimeoutException
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.*
 
-// Blocking URL reads can outlive a coroutine timeout. Only the waiting caller
-// publishes results, so a late response cannot overwrite a retry.
+// Each worker owns its connection. Cancellation closes that read only.
+internal class ReadHandle {
+    @Volatile var cancelled = false
+    @Volatile var connection: java.net.HttpURLConnection? = null
+
+    fun checkActive() {
+        if (cancelled) throw CancellationException("Provider request cancelled")
+    }
+}
+internal val currentRead = ThreadLocal<ReadHandle>()
 @OptIn(ExperimentalCoroutinesApi::class) private val readers = Dispatchers.IO.limitedParallelism(4)
 
 internal suspend fun <T> boundedRead(ms: Long, read: () -> T): T {
-    val result =
-        withTimeoutOrNull(ms) {
-            suspendCancellableCoroutine<Result<T>> { reply ->
-                readers.dispatch(
-                    EmptyCoroutineContext,
-                    Runnable {
-                        if (reply.isActive) {
-                            val outcome =
-                                try {
-                                    Result.success(read())
-                                } catch (e: Exception) {
-                                    Result.failure(e)
-                                }
-                            if (reply.isActive) reply.resumeWith(Result.success(outcome))
-                        }
-                    },
-                )
+    val result = withTimeoutOrNull(ms) {
+        suspendCancellableCoroutine<Result<T>> { reply ->
+            val handle = ReadHandle()
+            val task = java.util.concurrent.FutureTask<Unit> {
+                currentRead.set(handle)
+                try {
+                    val outcome = runCatching { handle.checkActive(); read() }
+                    if (reply.isActive) reply.resumeWith(Result.success(outcome))
+                } finally {
+                    currentRead.remove()
+                }
             }
-        } ?: throw SocketTimeoutException()
+            reply.invokeOnCancellation {
+                handle.cancelled = true
+                task.cancel(true)
+                handle.connection?.let { conn ->
+                    Dispatchers.IO.dispatch(EmptyCoroutineContext, Runnable { runCatching { conn.disconnect() } })
+                }
+            }
+            readers.dispatch(EmptyCoroutineContext, task)
+        }
+    } ?: throw SocketTimeoutException()
     return result.getOrThrow()
 }
 
@@ -80,7 +91,8 @@ fun Main.loadSection(
             } else {
                 val series = kind == "series"
                 val restore =
-                    if (series && prior.isNotBlank()) entries.find { it.show == prior } else null
+                    if (series && prior.isNotBlank()) entries.find { it.seriesKey == prior }
+                        ?: entries.singleOrNull { it.show == prior } else null
                 p.catalog = p.catalog.filterNot { it.show.isNotBlank() == series } + entries
                 val episodes =
                     if (restore != null && (page == 2 || resume))
@@ -94,8 +106,8 @@ fun Main.loadSection(
                 if (
                     episodes.isNotEmpty() && restore != null && show.isEmpty() && !loadingEpisodes
                 ) {
-                    p.catalog = p.catalog.filterNot { it.show == prior } + episodes
-                    if (page == 2) show = prior
+                    p.catalog = p.catalog.filterNot { it.seriesKey == restore.seriesKey } + episodes
+                    if (page == 2) show = restore.seriesKey
                 }
                 if (
                     resume &&

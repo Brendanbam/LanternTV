@@ -43,6 +43,11 @@ class Main : ComponentActivity() {
     var multiViewSecondChannel by mutableStateOf<Item?>(null)
     var heroAccent by mutableStateOf(amber)
     var searchOpen by mutableStateOf(false)
+    var trailerItem by mutableStateOf<Pair<String, String>?>(null)
+    internal val creditCache = object : LinkedHashMap<String, Credits>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Credits>?) = size > 24
+    }
+    var actorLibrary by mutableStateOf<Map<String, List<Item>>>(emptyMap())
     var searchInitialQuery by mutableStateOf("")
     var pendingReminder by mutableStateOf<Pair<String, String>?>(null)
     var detail by mutableStateOf<Item?>(null)
@@ -202,13 +207,22 @@ class Main : ComponentActivity() {
             voiceCallback = null
         }
 
+    private var onNotificationGrant: (() -> Unit)? = null
     private val notifPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
-
-    fun requestNotificationsIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33 && !GameReminderManager.hasNotificationPermission(this)) {
-            runCatching { notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val action = onNotificationGrant
+            onNotificationGrant = null
+            if (granted) action?.invoke() else p.notice = "Reminder not set. Enable notifications in Android settings."
         }
+
+    fun requestReminderPermission(action: () -> Unit) {
+        if (onNotificationGrant != null) return
+        onNotificationGrant = action
+        runCatching { notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+            .onFailure {
+                onNotificationGrant = null
+                p.notice = "Couldn’t request notifications. Check Android settings."
+            }
     }
 
     fun launchVoiceSearch(onResult: (String) -> Unit) {
@@ -253,9 +267,11 @@ class Main : ComponentActivity() {
     private fun processPendingReminder() {
         val (title, net) = pendingReminder ?: return
         if (!initialized) return
+        if (connecting || "live" in sectionsLoading) return
         pendingReminder = null
         val matchCh =
-            channels.firstOrNull { ch ->
+            channels.firstOrNull { it.live && it.title.equals(net, true) }
+                ?: channels.firstOrNull { ch ->
                 ch.live && (net.isNotBlank() && ch.title.contains(net.substringBefore(" /").trim(), true))
             }
         if (matchCh != null) tune(matchCh)
@@ -408,6 +424,15 @@ class Main : ComponentActivity() {
         }
     }
 
+    fun preferredStart(): Int? = when (p.text("startup")) {
+        "Home" -> HOME_PAGE
+        "Live TV" -> 0
+        "Sports" -> SPORTS_PAGE
+        "Movies" -> 1
+        "TV Shows" -> 2
+        else -> null
+    }
+
     fun restore(demo: Boolean = false) {
         lifecycleScope.launch {
             val (live, vod) =
@@ -432,15 +457,15 @@ class Main : ComponentActivity() {
             val m = (channels + p.catalog).find { it.id == p.text("current") } ?: channels.first()
             page =
                 if (demo) HOME_PAGE
-                else
+                else preferredStart() ?:
                     p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
                         it in 0..SPORTS_PAGE
                     } ?: HOME_PAGE
             show =
-                if (vod == null) p.text("show", "Harbor Patrol")
+                if (preferredStart() != null) "" else if (vod == null) p.text("show", "Harbor Patrol")
                 else p.text("show").takeIf { s -> vod.any { it.show == s } } ?: ""
             season = p.text("season", "2").toIntOrNull() ?: 2
-            full = !demo && !m.live && p.flag("full")
+            full = !demo && preferredStart() == null && !m.live && p.flag("full")
             initialized = true
             if (page == 0 && !full) liveChannel() else if (full) p.start(m) else p.current = m
             if (p.text("guideUri").isNotBlank()) {
@@ -539,9 +564,9 @@ class Main : ComponentActivity() {
     fun upNext(): Item? {
         val all =
             p.catalog
-                .filter { it.show == show }
+                .filter { it.seriesKey == show }
                 .sortedWith(compareBy({ it.season }, { it.episode }))
-        val last = all.find { it.id == p.text("episode" + show) }
+        val last = all.find { it.id == p.text("episode" + show, p.text("episode" + it.show)) }
         return if (last != null && !p.flag("done" + last.id)) last
         else
             last?.let { p.next(it) }

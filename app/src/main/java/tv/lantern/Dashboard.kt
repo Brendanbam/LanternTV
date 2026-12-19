@@ -1,5 +1,6 @@
 package tv.lantern
 
+
 import android.content.Intent
 import android.provider.CalendarContract
 import androidx.compose.foundation.*
@@ -48,12 +49,19 @@ fun Main.tune(channel: Item) {
 }
 
 fun Main.remind(name: String, network: String, start: Long, end: Long) {
-    val added = GameReminderManager.toggle(applicationContext, p, name, network, start)
-    if (added) {
-        requestNotificationsIfNeeded()
-        p.notice = "Reminder set for 5 min before $name"
-    } else {
-        p.notice = "Reminder removed for $name"
+    if (!GameReminderManager.isReminded(p, name, start) &&
+        !GameReminderManager.hasNotificationPermission(this)) {
+        requestReminderPermission { remind(name, network, start, end) }
+        return
+    }
+    val removing = GameReminderManager.isReminded(p, name, start)
+    p.notice = runCatching {
+        if (GameReminderManager.toggle(applicationContext, p, name, network, start))
+            "Reminder set for $name"
+        else "Reminder removed for $name"
+    }.getOrElse {
+        if (removing) "Couldn’t remove the reminder. Try again."
+        else "Reminder not set. Check game notifications in Android settings."
     }
 }
 
@@ -213,7 +221,7 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
         }
     }
     val hidden = p.flag("hideScores") || p.flag("spoilerFree")
-    val revealed = remember { mutableStateMapOf<String, Boolean>() }
+    val revealed = remember(hidden) { mutableStateMapOf<String, Boolean>() }
     var teamDetail by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
     teamDetail?.let { (lg, tName, tLogo) ->
         TeamDetailDialog(lg, tName, tLogo) { teamDetail = null }
@@ -296,12 +304,7 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(if (p.flag("spoilerFree")) "Spoiler-Free: ON" else "Spoiler-Free", p.flag("spoilerFree")) {
-                    p.save("spoilerFree", !p.flag("spoilerFree"))
-                }
-                Chip(if (p.flag("hideScores")) "Show scores" else "Hide scores") {
-                    p.save("hideScores", !p.flag("hideScores"))
-                }
+                Chip(if (hidden) "Show scores" else "Hide scores") { toggleScores() }
             }
         }
         if (matches.any { it.league != "Demo" })
@@ -596,4 +599,12 @@ fun Main.EventRow(label: String, entries: List<Airing>) {
             }
         }
     }
+}
+
+internal fun Main.scoresHidden() = p.flag("hideScores") || p.flag("spoilerFree")
+
+internal fun Main.toggleScores() {
+    val hide = !scoresHidden()
+    p.save("hideScores", hide)
+    p.save("spoilerFree", false)
 }

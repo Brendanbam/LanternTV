@@ -54,18 +54,21 @@ fun Main.refreshCatalog(kind: String, category: VodCategory? = selectedVodCatego
                 }
             if (provider !== api) return@launch
             val previous = p.catalog.filter { it.show.isNotBlank() == (kind == "series") }
+            if (category != null && selectedVodCategories[kind] == null)
+                actorLibrary = actorLibrary + (kind to previous)
+            if (category == null) actorLibrary = actorLibrary - kind
             val other = p.catalog.filterNot { it.show.isNotBlank() == (kind == "series") }
             val refreshed =
                 if (kind == "series") {
                     val loadedEpisodes =
-                        previous.filter { it.seriesId.isEmpty() }.groupBy { it.show }
-                    load.items.flatMap { loadedEpisodes[it.show] ?: listOf(it) }
+                        previous.filter { it.seriesId.isEmpty() }.groupBy { it.seriesKey }
+                    load.items.flatMap { loadedEpisodes[it.seriesKey] ?: listOf(it) }
                 } else load.items
             p.catalog =
                 other +
                     if (load.partial)
                         (refreshed + previous).distinctBy {
-                            if (kind == "series" && it.seriesId.isNotEmpty()) it.show else it.id
+                            if (kind == "series" && it.seriesId.isNotEmpty()) it.seriesKey else it.id
                         }
                     else refreshed
             selectedVodCategories =
@@ -125,9 +128,10 @@ fun Main.connect(
                     it.key == api.account.key && it.password == api.account.password
                 } == true
             val resumeView = restoreLogin || sameAccount
-            val prior = p.text("show")
+            val startPage = if (restoreLogin) preferredStart() else null
+            val prior = if (startPage == null) p.text("show") else ""
             val lastId = p.text("current")
-            val reopen = resumeView && p.flag("full")
+            val reopen = startPage == null && resumeView && p.flag("full")
             withContext(Dispatchers.IO) {
                 if (!sameAccount) {
                     GuideSync.activate(applicationContext, api.account, persist, restoreLogin)
@@ -138,6 +142,7 @@ fun Main.connect(
             p.checkpoint()
             p.release()
             provider = api
+            actorLibrary = emptyMap()
             sectionsLoading = emptySet()
             vodLoads = emptyMap()
             vodCategories = emptyMap()
@@ -159,7 +164,7 @@ fun Main.connect(
             p.status = ""
             p.current = channels.firstOrNull() ?: Demo.channels.first().copy(url = "")
             page =
-                if (resumeView)
+                if (startPage != null) startPage else if (resumeView)
                     p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
                         it in 0..SPORTS_PAGE
                     } ?: HOME_PAGE
@@ -240,6 +245,7 @@ fun Main.disconnect() {
             sectionsLoading = emptySet()
             p.release()
             provider = null
+            actorLibrary = emptyMap()
             programs = emptyMap()
             lastGuide = 0
             p.current = Demo.channels.first()
@@ -264,7 +270,7 @@ fun Main.disconnect() {
 
 fun Main.openSeries(m: Item) {
     fun display() {
-        show = m.show
+        show = m.seriesKey
         season = upNext()?.season ?: m.season
         p.save("show", show)
         p.save("season", season.toString())
@@ -278,9 +284,9 @@ fun Main.openSeries(m: Item) {
     loadingEpisodes = true
     lifecycleScope.launch {
         try {
-            val items = withContext(Dispatchers.IO) { api.episodes(m) }
+            val items = boundedRead(30000) { api.episodes(m) }
             if (provider === api) {
-                p.catalog = p.catalog.filterNot { it.show == m.show } + items
+                p.catalog = p.catalog.filterNot { it.seriesKey == m.seriesKey } + items
                 if (page == 2 && !full) display()
             }
         } catch (e: Exception) {

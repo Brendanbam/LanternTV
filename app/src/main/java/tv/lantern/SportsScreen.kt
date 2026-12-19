@@ -274,7 +274,7 @@ private fun Main.SportsLiveSection(
     var options by remember { mutableStateOf<Pair<Match, List<Item>>?>(null) }
     var teamPicker by remember { mutableStateOf<Match?>(null) }
     val hidden = p.flag("hideScores") || p.flag("spoilerFree")
-    val revealed = remember { mutableStateMapOf<String, Boolean>() }
+    val revealed = remember(hidden) { mutableStateMapOf<String, Boolean>() }
     var teamDetail by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
     teamDetail?.let { (lg, tName, tLogo) ->
         TeamDetailDialog(lg, tName, tLogo) { teamDetail = null }
@@ -322,8 +322,8 @@ private fun Main.SportsLiveSection(
                     }
                 }
                 .sortedWith(
-                    compareByDescending<Match> { it.live }
-                        .thenByDescending { m -> m.sides.any { p.flag("team:" + it.name) } }
+                    compareByDescending<Match> { m -> m.sides.any { p.flag("team:" + it.name) } }
+                            .thenByDescending { it.live }
                         .thenByDescending { !hidden && it.close }
                         .thenBy { it.state == "post" }
                         .thenBy { it.start }
@@ -458,7 +458,12 @@ private fun Main.SportsLiveSection(
                             }
 
                             val scoreKey = "${m.league}|${m.eventId}|${m.name}"
-                            val scoresHidden = hidden && revealed[scoreKey] != true
+                            if (m.state == "pre" && m.start > clock) {
+                            val minutes = (m.start - clock + 59999) / 60000
+                            T(if (minutes < 60) "Starts in $minutes min" else "Starts in ${minutes / 60}h ${minutes % 60}m",
+                                14, true, amberHighlight, lines = 1)
+                        }
+                        val scoresHidden = hidden && revealed[scoreKey] != true
                             if (m.sides.isEmpty()) T(m.name, 16, true, cream, lines = 2)
                             m.sides.take(2).forEach { s ->
                                 Row(
@@ -516,7 +521,7 @@ private fun Main.SportsLiveSection(
                                             shape = pill,
                                             selected = m.live,
                                             showIdleBorder = !m.live,
-                                            backgroundColor = if (m.live) activePillBg else glassLight,
+                                            backgroundColor = if (m.live) amber else glassLight,
                                             onClick = action,
                                         )
                                         .padding(vertical = 9.dp),
@@ -524,7 +529,7 @@ private fun Main.SportsLiveSection(
                                 ) {
                                     val isReminded = m.state == "pre" && GameReminderManager.isReminded(p, m.name, m.start)
                                     T(
-                                        if (m.live) if (exact.size == 1) "Watch Live" else "Find Channel"
+                                        if (m.live) if (exact.size == 1 || matched.size == 1) "Watch Live" else "Find Channel"
                                         else if (m.state == "pre") (if (isReminded) "✓ Reminded" else "Remind Me")
                                         else "Final",
                                         13,
@@ -582,8 +587,7 @@ fun Main.OpenSports(wide: Boolean) {
     var showStatsDialog by remember { mutableStateOf(false) }
     var showStandings by remember { mutableStateOf(false) }
     var selectedLeague by remember { mutableStateOf("All") }
-    val hidden = p.flag("hideScores")
-    val spoilerFree = p.flag("spoilerFree")
+    val hidden = scoresHidden()
     if (showStandings) {
         StandingsDialog(selectedLeague) { showStandings = false }
     }
@@ -621,10 +625,7 @@ fun Main.OpenSports(wide: Boolean) {
                     Spacer(Modifier.width(10.dp))
                     H {
                         Chip("Standings") { showStandings = true }
-                        Chip(if (spoilerFree) "Spoiler-Free: ON" else "Spoiler-Free", spoilerFree) {
-                            p.save("spoilerFree", !spoilerFree)
-                        }
-                        Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
+                    Chip(if (hidden) "Show scores" else "Hide scores") { toggleScores() }
                     }
                 }
             } else {
@@ -636,10 +637,7 @@ fun Main.OpenSports(wide: Boolean) {
                     }
                     H {
                         Chip("Standings") { showStandings = true }
-                        Chip(if (spoilerFree) "Spoiler-Free: ON" else "Spoiler-Free", spoilerFree) {
-                            p.save("spoilerFree", !spoilerFree)
-                        }
-                        Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
+                    Chip(if (hidden) "Show scores" else "Hide scores") { toggleScores() }
                     }
                 }
             }

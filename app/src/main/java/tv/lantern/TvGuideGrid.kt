@@ -44,8 +44,26 @@ fun Main.TvGuideGrid(
                     (q.isBlank() ||
                         scrubbedChannel(ch).title.contains(q, true) ||
                         ch.title.contains(q, true))
-            }.take(160)
+            }
         }
+    var upcoming by remember { mutableStateOf<Pair<Item, Program>?>(null) }
+    upcoming?.let { (channel, program) ->
+        val saved = GameReminderManager.isReminded(p, program.label, program.start)
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { upcoming = null },
+            title = { T(program.label, 22, true) },
+            text = { T("${scrubbedChannel(channel).title}  ·  ${timeFmt.format(Date(program.start))}") },
+            confirmButton = {
+                B(if (saved) "Remove reminder" else "Remind me", true) {
+                    remind(program.label, channel.title, program.start, program.stop)
+                    upcoming = null
+                    onClose()
+                }
+            },
+            dismissButton = { B("Cancel") { upcoming = null } },
+            containerColor = surfaceElevated,
+        )
+    }
 
     Dialog(
         onDismissRequest = onClose,
@@ -59,7 +77,7 @@ fun Main.TvGuideGrid(
         ) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(16.dp)) {
                 val compact = maxWidth < 640.dp
-                val channelColWidth = if (compact) 128.dp else 192.dp
+                val channelColWidth = 192.dp
                 Column(
                     Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -70,11 +88,11 @@ fun Main.TvGuideGrid(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            T("TV Guide Grid", 22, true, cream)
-                            T("Tap any channel or show to watch", 13, false, textSecondary)
+                            T("TV Guide", 21, true, cream, lines = 1)
+                            if (!compact) T("Select a live show to watch or a future show for a reminder", 13, false, textSecondary)
                         }
                         H {
-                            Chip("Favorites", favOnly) { favOnly = !favOnly }
+                            Chip(if (compact) "★" else "Favorites", favOnly) { favOnly = !favOnly }
                             Chip("Close") { onClose() }
                         }
                     }
@@ -86,7 +104,7 @@ fun Main.TvGuideGrid(
                         CinemaSearchBar(
                             value = q,
                             onValueChange = { q = it },
-                            placeholder = "Filter channels in guide",
+                            placeholder = if (compact) "Search" else "Filter channels in guide",
                             modifier = Modifier.weight(1f),
                         )
                         H {
@@ -95,8 +113,10 @@ fun Main.TvGuideGrid(
                             Chip("+4h", windowOffsetHours == 4) { windowOffsetHours = 4 }
                         }
                     }
-                    // Time slot header row
-                    Row(
+                    // Compact screens show times under titles instead of compressing a grid.
+                    if (compact) {
+                        T("Watch live or tap a future show for a reminder", 14, false, textSecondary)
+                    } else Row(
                         Modifier.fillMaxWidth().padding(bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -112,7 +132,7 @@ fun Main.TvGuideGrid(
                                         .padding(horizontal = 8.dp, vertical = 6.dp)
                                 ) {
                                     T(
-                                        if (windowOffsetHours == 0 && slot == 0) "NOW · ${timeFmt.format(Date(t))}"
+                                        if (!compact && windowOffsetHours == 0 && slot == 0) "NOW · ${timeFmt.format(Date(t))}"
                                         else timeFmt.format(Date(t)),
                                         12,
                                         windowOffsetHours == 0 && slot == 0,
@@ -145,8 +165,35 @@ fun Main.TvGuideGrid(
                                             .filter { it.stop > windowStart && it.start < windowEnd }
                                             .sortedBy { it.start }
                                     }
-                                Row(
-                                    Modifier.fillMaxWidth().height(64.dp),
+                                if (compact) {
+                                    Column(Modifier.fillMaxWidth().clip(round).background(surfaceElevated).padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                            .cinemaFocusable(shape = round, onClick = { onClose(); tune(ch) })
+                                            .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            T(chScrub.title, 16, true, cream, Modifier.weight(1f), lines = 2)
+                                            T("Watch live", 14, true, amberHighlight)
+                                        }
+                                        if (epgList.isEmpty()) T("Schedule unavailable", 14, false, textSecondary)
+                                        epgList.forEach { prog ->
+                                            val current = now in prog.start until prog.stop
+                                            Column(Modifier.fillMaxWidth()
+                                                .cinemaFocusable(shape = round,
+                                                    backgroundColor = if (current) amber.copy(alpha = 0.14f) else glassLight,
+                                                    onClick = {
+                                                        if (prog.start > System.currentTimeMillis()) upcoming = ch to prog
+                                                        else { onClose(); tune(ch) }
+                                                    })
+                                                .padding(10.dp)) {
+                                                T(prog.label, 16, true, lines = 2)
+                                                val span = "${timeFmt.format(Date(prog.start))} – ${timeFmt.format(Date(prog.stop))}"
+                                                T(if (current) "Now  ·  $span" else span, 14, false,
+                                                    if (current) amberHighlight else textSecondary, lines = 2)
+                                            }
+                                        }
+                                    }
+                                } else Row(
+                                    Modifier.fillMaxWidth().height(76.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(
@@ -232,8 +279,8 @@ fun Main.TvGuideGrid(
                                                                     if (isNow) amber.copy(alpha = 0.16f)
                                                                     else surfaceElevated,
                                                                 onClick = {
-                                                                    onClose()
-                                                                    tune(ch)
+                                    if (prog.start > System.currentTimeMillis()) upcoming = ch to prog
+                                    else { onClose(); tune(ch) }
                                                                 },
                                                             )
                                                             .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -241,14 +288,14 @@ fun Main.TvGuideGrid(
                                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                             T(
                                                                 prog.label,
-                                                                12,
+                                        15,
                                                                 true,
                                                                 if (isNow) cream else textSecondary,
                                                                 lines = 1,
                                                             )
                                                             T(
                                                                 "${timeFmt.format(Date(prog.start))} – ${timeFmt.format(Date(prog.stop))}",
-                                                                10,
+                                        13,
                                                                 false,
                                                                 if (isNow) amberHighlight else textMuted,
                                                                 lines = 1,

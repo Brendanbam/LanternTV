@@ -1,6 +1,7 @@
 package tv.lantern
 
 import android.graphics.*
+import androidx.activity.compose.setContent
 import android.os.Looper
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -37,6 +38,16 @@ abstract class Capture {
             p.save("largeMenus", true)
             idle(100)
         }
+        p.save("dadMode", true) // Legacy preference must not hide navigation.
+        p.save("spoilerFree", true)
+        p.save("hideScores", true)
+        assertTrue(a.scoresHidden())
+        a.toggleScores()
+        assertFalse(a.scoresHidden())
+        p.save("startup", "Movies")
+        assertEquals(1, a.preferredStart())
+        p.save("startup", "Last screen")
+        assertNull(a.preferredStart())
         val unique = mutableSetOf<Int>()
         listOf(
                 HOME_PAGE to "Home",
@@ -48,8 +59,10 @@ abstract class Capture {
                 3 to "Settings",
             )
             .forEach { (page, name) ->
+                if (page == 2) a.show = ""
                 a.go(page)
                 idle()
+                assertEquals(page, a.page)
                 val v = a.window.decorView
                 val bitmap = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
                 v.draw(Canvas(bitmap))
@@ -60,6 +73,26 @@ abstract class Capture {
                 bitmap.recycle()
             }
         assertEquals(7, unique.size)
+        if (prefix == "Tablet" || prefix == "Phone") {
+            fun snapshot(name: String) {
+                idle(450)
+                val v = a.window.decorView
+                val bm = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+                v.draw(Canvas(bm))
+                File(dir, "$prefix-$name.png").outputStream().use { bm.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bm.recycle()
+            }
+            a.go(1)
+            a.detail = p.catalog.first()
+            snapshot("MovieDetails")
+            a.go(2)
+            a.openSeries(p.catalog.first { it.show.isNotBlank() })
+            snapshot("Episodes")
+            a.watch(p.catalog.first(), 0)
+            snapshot("Player")
+            a.go(3)
+            idle()
+        }
         if (prefix == "Large") {
             p.save("size", "Extra large")
             a.watch(p.catalog.first(), 0)
@@ -134,6 +167,44 @@ abstract class Capture {
         assertNull(p.player)
         assertTrue(p.failed)
         assertEquals(24700L, p.position)
+        if (prefix == "Tablet" || prefix == "Phone") {
+            a.go(3)
+            val start = a.clock - a.clock % 1800000L
+            a.programs = a.channels.associate { channel ->
+                channel.channel to listOf(
+                    Program(start, start + 3600000L, channel.now),
+                    Program(start + 3600000L, start + 7200000L, channel.next),
+                )
+            }
+            a.setContent { a.TvGuideGrid(a.channels) {} }
+            idle(450)
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            assertTrue(dialog.isShowing)
+            val root = requireNotNull(dialog.window).decorView
+            val frame = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(frame))
+            File(dir, "$prefix-Guide.png").outputStream().use { frame.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            frame.recycle()
+
+            // Only one movie has been opened. Other results come from credits and provider data.
+            val first = Item("The Color of Money (MULTI) (1986)", "one", 0)
+            p.catalog = listOf(first, Item("Top Gun (1986)", "two", 0),
+                Item("Mission: Impossible (1996)", "three", 0, castNames = listOf("Tom Cruise")),
+                Item("Another movie", "four", 0))
+            a.vodDetailsCache[first.id] = VodDetails(cast = listOf("Tom Cruise"))
+            a.creditCache["tom cruise|false"] = Credits(setOf(Credit("topgun", 1986, false)))
+            a.searchInitialQuery = "Tom Cruise"
+            a.setContent { a.Finder {} }
+            idle(350)
+            repeat(12) { Thread.sleep(40); idle(100) }
+            val finder = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            assertTrue(finder.isShowing)
+            val results = requireNotNull(finder.window).decorView
+            val image = Bitmap.createBitmap(results.width, results.height, Bitmap.Config.ARGB_8888)
+            results.draw(Canvas(image))
+            File(dir, "$prefix-Actor.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            image.recycle()
+        }
         ctrl.pause().stop().destroy()
     }
 }
@@ -142,6 +213,17 @@ abstract class Capture {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-mdpi")
 class TabletTest : Capture() {
+    @Test
+    fun recommendationsUseGenresAndExcludeWatchedTitles() {
+        val seen = Item("One", "one", 0, genre = "Drama, Action")
+        val match = Item("Two", "two", 0, genre = "action")
+        val news = Item("Three", "three", 0, genre = "Action", live = true)
+        val other = Item("Four", "four", 0, genre = "Comedy")
+        val library = listOf(seen, match, news, other)
+        assertTrue(moreLikeThese(library, emptyList()).isEmpty())
+        assertEquals(listOf(match), moreLikeThese(library, listOf(seen)))
+    }
+
     @Test
     fun landscape() {
         runTablet("Tablet")

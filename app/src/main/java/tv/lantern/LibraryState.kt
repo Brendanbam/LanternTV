@@ -7,7 +7,13 @@ const val HOME_PAGE = 4
 const val LIST_PAGE = 5
 const val SPORTS_PAGE = 6
 
-private fun bookKey(m: Item) = if (m.show.isBlank()) m.id else "series:" + m.show
+private fun bookKey(m: Item) = if (m.show.isBlank()) m.id else "series:" + m.seriesKey
+
+private fun JSONObject.savedKey(): String {
+    val parent = optString("seriesId")
+    return if (parent.isBlank()) optString("key")
+    else "series:xtream:${optString("version").substringBefore(':')}:$parent"
+}
 
 /** Stream URLs for saved provider items are built only in memory. */
 class LibraryState(private val playback: Playback) {
@@ -21,21 +27,21 @@ class LibraryState(private val playback: Playback) {
             .getOrDefault(emptyList())
 
     fun saved(item: Item, account: Account?) =
-        records("myList", account).any { it.optString("key") == bookKey(item) }
+        records("myList", account).any { it.savedKey() == bookKey(item) }
 
     fun toggle(item: Item, account: Account?) {
         val list = records("myList", account)
         val key = bookKey(item)
         val next =
-            if (list.any { it.optString("key") == key })
-                list.filterNot { it.optString("key") == key }
+            if (list.any { it.savedKey() == key })
+                list.filterNot { it.savedKey() == key }
             else listOf(snapshot(item, account)) + list
         playback.save(storage("myList", account), JSONArray(next.take(120)).toString())
     }
 
     fun started(item: Item, account: Account?) {
         if (item.live || item.url.isBlank()) return
-        val list = records("recentVod", account).filterNot { it.optString("key") == bookKey(item) }
+        val list = records("recentVod", account).filterNot { it.savedKey() == bookKey(item) }
         playback.save(
             storage("recentVod", account),
             JSONArray((listOf(snapshot(item, account)) + list).take(30)).toString(),
@@ -108,10 +114,10 @@ class LibraryState(private val playback: Playback) {
             catalog
                 .asSequence()
                 .filter { it.show.isNotBlank() }
-                .distinctBy(Item::show)
+                .distinctBy(Item::seriesKey)
                 .associateBy(::bookKey)
         return records("myList", account).mapNotNull {
-            byShow[it.optString("key")] ?: runCatching { resolve(it, byId, account) }.getOrNull()
+            byShow[it.savedKey()] ?: runCatching { resolve(it, byId, account) }.getOrNull()
         }
     }
 

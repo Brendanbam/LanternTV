@@ -97,7 +97,7 @@ fun searchLibrary(
                     it.show.isBlank() == (kind == "Movies") &&
                         matches(if (it.show.isBlank()) it.displayTitle else it.displayShow)
                 }
-                .distinctBy { it.show.ifBlank { it.id } }
+                .distinctBy { it.seriesKey.ifBlank { it.id } }
                 .take(50)
                 .map { Hit(it) }
     }
@@ -108,14 +108,35 @@ fun searchLibrary(
 fun Main.Finder(close: () -> Unit) {
     var query by remember { mutableStateOf(searchInitialQuery) }
     var scope by remember { mutableStateOf("All") }
+    var actor by remember { mutableStateOf(searchInitialQuery) }
+    var retry by remember { mutableIntStateOf(0) }
+    val actorMode = actor.isNotBlank() && query == actor
+    val apiKey = p.text("tmdbApiKey")
+    val credits by key(actor, retry, apiKey) {
+        produceState<Credits?>(null) {
+            if (actorMode) {
+                val person = actor
+                val cacheKey = person.trim().lowercase() + "|" + apiKey.isNotBlank()
+                val results = creditCache[cacheKey] ?: withContext(Dispatchers.IO) { lookupCredits(person, apiKey) }
+                if (!results.incomplete && results.titles.isNotEmpty()) creditCache[cacheKey] = results
+                value = results
+            }
+        }
+    }
+    val prior = actorLibrary
+    val cached = vodDetailsCache.toMap()
+    fun changeQuery(value: String) {
+        actor = ""
+        query = value
+    }
     DisposableEffect(Unit) { onDispose { searchInitialQuery = "" } }
     val list = channels
     val guide = programs
     val catalog = p.catalog
     val now = clock
     val matchingGames =
-        remember(query, scope, liveMatches) {
-            if (query.isBlank() || (scope != "All" && scope != "Sports")) emptyList()
+        remember(query, scope, liveMatches, actorMode) {
+            if (actorMode || query.isBlank() || (scope != "All" && scope != "Sports")) emptyList()
             else
                 liveMatches.filter { m ->
                     m.name.contains(query, true) ||
@@ -125,30 +146,18 @@ fun Main.Finder(close: () -> Unit) {
         }
     val hits by
         key(query, scope) {
-            produceState<List<Hit>?>(null, list, guide, catalog, now / 60000) {
+            produceState<List<Hit>?>(null, list, guide, catalog, now / 60000, credits, actorMode, prior, cached) {
                 if (query.isNotBlank()) {
-                    delay(200)
+                    if (!actorMode) delay(200)
                     value =
                         withContext(Dispatchers.Default) {
                             if (scope == "Sports") emptyList()
                             else {
-                                val base = searchLibrary(query, list, guide, catalog, now, scope)
-                                val extra =
-                                    if (scope == "All" || scope == "Movies" || scope == "TV Shows") {
-                                        val detailsSnapshot = vodDetailsCache.toMap()
-                                        catalog
-                                            .filter { item ->
-                                                (scope != "Movies" || item.show.isBlank()) &&
-                                                    (scope != "TV Shows" || item.show.isNotBlank()) &&
-                                                    detailsSnapshot[item.id]?.let { d ->
-                                                        d.director.contains(query, true) ||
-                                                            d.genre.contains(query, true) ||
-                                                            d.cast.any { it.contains(query, true) }
-                                                    } == true
-                                            }
-                                            .take(15)
-                                            .map { Hit(it, null) }
-                                    } else emptyList()
+                                val base = if (actorMode) emptyList() else searchLibrary(query, list, guide, catalog, now, scope)
+                                val extra = if (scope == "All" || scope == "Movies" || scope == "TV Shows") {
+                                    val library = if (actorMode && prior.isNotEmpty()) catalog + prior.values.flatten() else catalog
+                                    castMatches(query, library, cached, credits?.titles.orEmpty(), scope, actorMode).map { Hit(it) }
+                                } else emptyList()
                                 (base + extra).distinctBy { it.item.id to it.program?.start }
                             }
                         }
@@ -164,7 +173,7 @@ fun Main.Finder(close: () -> Unit) {
                 .background(obsidian.copy(alpha = 0.88f))
                 .systemBarsPadding()
                 .imePadding()
-                .padding(24.dp),
+                .padding(if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600) 8.dp else 24.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             GlassCard(
@@ -180,23 +189,41 @@ fun Main.Finder(close: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
                         CinemaSearchBar(
                             value = query,
-                            onValueChange = { query = it },
+                            onValueChange = ::changeQuery,
                             placeholder = "Search movies, shows, actors, channels, or teams…",
                             modifier = Modifier.weight(1f),
                         )
-                        Chip("🎤 Voice") { launchVoiceSearch { spoken -> query = spoken } }
+                        Chip(if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600) "Voice" else "🎤 Voice") { launchVoiceSearch { spoken -> changeQuery(spoken) } }
                         Chip("Close") { close() }
                     }
                     H {
-                        listOf("All", "Channels", "Sports", "Programs", "Movies", "TV Shows").forEach { f ->
+                        val filters = if (actorMode) listOf("All", "Movies", "TV Shows")
+                        else listOf("All", "Channels", "Sports", "Programs", "Movies", "TV Shows")
+                        if (!actorMode && query.trim().length in 2..100 && !query.contains("://")) {
+                            Chip("Find actor") { scope = "All"; actor = query }
+                        }
+                        filters.forEach { f ->
                             Chip(f, scope == f) { scope = f }
+                        }
+                    }
+                    if (actorMode) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
+                            T(when {
+                                credits == null || hits == null -> "Looking up credits…"
+                                credits?.incomplete == true -> "Some credits couldn’t load. Showing available matches."
+                                else -> "In your loaded library · ${hits?.size ?: 0} matches"
+                            }, 15, false, textSecondary, Modifier.weight(1f))
+                            if (credits?.incomplete == true) Chip("Retry") { retry++ }
+                            Chip("Exit actor search") { actor = ""; scope = "All" }
                         }
                     }
                     if (query.isBlank())
                         T("Search your guide, live games, actors, and loaded movie and TV categories.", 16, false, textSecondary)
                     else if (hits == null && matchingGames.isEmpty()) Skeleton()
                     else if (hits.isNullOrEmpty() && matchingGames.isEmpty())
-                        T("No matches. Try fewer words or load another category.", 16, false, textSecondary)
+                        if (actorMode && credits == null) Skeleton()
+                        else T(if (actorMode) "No matching credits in the loaded categories. Try another category."
+                            else "No matches. Try fewer words or load another category.", 16, false, textSecondary)
                     else
                         key(query, scope) {
                             LazyColumn(

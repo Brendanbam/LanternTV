@@ -13,6 +13,53 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class StartupTest {
     @Test
+    fun timedOutWorkerIsInterrupted() {
+        val stopped = CountDownLatch(1)
+        val failure = runCatching {
+            runBlocking {
+                boundedRead(500) {
+                    try {
+                        Thread.sleep(10000)
+                    } finally {
+                        stopped.countDown()
+                    }
+                }
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is java.net.SocketTimeoutException)
+        assertTrue(stopped.await(2, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun sameTitleShowsAndNetworkPollingStayIndependent() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val playback = Playback(ctx, scope)
+        val tv = Television(playback)
+        try {
+            val first = Item("Pilot", "", 0, show = "Same", parentSeriesId = "1", version = "acct:episode:7", episode = 1)
+            val other = first.copy(parentSeriesId = "2", version = "acct:episode:8")
+            val next = first.copy(episode = 2, version = "acct:episode:9")
+            playback.catalog = listOf(first, other, next)
+            assertEquals(next, playback.next(first))
+            assertNull(playback.next(other))
+            assertEquals(first.seriesKey, first.copy(seriesId = "1", parentSeriesId = "", version = "acct:series:1").seriesKey)
+            for (protocol in CastProtocol.values()) {
+                val receiver = NetworkReceiver("id", "Living room", protocol, "", "")
+                tv.activeNetworkReceiver = receiver
+                playback.destination = receiver.name
+                repeat(8) { tv.poll() }
+                assertSame(receiver, tv.activeNetworkReceiver)
+                assertEquals(receiver.name, playback.destination)
+            }
+        } finally {
+            playback.destination = ""
+            tv.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun timeoutDoesNotWaitForBlockedSocket() {
         val gate = CountDownLatch(1)
         try {
@@ -23,6 +70,42 @@ class StartupTest {
             assertEquals("ready", runBlocking { boundedRead(2000) { "ready" } })
         } finally {
             gate.countDown()
+        }
+    }
+
+    @Test
+    fun notificationWaitsForChannelsAndDeniedAlarmsStayUnset() {
+        val ctrl = org.robolectric.Robolectric.buildActivity(Main::class.java).setup()
+        val a = ctrl.get()
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        try {
+            repeat(80) {
+                if (!a.initialized) {
+                    Thread.sleep(15)
+                    looper.idleFor(50, TimeUnit.MILLISECONDS)
+                }
+            }
+            assertTrue(a.initialized)
+            val channels = a.channels
+            a.channels = emptyList()
+            a.sectionsLoading = setOf("live")
+            a.pendingReminder = "Game" to channels.first().title
+            looper.idleFor(500, TimeUnit.MILLISECONDS)
+            assertNotNull(a.pendingReminder)
+            a.channels = channels
+            a.sectionsLoading = emptySet()
+            looper.idleFor(500, TimeUnit.MILLISECONDS)
+            assertNull(a.pendingReminder)
+            assertEquals(0, a.page)
+            assertTrue(a.full)
+            val app = org.robolectric.RuntimeEnvironment.getApplication()
+            org.robolectric.Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+            val start = System.currentTimeMillis() + 600000
+            val failed = runCatching { GameReminderManager.toggle(app, a.p, "Game", "TV", start) }
+            assertTrue(failed.isFailure)
+            assertFalse(GameReminderManager.isReminded(a.p, "Game", start))
+        } finally {
+            ctrl.pause().stop().destroy()
         }
     }
 

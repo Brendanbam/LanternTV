@@ -110,10 +110,14 @@ class Rejected : Exception()
 class ProviderHttp(val status: Int) : java.io.IOException()
 
 private fun request(address: String): String {
+    val handle = currentRead.get()
+    handle?.checkActive()
     val action = address.substringAfter("&action=", "").substringBefore('&')
     val onDemandListing = action == "get_vod_streams" || action == "get_series"
     val conn = URL(address).openConnection() as HttpURLConnection
     try {
+        handle?.connection = conn
+        handle?.checkActive()
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 10000
         conn.readTimeout = if (onDemandListing) 65000 else 25000
@@ -124,6 +128,7 @@ private fun request(address: String): String {
             val buf = CharArray(16384)
             buildString {
                 while (true) {
+                    handle?.checkActive()
                     val n = reader.read(buf)
                     if (n < 0) break
                     require(length + n <= 48 * 1024 * 1024)
@@ -132,6 +137,7 @@ private fun request(address: String): String {
             }
         }
     } finally {
+        handle?.connection = null
         conn.disconnect()
     }
 }
@@ -219,6 +225,7 @@ class Xtream(
     }
 
     private fun array(action: String): JSONArray {
+        currentRead.get()?.checkActive()
         val response = JSONTokener(fetch(account.api(action)).removePrefix("\uFEFF")).nextValue()
         if (response is JSONArray) return response
         if (response is JSONObject) {
@@ -269,73 +276,13 @@ class Xtream(
 
         val available = eligible.map { VodCategory(it.key, it.value) }
         val englishCatalog = !live && available.any { isEnglishVodGroup(it.name) }
-        val entries = mutableListOf<Pair<JSONObject, String?>>()
-        var partial = false
-        var failure: Exception? = null
-        var hadResponse = false
-
-        fun fetchBulk() {
-            try {
-                array(action).objects().forEach { entries.add(it to null) }
-                hadResponse = true
-                partial = false
-            } catch (error: Exception) {
-                failure = error
-            }
-        }
-
-        fun fetchCategories() {
-            val start = System.nanoTime()
-            var succeeded = 0
-            val limit = if (live) 80 else if (englishCatalog) 2 else 8
-            for ((id, name) in eligible.take(limit)) {
-                if (succeeded > 0 && System.nanoTime() - start >= 25_000_000_000L) break
-                if (System.nanoTime() - start >= 75_000_000_000L) break
-                try {
-                    array("$action&category_id=$id").objects().forEach { entries.add(it to name) }
-                    hadResponse = true
-                    succeeded++
-                } catch (error: Exception) {
-                    failure = error
-                }
-            }
-            partial = succeeded < eligible.size
-        }
-
-        if (category != null) {
-            require(!live && category in available)
-            try {
-                array("$action&category_id=${category.id}").objects().forEach {
-                    entries.add(it to category.name)
-                }
-                hadResponse = true
-            } catch (error: Exception) {
-                failure = error
-            }
-        } else if ((categoryFirst || englishCatalog) && eligible.isNotEmpty()) {
-            fetchCategories()
-            if (entries.isEmpty() && !englishCatalog) fetchBulk()
-        } else {
-            fetchBulk()
-            if (live && entries.isEmpty() && failure is java.io.IOException) {
-                val http = failure as? ProviderHttp
-                if (http == null || http.status >= 500 || http.status == 429) {
-                    Thread.sleep(1000)
-                    fetchBulk()
-                }
-            }
-            if (entries.isEmpty() && eligible.isNotEmpty() && failure !is Rejected) {
-                if (live && failure != null) Thread.sleep(2000)
-                fetchCategories()
-            }
-        }
-        if (entries.isEmpty() && (!hadResponse || partial))
-            failure?.let { throw CatalogRequestException(available, it) }
         var hidden = 0
-        val items =
-            entries
-                .asSequence()
-                .mapNotNull { (j, requestedGroup) ->
+        // Keep parsed titles only. Each category's JSON can be freed before the next request.
+        val items = linkedMapOf<String, Item>()
+        fun consume(rows: JSONArray, requestedGroup: String?) {
+            rows.objects()
+                .mapNotNull { j ->
+                    currentRead.get()?.checkActive()
                     val id = j.field(if (series) "series_id" else "stream_id")
                     val title = j.field("name").ifBlank { j.field("title") }
                     if (!id.numeric() || title.isBlank() || title.contains("://"))
@@ -379,6 +326,7 @@ class Xtream(
                         live,
                         guideId,
                         genre = j.field("genre").ifBlank { group },
+                        castNames = catalogCast(j),
                         englishVod = english,
                         artworkUrl =
                             if (series)
@@ -397,9 +345,69 @@ class Xtream(
                         rating = j.field("rating"),
                     )
                 }
-                .distinctBy { it.id }
-                .toList()
-        return CatalogLoad(items, hidden, partial, available)
+                .forEach { items.putIfAbsent(it.id, it) }
+        }
+        var partial = false
+        var failure: Exception? = null
+        var hadResponse = false
+
+        fun fetchBulk() {
+            try {
+                consume(array(action), null)
+                hadResponse = true
+                partial = false
+            } catch (error: Exception) {
+                failure = error
+            }
+        }
+
+        fun fetchCategories() {
+            val start = System.nanoTime()
+            var succeeded = 0
+            for ((id, name) in eligible) {
+                currentRead.get()?.checkActive()
+                // Preserve partial results on slow servers without a category count cutoff.
+                val elapsed = System.nanoTime() - start
+                if (items.isNotEmpty() && elapsed > (if (live) 40_000_000_000L else 85_000_000_000L)) break
+                try {
+                    consume(array("$action&category_id=$id"), name)
+                    hadResponse = true
+                    succeeded++
+                } catch (error: Exception) {
+                    failure = error
+                }
+            }
+            partial = succeeded < eligible.size
+        }
+
+        if (category != null) {
+            require(!live && category in available)
+            try {
+                consume(array("$action&category_id=${category.id}"), category.name)
+                hadResponse = true
+            } catch (error: Exception) {
+                failure = error
+            }
+        } else if ((categoryFirst || englishCatalog) && eligible.isNotEmpty()) {
+            fetchCategories()
+            if (items.isEmpty() && failure !is Rejected) fetchBulk()
+        } else {
+            fetchBulk()
+            if (live && items.isEmpty() && failure is java.io.IOException) {
+                val http = failure as? ProviderHttp
+                if (http == null || http.status >= 500 || http.status == 429) {
+                    Thread.sleep(1000)
+                    fetchBulk()
+                }
+            }
+            if (items.isEmpty() && eligible.isNotEmpty() && failure !is Rejected) {
+                if (live && failure != null) Thread.sleep(2000)
+                fetchCategories()
+            }
+        }
+        if (items.isEmpty() && (!hadResponse || partial))
+            failure?.let { throw CatalogRequestException(available, it) }
+        return CatalogLoad(items.values.toList(), hidden, partial, available)
     }
 
     fun episodes(m: Item): List<Item> {
@@ -484,13 +492,10 @@ fun parseVodDetails(info: JSONObject?): VodDetails? {
             .ifBlank { info.optString("description") }
             .ifBlank { info.optString("overview") }
             .trim()
-    val rawCast = info.optString("cast").ifBlank { info.optString("actors") }
-    val cast =
-        rawCast.split(",")
-            .map { it.trim() }
-            .filter { it.isNotBlank() && it.length > 1 }
-            .distinct()
-            .take(12)
+    val cast = catalogCast(info)
+    val trailer = listOf("youtube_trailer", "trailer_url", "trailer", "trailerUrl")
+        .asSequence().map { info.field(it).trim() }
+        .firstOrNull { trailerSource(it) != null }
     val director = info.optString("director").trim()
     val genre = info.optString("genre").trim()
     val duration = info.optString("duration").trim()
@@ -509,7 +514,7 @@ fun parseVodDetails(info: JSONObject?): VodDetails? {
             ?: info.optString("backdrop_path").trim().takeIf { isWebAddress(it) }
             ?: info.optString("backdrop").trim().takeIf { isWebAddress(it) }
 
-    if (plot.isEmpty() && cast.isEmpty() && director.isEmpty() && backdropUrl == null) return null
+    if (plot.isEmpty() && cast.isEmpty() && director.isEmpty() && backdropUrl == null && trailer == null) return null
     return VodDetails(
         plot = plot,
         cast = cast,
@@ -519,5 +524,6 @@ fun parseVodDetails(info: JSONObject?): VodDetails? {
         releaseDate = releaseDate,
         rating = rating,
         backdropUrl = backdropUrl,
+        trailerUrl = trailer,
     )
 }

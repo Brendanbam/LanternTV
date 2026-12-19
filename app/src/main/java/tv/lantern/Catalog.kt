@@ -50,7 +50,15 @@ data class Item(
     val year: String = "",
     val duration: String = "",
     val rating: String = "",
+    val castNames: List<String> = emptyList(),
 ) {
+    // Provider series and their episodes share an account-scoped identity.
+    val seriesKey: String
+        get() {
+            val parent = seriesId.ifBlank { parentSeriesId }
+            return if (parent.isBlank()) show else "xtream:${version.substringBefore(':')}:$parent"
+        }
+
     val releaseYear
         get() =
             year.take(4).toIntOrNull()
@@ -115,6 +123,7 @@ class FileCatalog(private val file: File) : Catalog {
                         url,
                         if (show.isEmpty()) R.drawable.ridge else R.drawable.harbor,
                         genre = j.optString("genre"),
+                        castNames = catalogCast(j),
                         show = show,
                         season = j.optInt("season"),
                         episode = j.optInt("episode"),
