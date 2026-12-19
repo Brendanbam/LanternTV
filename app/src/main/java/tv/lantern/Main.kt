@@ -419,6 +419,15 @@ class Main : ComponentActivity() {
         }
     }
 
+    fun preferredStart(): Int? = when (p.text("startup")) {
+        "Home" -> HOME_PAGE
+        "Live TV" -> 0
+        "Sports" -> SPORTS_PAGE
+        "Movies" -> 1
+        "TV Shows" -> 2
+        else -> null
+    }
+
     fun restore(demo: Boolean = false) {
         lifecycleScope.launch {
             val (live, vod) =
@@ -443,15 +452,15 @@ class Main : ComponentActivity() {
             val m = (channels + p.catalog).find { it.id == p.text("current") } ?: channels.first()
             page =
                 if (demo) HOME_PAGE
-                else
+                else preferredStart() ?:
                     p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
                         it in 0..SPORTS_PAGE
                     } ?: HOME_PAGE
             show =
-                if (vod == null) p.text("show", "Harbor Patrol")
+                if (preferredStart() != null) "" else if (vod == null) p.text("show", "Harbor Patrol")
                 else p.text("show").takeIf { s -> vod.any { it.show == s } } ?: ""
             season = p.text("season", "2").toIntOrNull() ?: 2
-            full = !demo && !m.live && p.flag("full")
+            full = !demo && preferredStart() == null && !m.live && p.flag("full")
             initialized = true
             if (page == 0 && !full) liveChannel() else if (full) p.start(m) else p.current = m
             if (p.text("guideUri").isNotBlank()) {

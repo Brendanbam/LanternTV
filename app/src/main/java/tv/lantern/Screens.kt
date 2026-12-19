@@ -109,8 +109,7 @@ private fun Main.BottomNavigation() {
 }
 
 @Composable
-private fun Main.TopGlassNavBar(
-    savedCount: Int,
+private fun Main.TopNavigationBar(
     onSearch: () -> Unit,
 ) {
     Row(
@@ -241,7 +240,7 @@ fun Main.Lantern() {
                 }
                 val savedScreens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 val wide = maxWidth >= 880.dp && maxWidth > maxHeight
-            val useTopPill = maxWidth >= 900.dp && maxWidth > maxHeight && fontScale <= 1.32f
+            val useTopPill = maxWidth >= 900.dp && maxHeight >= 500.dp && maxWidth > maxHeight && fontScale <= 1.32f
                 val stacked = !useTopPill
                 if (searchOpen) Finder { searchOpen = false }
                 if (multiViewOpen) MultiViewOverlay { multiViewOpen = false }
@@ -264,10 +263,6 @@ fun Main.Lantern() {
                     }
                 }
 
-                val savedCount =
-                    remember(p.catalog, provider?.account, p.revision) {
-                        libraryState.bookmarks(p.catalog, provider?.account).size
-                    }
                 val hasActiveSeries =
                     remember(p.catalog, show) {
                         show != "" && p.catalog.any { it.seriesKey == show && it.seriesId.isEmpty() }
@@ -293,7 +288,7 @@ fun Main.Lantern() {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     LanternIcon()
-                                    T("Lantern TV", 19, true)
+                                    if (LocalConfiguration.current.screenWidthDp >= 400 && fontScale <= 1.15f) T("Lantern TV", 18, true, lines = 1)
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -435,8 +430,7 @@ fun Main.Lantern() {
                                     )
                                 )
                         ) {
-                            TopGlassNavBar(
-                                savedCount = savedCount,
+                            TopNavigationBar(
                                 onSearch = { searchOpen = true },
                             )
                         }
@@ -906,11 +900,11 @@ fun Main.Live(wide: Boolean) {
                                     .cinemaFocusable(
                                         shape = round,
                                         selected = active,
-                                        backgroundColor = if (active) Color(0x1CFFFFFF) else glassLight,
+                                        backgroundColor = if (active) amber.copy(alpha = 0.16f) else Color.Transparent,
                                         onClick = { if (!active) p.start(m) },
                                     )
                                     .then(
-                                        if (active) Modifier.border(1.dp, Color(0x40FFFFFF), round)
+                                        if (active) Modifier.border(1.dp, amber, round)
                                         else Modifier
                                     )
                                     .padding(10.dp),
@@ -948,7 +942,7 @@ fun Main.Live(wide: Boolean) {
                                     }
                                 }
                                 Box(
-                                    Modifier.size(38.dp)
+                                    Modifier.size(48.dp).semantics { contentDescription = if (star) "Remove favorite" else "Add favorite" }
                                         .cinemaFocusable(shape = CircleShape, onClick = { p.save("star" + m.id, !star) })
                                         .background(Color.Transparent, CircleShape),
                                     contentAlignment = Alignment.Center,
@@ -1317,7 +1311,9 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         }
     val selected = detail
     val columns = if (wide && LocalConfiguration.current.screenWidthDp >= 1160) 6 else if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
-    val scroll = rememberLazyListState()
+    val browseScroll = rememberLazyListState()
+    val detailScroll = rememberLazyListState()
+    val scroll = if (selected == null) browseScroll else detailScroll
     var lastFilter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     LaunchedEffect(series, activeCategory, q, sort, genre) {
         val filter = "$series|$activeCategory|$q|$sort|$genre"
@@ -1369,11 +1365,13 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         }
         else {
             if (q.isBlank() && genre == "All" && activeCategory == null && visible.isNotEmpty()) {
-                val featured = remember(visible, series, p.revision) {
-                    visible.firstOrNull { it.id == p.text("movie") && p.progress(it) > 0 }
-                        ?: visible.first()
+                item {
+                    val featured = remember(visible, series, p.revision) {
+                        val last = p.text("movie")
+                        visible.firstOrNull { it.id == last && p.progress(it) > 0 } ?: visible.first()
+                    }
+                    Hero(featured, previewSeries = series)
                 }
-                item { Hero(featured, previewSeries = series) }
             }
             stickyHeader {
                 Column(
@@ -1732,11 +1730,11 @@ fun Main.Settings(wide: Boolean) {
             Setting("Caption size", p.text("size", "Large")) { sheet = "Caption size" }
         }
     }
-    var section by remember { mutableStateOf("Appearance") }
+    var section by remember { mutableStateOf("General") }
     var unlocked by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
-    BackHandler(section != "Appearance" && sheet == "") {
-        section = "Appearance"
+    BackHandler(section != "General" && sheet == "") {
+        section = "General"
         unlocked = false
         pin = ""
     }
@@ -1744,7 +1742,7 @@ fun Main.Settings(wide: Boolean) {
     fun menu(mod: Modifier) {
         val sections =
             listOf(
-                "Appearance" to "home",
+                "General" to "home",
             "Accessibility" to "captions",
             "Watch on TV" to "cast",
                 "Playback" to "movies",
@@ -1783,50 +1781,24 @@ fun Main.Settings(wide: Boolean) {
     fun body(mod: Modifier) {
         Column(mod.verticalScroll(rememberScrollState()), verticalArrangement = gap) {
             when (section) {
-                "Appearance" -> {
+                "General" -> {
                     val cleanOn = p.flag("cleanTitles", true)
                     val ambientOn = p.flag("ambientGlow", true)
-                    val largeOn = p.flag("largeMenus", false)
-                Panel("Appearance", Modifier.fillMaxWidth()) {
-                        Setting("Clean up channel & movie titles", checked = cleanOn) {
-                            p.save("cleanTitles", !cleanOn)
-                        }
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .padding(vertical = 8.dp)
-                                .clip(round)
-                                .background(obsidian.copy(alpha = 0.65f))
-                                .border(1.dp, glassBorder, round)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            val espn = scrubTitle("4K| ESPN UHD", cleanOn)
-                            val munich = scrubTitle("Munich (2005) STEVEN SPIELBERG", cleanOn)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                T("4K| ESPN UHD", 13, false, textMuted, lines = 1)
-                                T("→", 13, true, amber, lines = 1)
-                                T(espn.title, 14, true, cream, lines = 1)
-                                espn.badges.forEach { MicroBadge(it, accent = true) }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                T("Munich (2005) STEVEN SPIELBERG", 13, false, textMuted, lines = 1)
-                                T("→", 13, true, amber, lines = 1)
-                                T(
-                                    if (munich.subtitle.isNotBlank()) "${munich.title} · ${munich.subtitle}"
-                                    else munich.title,
-                                    14,
-                                    true,
-                                    cream,
-                                    lines = 1,
-                                )
+                    val startup = p.text("startup", "Last screen")
+                    Panel("General", Modifier.fillMaxWidth()) {
+                        var choosingStartup by remember { mutableStateOf(false) }
+                        Box {
+                            Setting("Start on", startup) { choosingStartup = true }
+                            DropdownMenu(expanded = choosingStartup, onDismissRequest = { choosingStartup = false }) {
+                                listOf("Last screen", "Home", "Live TV", "Sports", "Movies", "TV Shows").forEach { label ->
+                                    DropdownMenuItem(text = { Text(label) }, onClick = {
+                                        p.save("startup", label)
+                                        choosingStartup = false
+                                    })
+                                }
                             }
                         }
+                        Setting("Clean up channel & movie titles", checked = cleanOn) { p.save("cleanTitles", !cleanOn) }
                         Setting("Ambient Lantern Glow", checked = ambientOn) {
                             p.save("ambientGlow", !ambientOn)
                         }
@@ -1849,7 +1821,7 @@ fun Main.Settings(wide: Boolean) {
                             p.save("ticker", !p.flag("ticker"))
                         }
                         T(
-                            "Tap Teams on a score card to put your favorites first.",
+                            "Tap the star on a game to choose your favorite teams.",
                             17,
                             false,
                             muted,
@@ -1972,7 +1944,7 @@ fun Main.Settings(wide: Boolean) {
     else
         Column(verticalArrangement = gap) {
             H {
-                listOf("Appearance", "Accessibility", "Watch on TV", "Playback", "Sports", "Advanced").forEach {
+                listOf("General", "Accessibility", "Watch on TV", "Playback", "Sports", "Advanced").forEach {
                     label ->
                     Chip(label, section == label) {
                         section = label

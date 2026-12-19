@@ -36,6 +36,17 @@ fun Main.Video(expanded: Boolean) {
         }
     }
     var controls by remember(expanded, m) { mutableStateOf(true) }
+    val audioPlayer = p.player
+    var mutedAudio by remember(audioPlayer) { mutableStateOf(audioPlayer?.volume == 0f) }
+    @Composable
+    fun sound() {
+        if (local && audioPlayer != null) {
+            B(if (mutedAudio) "Unmute" else "Mute") {
+                mutedAudio = !mutedAudio
+                audioPlayer.volume = if (mutedAudio) 0f else 1f
+            }
+        }
+    }
     var more by remember(m.id) { mutableStateOf(false) }
     if (more) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { more = false }) {
@@ -251,7 +262,8 @@ fun Main.Video(expanded: Boolean) {
                             ) {
                                 p.toggle()
                             }
-                            if (m.live && local && channels.isNotEmpty()) {
+                            sound()
+                        if (m.live && local && channels.isNotEmpty()) {
                                 B("Channels") { surf = true }
                                 B("Guide") { guide = true }
                                 B("Last Channel") {
@@ -275,6 +287,7 @@ fun Main.Video(expanded: Boolean) {
                 H {
                     if (!p.failed) B(if (p.playing) "Pause" else "Play") { p.toggle() }
                     if (local) {
+                        sound()
                         B("CC") { sheet = "Captions" }
                             B("↺ Last") {
                                 channels

@@ -66,3 +66,15 @@ fun buildSmartRows(
 
     return rows
 }
+
+/** Use only this account's loaded genres and watch list. No remote profiling. */
+internal fun moreLikeThese(latest: List<Item>, history: List<Item>): List<Item> {
+    fun key(item: Item) = item.seriesKey.ifBlank { item.id }
+    fun genres(item: Item) = item.genre.split(',', '|', '/').map { it.trim().lowercase() }
+        .filter { it.length > 2 }.distinct()
+    val watched = history.map(::key).toHashSet()
+    val interests = history.flatMap(::genres).toSet()
+    if (interests.isEmpty()) return emptyList()
+    return latest.asSequence().filter { !it.live && key(it) !in watched }
+        .distinctBy(::key).filter { genres(it).any(interests::contains) }.take(16).toList()
+}

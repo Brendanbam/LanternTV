@@ -78,7 +78,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             ).distinctBy { it.id }.take(4)
         }
     var heroSlideIdx by remember(heroSlides) { mutableIntStateOf(0) }
-    LaunchedEffect(heroSlides.size) {
+    LaunchedEffect(heroSlides) {
         if (heroSlides.size > 1) {
             while (isActive) {
                 delay(9000)
@@ -91,6 +91,9 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         remember(catalog, p.revision) {
             buildFranchiseCollections(catalog, p.flag("cleanTitles", true))
         }
+    val recommendations = remember(latest, continuing, saved) {
+        moreLikeThese(latest, continuing + saved)
+    }
     val smartRows =
         remember(catalog) {
             val allMovies = catalog.filter { it.show.isBlank() && !it.live }
@@ -557,8 +560,14 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             }
         }
 
-        // 2. Live Scores & Instant Tune Ribbon (immediately below Hero like Concept #1)
+        // Scores follow the two quick access rows.
         item { Box(Modifier.padding(horizontal = hPad)) { ScoreRow(board, now) } }
+
+        if (recommendations.isNotEmpty()) item {
+            Box(Modifier.padding(horizontal = hPad)) {
+                HomeShelf("For You", recommendations, wide, action = ::openLibraryItem)
+            }
+        }
 
         // 3. Recently Added Movies (2:3 Theatrical Posters)
         if (movies.isNotEmpty()) {

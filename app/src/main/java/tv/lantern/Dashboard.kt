@@ -221,7 +221,7 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
         }
     }
     val hidden = p.flag("hideScores") || p.flag("spoilerFree")
-    val revealed = remember { mutableStateMapOf<String, Boolean>() }
+    val revealed = remember(hidden) { mutableStateMapOf<String, Boolean>() }
     var teamDetail by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
     teamDetail?.let { (lg, tName, tLogo) ->
         TeamDetailDialog(lg, tName, tLogo) { teamDetail = null }

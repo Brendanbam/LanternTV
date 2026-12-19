@@ -125,9 +125,10 @@ fun Main.connect(
                     it.key == api.account.key && it.password == api.account.password
                 } == true
             val resumeView = restoreLogin || sameAccount
-            val prior = p.text("show")
+            val startPage = if (restoreLogin) preferredStart() else null
+            val prior = if (startPage == null) p.text("show") else ""
             val lastId = p.text("current")
-            val reopen = resumeView && p.flag("full")
+            val reopen = startPage == null && resumeView && p.flag("full")
             withContext(Dispatchers.IO) {
                 if (!sameAccount) {
                     GuideSync.activate(applicationContext, api.account, persist, restoreLogin)
@@ -159,7 +160,7 @@ fun Main.connect(
             p.status = ""
             p.current = channels.firstOrNull() ?: Demo.channels.first().copy(url = "")
             page =
-                if (resumeView)
+                if (startPage != null) startPage else if (resumeView)
                     p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
                         it in 0..SPORTS_PAGE
                     } ?: HOME_PAGE
