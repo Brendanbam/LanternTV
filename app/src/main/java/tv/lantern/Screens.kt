@@ -983,6 +983,7 @@ fun Main.Live(wide: Boolean) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Main.Hero(
     m: Item,
@@ -1113,7 +1114,7 @@ fun Main.Hero(
                 if (desc.isNotBlank()) {
                     T(desc, 15, false, textSecondary, lines = 2)
                 }
-                H {
+                FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
                 if (previewSeries) {
                     B("View Episodes", true) { openSeries(m) }
                 } else if (series) {

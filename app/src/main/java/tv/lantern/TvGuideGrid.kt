@@ -77,7 +77,7 @@ fun Main.TvGuideGrid(
         ) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(16.dp)) {
                 val compact = maxWidth < 640.dp
-                val channelColWidth = if (compact) 128.dp else 192.dp
+                val channelColWidth = 192.dp
                 Column(
                     Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -113,8 +113,10 @@ fun Main.TvGuideGrid(
                             Chip("+4h", windowOffsetHours == 4) { windowOffsetHours = 4 }
                         }
                     }
-                    // Time slot header row
-                    Row(
+                    // Compact screens show times under titles instead of compressing a grid.
+                    if (compact) {
+                        T("Watch live or tap a future show for a reminder", 14, false, textSecondary)
+                    } else Row(
                         Modifier.fillMaxWidth().padding(bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -122,8 +124,8 @@ fun Main.TvGuideGrid(
                             T("CHANNEL", 11, true, amberHighlight)
                         }
                         Row(Modifier.weight(1f)) {
-                            for (slot in 0 until (if (compact) 2 else 4)) {
-                                val t = windowStart + slot * slotMs * (if (compact) 2 else 1)
+                            for (slot in 0 until 4) {
+                                val t = windowStart + slot * slotMs
                                 Box(
                                     Modifier.weight(1f)
                                         .border(0.5.dp, glassBorder)
@@ -163,7 +165,34 @@ fun Main.TvGuideGrid(
                                             .filter { it.stop > windowStart && it.start < windowEnd }
                                             .sortedBy { it.start }
                                     }
-                                Row(
+                                if (compact) {
+                                    Column(Modifier.fillMaxWidth().clip(round).background(surfaceElevated).padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                            .cinemaFocusable(shape = round, onClick = { onClose(); tune(ch) })
+                                            .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            T(chScrub.title, 16, true, cream, Modifier.weight(1f), lines = 2)
+                                            T("Watch live", 14, true, amberHighlight)
+                                        }
+                                        if (epgList.isEmpty()) T("Schedule unavailable", 14, false, textSecondary)
+                                        epgList.forEach { prog ->
+                                            val current = now in prog.start until prog.stop
+                                            Column(Modifier.fillMaxWidth()
+                                                .cinemaFocusable(shape = round,
+                                                    backgroundColor = if (current) amber.copy(alpha = 0.14f) else glassLight,
+                                                    onClick = {
+                                                        if (prog.start > System.currentTimeMillis()) upcoming = ch to prog
+                                                        else { onClose(); tune(ch) }
+                                                    })
+                                                .padding(10.dp)) {
+                                                T(prog.label, 16, true, lines = 2)
+                                                val span = "${timeFmt.format(Date(prog.start))} – ${timeFmt.format(Date(prog.stop))}"
+                                                T(if (current) "Now  ·  $span" else span, 14, false,
+                                                    if (current) amberHighlight else textSecondary, lines = 2)
+                                            }
+                                        }
+                                    }
+                                } else Row(
                                     Modifier.fillMaxWidth().height(76.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
