@@ -53,7 +53,7 @@ fun B(s: String, on: Boolean = false, mod: Modifier = Modifier, action: () -> Un
         mod.defaultMinSize(48.dp, 48.dp)
             .cinemaFocusable(shape = round, selected = on, showIdleBorder = !on, onClick = action)
             .background(if (on) amber else Color(0x1CFFFFFF), round)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = if (LocalConfiguration.current.screenWidthDp < 600) 13.dp else 20.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         T(s, 15, true, if (on) obsidian else cream, lines = 1)
@@ -96,7 +96,7 @@ private fun Main.BottomNavigation() {
     HorizontalDivider(color = glassBorder)
     NavigationBar(containerColor = surfaceElevated, windowInsets = WindowInsets(0.dp)) {
         visibleTabs.forEach { tab ->
-            val active = tab.page == page || (tab.page == HOME_PAGE && page == LIST_PAGE)
+            val active = tab.page == page
             NavigationBarItem(
                 selected = active,
                 onClick = { go(tab.page) },
@@ -773,13 +773,13 @@ fun Main.Live(wide: Boolean) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    T(if (now == "No guide") chScrub.title else now, if (wide) 23 else 17, true, lines = 1)
+                    T(if (now == "No guide") chScrub.title else now.trim(), if (wide) 23 else 17, true, lines = 1)
                     if (times != null || now != "No guide")
                         T(listOfNotNull(chScrub.title, times).joinToString("  ·  "), 14, false, textSecondary, lines = 1)
                 }
                 B(if (p.destination.isBlank()) "Watch on TV" else "Back to tablet", true) { openTv() }
             }
-            if (wide) {
+            if (wide && LocalConfiguration.current.screenHeightDp >= 580) {
                 Row(Modifier.fillMaxWidth().clip(round).background(glassLight).padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     T("Up Next", 15, true, amberHighlight, lines = 1)
@@ -847,20 +847,27 @@ fun Main.Live(wide: Boolean) {
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    H {
-                        Chip("All", !fav && filter == "All" && providerCategory.isEmpty(), accent = true) {
+                    var options by remember { mutableStateOf(false) }
+                    val category = providerCategory.ifBlank { filter.takeUnless { it == "All" }.orEmpty() }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Chip("All", !fav && category.isBlank(), accent = true) {
                             fav = false
                             filter = "All"
                             providerCategory = ""
                             channelSearch = ""
                         }
-                        Chip("Favorites", fav, accent = true) { fav = !fav }
-                        if (!wide) Chip("Guide") { showGuideGrid = true }
-                        Chip(providerCategory.ifBlank { filter.takeUnless { it == "All" } ?: "Categories" },
-                            providerCategory.isNotBlank() || filter != "All") { pickingLiveCategory = true }
-                        Chip("Multi-View") { multiViewOpen = true }
-                        Chip("Manage") { managingLiveCats = true }
+                        Chip("Favorites", fav, accent = true, modifier = Modifier.weight(1f)) { fav = !fav }
+                        Box {
+                            Chip("More", category.isNotEmpty()) { options = true }
+                            DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                                DropdownMenuItem(text = { Text("Categories") }, onClick = { options = false; pickingLiveCategory = true })
+                                DropdownMenuItem(text = { Text("Full Guide") }, onClick = { options = false; showGuideGrid = true })
+                                DropdownMenuItem(text = { Text("Multi-View") }, onClick = { options = false; multiViewOpen = true })
+                                DropdownMenuItem(text = { Text("Manage categories") }, onClick = { options = false; managingLiveCats = true })
+                            }
+                        }
                     }
+                    if (category.isNotBlank()) T(category, 14, true, amberHighlight, lines = 1)
                     val rows =
                         remember(channels, fav, channelSearch, filter, providerCategory, p.revision) {
                             val q = channelSearch.trim()
@@ -963,7 +970,7 @@ fun Main.Live(wide: Boolean) {
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             sideDrawer(Modifier.weight(1f).fillMaxHeight())
-            playerStage(Modifier.weight(2.42f).fillMaxHeight())
+            playerStage(Modifier.weight(if (LocalDensity.current.fontScale > 1.2f) 2.05f else 2.42f).fillMaxHeight())
         }
     } else {
         Column(
@@ -1030,8 +1037,8 @@ fun Main.Hero(
                     Brush.horizontalGradient(
                         0.0f to obsidian.copy(alpha = if (portraitHero) 0.90f else 0.86f),
                         0.32f to obsidian.copy(alpha = if (portraitHero) 0.65f else 0.48f),
-                        0.58f to if (portraitHero) obsidian.copy(alpha = 0.45f) else Color.Transparent,
-                        1.0f to if (portraitHero) obsidian.copy(alpha = 0.65f) else Color.Transparent,
+                        0.58f to if (portraitHero || !wideHero) obsidian.copy(alpha = 0.54f) else Color.Transparent,
+                        1.0f to if (portraitHero || !wideHero) obsidian.copy(alpha = 0.52f) else Color.Transparent,
                     )
                 )
         )
@@ -1078,7 +1085,7 @@ fun Main.Hero(
                 ) {
                     if (!series && !details) {
                         T(
-                            if (p.progress(m) > 0) "CONTINUE WATCHING" else if (previewSeries) "FEATURED SERIES" else "FEATURED MOVIE",
+                            if (!previewSeries && p.progress(m) > 0) "CONTINUE WATCHING" else if (previewSeries) "FEATURED SERIES" else "FEATURED MOVIE",
                             12,
                             true,
                             amberHighlight,
@@ -1101,7 +1108,7 @@ fun Main.Hero(
                 }
                 val desc =
                     vodDetails?.plot?.ifBlank { null }
-                        ?: if (series || details) m.description.ifEmpty { m.genre }
+                        ?: if (series || previewSeries || details) m.description.ifEmpty { m.genre }
                         else m.description.ifEmpty { if (p.progress(m) > 0) "Resume where you left off" else m.genre }
                 if (desc.isNotBlank()) {
                     T(desc, 15, false, textSecondary, lines = 2)
@@ -1136,7 +1143,7 @@ fun Main.Hero(
                             .filter { it.isNotBlank() }
                     if (info.isNotEmpty()) T(info.joinToString("  ·  "), 14, true, textSecondary, lines = 2)
                 }
-                if (!series && p.ratio(m) > 0f) Box(Modifier.width(320.dp)) { Bar(p.ratio(m)) }
+                if (!series && !previewSeries && p.ratio(m) > 0f) Box(Modifier.width(320.dp)) { Bar(p.ratio(m)) }
             }
             if (wideHero && portraitHero) {
                 Box(
@@ -1314,6 +1321,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val browseScroll = rememberLazyListState()
     val detailScroll = rememberLazyListState()
     val scroll = if (selected == null) browseScroll else detailScroll
+    LaunchedEffect(selected?.id) { if (selected != null) detailScroll.scrollToItem(0) }
     var lastFilter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     LaunchedEffect(series, activeCategory, q, sort, genre) {
         val filter = "$series|$activeCategory|$q|$sort|$genre"

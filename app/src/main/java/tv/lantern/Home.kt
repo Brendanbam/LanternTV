@@ -381,8 +381,8 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     Brush.horizontalGradient(
                                         0.0f to obsidian.copy(alpha = if (portraitHero) 0.90f else 0.86f),
                                         0.32f to obsidian.copy(alpha = if (portraitHero) 0.65f else 0.48f),
-                                        0.58f to if (portraitHero) obsidian.copy(alpha = 0.45f) else Color.Transparent,
-                                        1.0f to if (portraitHero) obsidian.copy(alpha = 0.65f) else Color.Transparent,
+                                        0.58f to if (portraitHero || !wide) obsidian.copy(alpha = 0.55f) else Color.Transparent,
+                                        1.0f to if (portraitHero || !wide) obsidian.copy(alpha = 0.48f) else Color.Transparent,
                                     )
                                 )
                         )

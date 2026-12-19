@@ -1,6 +1,7 @@
 package tv.lantern
 
 import android.graphics.*
+import androidx.activity.compose.setContent
 import android.os.Looper
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -166,6 +167,25 @@ abstract class Capture {
         assertNull(p.player)
         assertTrue(p.failed)
         assertEquals(24700L, p.position)
+        if (prefix == "Tablet" || prefix == "Phone") {
+            a.go(3)
+            val start = a.clock - a.clock % 1800000L
+            a.programs = a.channels.associate { channel ->
+                channel.channel to listOf(
+                    Program(start, start + 3600000L, channel.now),
+                    Program(start + 3600000L, start + 7200000L, channel.next),
+                )
+            }
+            a.setContent { a.TvGuideGrid(a.channels) {} }
+            idle(450)
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            assertTrue(dialog.isShowing)
+            val root = requireNotNull(dialog.window).decorView
+            val frame = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(frame))
+            File(dir, "$prefix-Guide.png").outputStream().use { frame.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            frame.recycle()
+        }
         ctrl.pause().stop().destroy()
     }
 }

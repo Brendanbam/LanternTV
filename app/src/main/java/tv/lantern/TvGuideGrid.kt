@@ -88,11 +88,11 @@ fun Main.TvGuideGrid(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            T("TV Guide Grid", 22, true, cream)
-                            T("Select a live show to watch or a future show for a reminder", 13, false, textSecondary)
+                            T("TV Guide", 21, true, cream, lines = 1)
+                            if (!compact) T("Select a live show to watch or a future show for a reminder", 13, false, textSecondary)
                         }
                         H {
-                            Chip("Favorites", favOnly) { favOnly = !favOnly }
+                            Chip(if (compact) "★" else "Favorites", favOnly) { favOnly = !favOnly }
                             Chip("Close") { onClose() }
                         }
                     }
@@ -104,7 +104,7 @@ fun Main.TvGuideGrid(
                         CinemaSearchBar(
                             value = q,
                             onValueChange = { q = it },
-                            placeholder = "Filter channels in guide",
+                            placeholder = if (compact) "Search" else "Filter channels in guide",
                             modifier = Modifier.weight(1f),
                         )
                         H {
@@ -122,15 +122,15 @@ fun Main.TvGuideGrid(
                             T("CHANNEL", 11, true, amberHighlight)
                         }
                         Row(Modifier.weight(1f)) {
-                            for (slot in 0 until 4) {
-                                val t = windowStart + slot * slotMs
+                            for (slot in 0 until (if (compact) 2 else 4)) {
+                                val t = windowStart + slot * slotMs * (if (compact) 2 else 1)
                                 Box(
                                     Modifier.weight(1f)
                                         .border(0.5.dp, glassBorder)
                                         .padding(horizontal = 8.dp, vertical = 6.dp)
                                 ) {
                                     T(
-                                        if (windowOffsetHours == 0 && slot == 0) "NOW · ${timeFmt.format(Date(t))}"
+                                        if (!compact && windowOffsetHours == 0 && slot == 0) "NOW · ${timeFmt.format(Date(t))}"
                                         else timeFmt.format(Date(t)),
                                         12,
                                         windowOffsetHours == 0 && slot == 0,
