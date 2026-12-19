@@ -148,7 +148,7 @@ fun Main.Finder(close: () -> Unit) {
         key(query, scope) {
             produceState<List<Hit>?>(null, list, guide, catalog, now / 60000, credits, actorMode, prior, cached) {
                 if (query.isNotBlank()) {
-                    delay(200)
+                    if (!actorMode) delay(200)
                     value =
                         withContext(Dispatchers.Default) {
                             if (scope == "Sports") emptyList()

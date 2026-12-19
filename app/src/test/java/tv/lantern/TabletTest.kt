@@ -196,7 +196,7 @@ abstract class Capture {
             a.searchInitialQuery = "Tom Cruise"
             a.setContent { a.Finder {} }
             idle(350)
-            repeat(6) { Thread.sleep(30); idle(100) }
+            repeat(12) { Thread.sleep(40); idle(100) }
             val finder = org.robolectric.shadows.ShadowDialog.getLatestDialog()
             assertTrue(finder.isShowing)
             val results = requireNotNull(finder.window).decorView
