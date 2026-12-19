@@ -36,6 +36,10 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
     val manager = cast?.sessionManager
     val router = MediaRouter.getInstance(pb.ctx)
     var routes by mutableStateOf<List<MediaRouter.RouteInfo>>(emptyList())
+    var networkReceivers by mutableStateOf<List<NetworkReceiver>>(emptyList())
+    var scanningNetwork by mutableStateOf(false)
+    var activeNetworkReceiver: NetworkReceiver? = null
+    var networkScanJob: Job? = null
     var client: RemoteMediaClient? = null
     var pending = false
     var loaded = false
@@ -64,7 +68,7 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
     }
 
     fun scan(on: Boolean) {
-        if (on)
+        if (on) {
             cast?.mergedSelector?.let {
                 router.addCallback(
                     it,
@@ -74,7 +78,66 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
                 )
                 refresh()
             }
-        else router.removeCallback(scan)
+            rescanNetwork()
+        } else {
+            router.removeCallback(scan)
+            networkScanJob?.cancel()
+            scanningNetwork = false
+        }
+    }
+
+    fun rescanNetwork() {
+        networkScanJob?.cancel()
+        scanningNetwork = true
+        networkScanJob =
+            pb.scope.launch {
+                val found =
+                    withContext(Dispatchers.IO) {
+                        UniversalCast.discoverReceivers(pb.ctx)
+                    }
+                val fav = pb.text("tv")
+                networkReceivers = found.sortedByDescending { it.name == fav }
+                scanningNetwork = false
+            }
+    }
+
+    private fun mimeFor(m: Item): String =
+        m.mime
+            ?: when (m.url.substringBefore('?').substringAfterLast('.').lowercase()) {
+                "m3u8" -> "application/x-mpegURL"
+                "mpd" -> "application/dash+xml"
+                "ts" -> "video/mp2t"
+                else -> "video/mp4"
+            }
+
+    fun chooseNetwork(receiver: NetworkReceiver) {
+        if (pending || pb.destination.isNotEmpty() || pb.current.local) return
+        val m = pb.current
+        val mime = mimeFor(m)
+        pending = true
+        activeNetworkReceiver = receiver
+        pb.destination = "Connecting to ${receiver.name}"
+        pb.handOff()
+        pb.scope.launch {
+            val ok =
+                withContext(Dispatchers.IO) {
+                    when (receiver.protocol) {
+                        CastProtocol.DLNA -> DlnaController.castStream(receiver, m.url, m.label, mime)
+                        CastProtocol.ROKU -> RokuController.castStream(receiver, m.url, m.label, mime)
+                    }
+                }
+            if (activeNetworkReceiver?.id != receiver.id || returning) return@launch
+            if (ok) {
+                pending = false
+                loaded = true
+                pb.destination = receiver.name
+                pb.save("tv", receiver.name)
+                pb.playing = true
+            } else {
+                activeNetworkReceiver = null
+                fail()
+            }
+        }
     }
 
     fun choose(route: MediaRouter.RouteInfo) {
@@ -132,14 +195,46 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
     }
 
     override fun toggle() {
+        val net = activeNetworkReceiver
+        if (net != null) {
+            val nextPlay = !pb.playing
+            pb.playing = nextPlay
+            pb.scope.launch(Dispatchers.IO) {
+                when (net.protocol) {
+                    CastProtocol.DLNA -> if (nextPlay) DlnaController.play(net) else DlnaController.pause(net)
+                    CastProtocol.ROKU -> RokuController.toggle(net)
+                }
+            }
+            return
+        }
         client?.let { if (it.isPlaying) it.pause() else it.play() }
     }
 
     override fun seek(ms: Long) {
+        val net = activeNetworkReceiver
+        if (net != null) {
+            pb.position = ms
+            if (net.protocol == CastProtocol.DLNA) {
+                pb.scope.launch(Dispatchers.IO) { DlnaController.seek(net, ms) }
+            }
+            return
+        }
         client?.seek(ms)
     }
 
     override fun poll() {
+        val net = activeNetworkReceiver
+        if (net != null) {
+            activeNetworkReceiver = null
+            pb.scope.launch(Dispatchers.IO) {
+                when (net.protocol) {
+                    CastProtocol.DLNA -> DlnaController.stop(net)
+                    CastProtocol.ROKU -> RokuController.stop(net)
+                }
+            }
+            finish(false)
+            return
+        }
         val r = client ?: return
         if (!loaded || returning) return
         pb.playing = r.isPlaying
@@ -171,6 +266,18 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
         pending = false
         timeout?.cancel()
         pb.destination = "Returning to tablet…"
+        val net = activeNetworkReceiver
+        if (net != null) {
+            activeNetworkReceiver = null
+            pb.scope.launch(Dispatchers.IO) {
+                when (net.protocol) {
+                    CastProtocol.DLNA -> DlnaController.stop(net)
+                    CastProtocol.ROKU -> RokuController.stop(net)
+                }
+            }
+            finish(false)
+            return
+        }
         val r = client
         if (loaded && !pb.current.live && r != null && r.approximateStreamPosition > 0)
             pb.position = r.approximateStreamPosition
@@ -194,6 +301,8 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
         returning = false
         loaded = false
         client = null
+        activeNetworkReceiver = null
+        networkScanJob?.cancel()
         pb.destination = ""
         manager?.endCurrentSession(true)
         pb.returnToTablet(!uncertain)

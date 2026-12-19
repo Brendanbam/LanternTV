@@ -56,6 +56,14 @@ fun formatRating(raw: String): String {
  * and normalized quality micro-badges when [enabled] is true. Returns the raw string
  * untouched when [enabled] is false.
  */
+private val scrubCache =
+    java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, ScrubbedTitle>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ScrubbedTitle>?) =
+                size > 2048
+        }
+    )
+
 fun scrubTitle(
     raw: String,
     enabled: Boolean = true,
@@ -66,6 +74,18 @@ fun scrubTitle(
     if (!enabled || trimmed.isEmpty()) {
         return ScrubbedTitle(title = trimmed)
     }
+    val cacheKey = "$fallbackYear|$includeRegionBadges|$trimmed"
+    scrubCache[cacheKey]?.let { return it }
+    val computed = computeScrubTitle(trimmed, fallbackYear, includeRegionBadges)
+    scrubCache[cacheKey] = computed
+    return computed
+}
+
+private fun computeScrubTitle(
+    trimmed: String,
+    fallbackYear: Int,
+    includeRegionBadges: Boolean,
+): ScrubbedTitle {
 
     val badges = mutableListOf<String>()
     fun addBadge(tag: String) {

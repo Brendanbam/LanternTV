@@ -18,9 +18,13 @@ import kotlinx.coroutines.*
 @Composable
 fun Logo(url: String?, size: Int = 40) {
     if (url.isNullOrBlank()) return
+    val maxDim = (size * 3).coerceIn(96, 256)
+    val initial = remember(url, maxDim) { ArtworkCache.peek(url, maxDim) }
     val image by
-        key(url) {
-            produceState<android.graphics.Bitmap?>(null, url) { value = ArtworkCache.load(url) }
+        key(url, maxDim) {
+            produceState(initial, url, maxDim) {
+                if (value == null) value = ArtworkCache.load(url, maxDim)
+            }
         }
     image?.let {
         val img = remember(it) { it.asImageBitmap() }
@@ -484,12 +488,16 @@ fun Skeleton() {
 fun Main.EventRow(label: String, entries: List<Airing>) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         T(label, 22, true, cream)
+        val distinctEntries =
+            remember(entries) {
+                entries.distinctBy { it.program.label to it.program.start }.take(60)
+            }
         LazyRow(
             contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             itemsIndexed(
-                entries.distinctBy { it.program.label to it.program.start }.take(60),
+                distinctEntries,
                 key = { i, a -> "$i-${a.channel.id}|${a.program.start}|${a.program.label}" },
             ) { _, a ->
                 val live = a.program.start <= clock

@@ -498,7 +498,8 @@ class Main : ComponentActivity() {
                             if (p.current.live) page = 0 else full = true
                         }
                     }
-                    if (System.currentTimeMillis() - clock >= 15000) clock = System.currentTimeMillis()
+                    val tickInterval = if (full && p.flag("ticker")) 15_000L else 60_000L
+                    if (System.currentTimeMillis() - clock >= tickInterval) clock = System.currentTimeMillis()
                 }
                 delay(250)
             }

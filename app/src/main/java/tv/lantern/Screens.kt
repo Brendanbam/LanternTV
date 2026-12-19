@@ -856,6 +856,7 @@ fun Main.Live(wide: Boolean) {
                             textSecondary,
                         )
                     }
+                    val cleanOn = p.flag("cleanTitles", true)
                     LazyColumn(
                         Modifier.weight(1f),
                         contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
@@ -863,9 +864,9 @@ fun Main.Live(wide: Boolean) {
                     ) {
                         itemsIndexed(rows, key = { i, m -> "$i-${m.id}" }) { _, m ->
                             val active = current.id == m.id
-                            val (now, next) = schedule(m)
+                            val (now, next) = remember(m.id, programs, clock / 60000) { schedule(m) }
                             val star = p.flag("star" + m.id)
-                            val chScrub = scrubbedChannel(m)
+                            val chScrub = remember(m.id, cleanOn) { scrubbedChannel(m) }
                             Row(
                                 Modifier.fillMaxWidth()
                                     .cinemaFocusable(
@@ -1161,6 +1162,8 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         if (lastFilter != filter) scroll.scrollToItem(0)
         lastFilter = filter
     }
+    val visibleChunks = remember(visible, columns) { visible.chunked(columns) }
+    val cleanOn = p.flag("cleanTitles", true)
     LazyColumn(
         state = scroll,
         contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
@@ -1273,7 +1276,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     B("Refresh library") { refreshCatalog(kind) }
                 }
             itemsIndexed(
-                visible.chunked(columns),
+                visibleChunks,
                 key = { i, chunk -> "$i-${chunk.joinToString("|") { it.id }}" },
             ) { _, chunk ->
                 Row(
@@ -1281,15 +1284,17 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     chunk.forEach { m ->
-                        val clean = scrubbed(m)
+                        val clean = remember(m.id, cleanOn) { scrubbed(m) }
                         val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }
-                        val ratingStr = formatRating(m.rating)
-                        val yearStr = m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
                         val metaLine =
-                            listOfNotNull(
-                                yearStr.takeIf { it.isNotBlank() },
-                                ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
-                            ).joinToString(" · ")
+                            remember(m.id, m.rating, m.releaseYear) {
+                                val ratingStr = formatRating(m.rating)
+                                val yearStr = m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
+                                listOfNotNull(
+                                    yearStr.takeIf { it.isNotBlank() },
+                                    ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                                ).joinToString(" · ")
+                            }
                         Column(
                             Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -1331,6 +1336,10 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val selected = if (season in seasons) season else m.season
     val n = if (wide) 3 else 2
     val hPad = if (wide) 24.dp else 16.dp
+    val episodeChunks =
+        remember(episodes, selected, n) {
+            episodes.filter { it.season == selected }.chunked(n)
+        }
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 28.dp),
@@ -1348,7 +1357,7 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
             }
         }
         itemsIndexed(
-            episodes.filter { it.season == selected }.chunked(n),
+            episodeChunks,
             key = { i, row -> "$i-${row.joinToString("|") { it.id }}" },
         ) { _, row ->
             Row(
@@ -1856,11 +1865,71 @@ fun Main.Sheet() {
                             p.save("tv", "")
                             sheet = ""
                         }
-                    T("Samsung Smart View", 19, true, amber)
+                    HorizontalDivider(color = glassBorder)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        T("Firestick, Roku & Smart TVs", 19, true, amber)
+                        Chip(if (route.scanningNetwork) "Scanning…" else "Rescan Wi-Fi") {
+                            if (!route.scanningNetwork) route.rescanNetwork()
+                        }
+                    }
                     T(
-                        "On compatible Galaxy tablets, swipe down twice. Tap Smart View, choose your TV and approve mirroring. Keep Lantern open. To finish, tap Smart View and Disconnect.",
-                        16,
+                        "Discovers Roku, Smart TVs (DLNA), and Firestick (with AirScreen, AirReceiver, or Kodi).",
+                        14,
+                        false,
+                        textSecondary,
                     )
+                    if (!local || favorite) {
+                        if (route.networkReceivers.isEmpty()) {
+                            T(
+                                if (route.scanningNetwork) "Scanning Wi-Fi for Firestick, Roku & DLNA TVs…"
+                                else "No DLNA/Roku receivers found on this Wi-Fi.",
+                                15,
+                                false,
+                                textSecondary,
+                            )
+                        }
+                        route.networkReceivers.forEach { rec ->
+                            B(
+                                "${if (rec.name == p.text("tv")) "★  " else ""}${rec.name}  [${rec.protocol.name}]",
+                                rec.name == p.text("tv"),
+                                Modifier.fillMaxWidth(),
+                            ) {
+                                if (favorite) p.save("tv", rec.name) else route.chooseNetwork(rec)
+                                sheet = ""
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = glassBorder)
+                    T("Firestick Mirroring & Cast Apps", 19, true, amber)
+                    T(
+                        "Mirror your screen directly to any Firestick / Miracast TV, or send this stream to a third-party cast app.",
+                        14,
+                        false,
+                        textSecondary,
+                    )
+                    B("Wireless Display / Firestick Mirroring", false, Modifier.fillMaxWidth()) {
+                        UniversalCast.openWirelessDisplaySettings(this@Sheet)
+                    }
+                    if (!local && !favorite) {
+                        B("Send to Cast App (Web Video Caster, VLC…)", false, Modifier.fillMaxWidth()) {
+                            val m = p.current
+                            val mime =
+                                m.mime
+                                    ?: when (m.url.substringBefore('?').substringAfterLast('.').lowercase()) {
+                                        "m3u8" -> "application/x-mpegURL"
+                                        "mpd" -> "application/dash+xml"
+                                        "ts" -> "video/mp2t"
+                                        else -> "video/mp4"
+                                    }
+                            if (!UniversalCast.openInExternalCastApp(this@Sheet, m.url, m.label, mime)) {
+                                p.notice = "No compatible cast or player app installed."
+                            }
+                        }
+                    }
                     B("Watch on tablet", true) { sheet = "" }
                 }
                 "Audio",

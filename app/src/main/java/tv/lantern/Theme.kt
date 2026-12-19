@@ -137,7 +137,7 @@ fun Modifier.cinemaFocusable(
     val scale by
         animateFloatAsState(
             targetValue = if (focused) 1.04f else 1f,
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            animationSpec = tween(durationMillis = 120),
             label = "CinemaFocusScale",
         )
     val borderColor =
@@ -149,10 +149,14 @@ fun Modifier.cinemaFocusable(
         }
     val borderWidth = if (focused) 2.dp else if (selected || showIdleBorder) 0.75.dp else 0.dp
 
-    this.graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
+    this.then(
+            if (focused || scale != 1f) {
+                Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+            } else Modifier
+        )
         .then(
             if (focused) {
                 Modifier.shadow(

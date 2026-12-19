@@ -108,6 +108,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         }
     val spot = gameSpot ?: specials.firstOrNull() ?: sports.firstOrNull()
     val columns = if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
+    val savedChunks = remember(saved, columns) { saved.chunked(columns) }
     val hPad = if (wide) 24.dp else 16.dp
 
     LazyColumn(
@@ -143,7 +144,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 }
             } else {
                 itemsIndexed(
-                    saved.chunked(columns),
+                    savedChunks,
                     key = { i, chunk -> "$i-${chunk.joinToString("|") { it.id }}" },
                 ) { _, chunk ->
                     Row(
@@ -644,17 +645,20 @@ private fun Main.HomeShelf(
             contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            val cleanOn = p.flag("cleanTitles", true)
             itemsIndexed(entries, key = { i, m -> "$i-${m.id}" }) { _, m ->
-                val clean = scrubbed(m)
+                val clean = remember(m.id, cleanOn) { scrubbed(m) }
                 val cardWidth = if (wide) 156.dp else 132.dp
                 val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }
-                val ratingStr = formatRating(m.rating)
-                val yearStr = m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
                 val metaLine =
-                    listOfNotNull(
-                        yearStr.takeIf { it.isNotBlank() },
-                        ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
-                    ).joinToString(" · ")
+                    remember(m.id, m.rating, m.releaseYear) {
+                        val ratingStr = formatRating(m.rating)
+                        val yearStr = m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
+                        listOfNotNull(
+                            yearStr.takeIf { it.isNotBlank() },
+                            ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                        ).joinToString(" · ")
+                    }
                 Column(
                     Modifier.width(cardWidth),
                     verticalArrangement = Arrangement.spacedBy(7.dp),

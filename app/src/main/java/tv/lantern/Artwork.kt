@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.sp
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -35,15 +37,29 @@ internal object ArtworkCache {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val dispatcher = Dispatchers.IO.limitedParallelism(4)
     private val images =
-        object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        object :
+            LruCache<String, Bitmap>(
+                minOf(96 * 1024 * 1024, (Runtime.getRuntime().maxMemory() / 5).toInt())
+                    .coerceAtLeast(24 * 1024 * 1024)
+            ) {
             override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
         }
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
     private val unavailable = LruCache<String, Long>(512)
     private val matches = LruCache<ArtworkQuery, ArtworkMatch>(512)
     private val lookupFailures = LruCache<ArtworkQuery, Long>(512)
     private val lookup = ArtworkLookup()
     private val lookupLock = kotlinx.coroutines.sync.Mutex()
     private var nextLookup = 0L
+
+    private fun cacheKey(url: String, maxDim: Int) = "$maxDim|$url"
+
+    fun peek(url: String?, maxDim: Int = 480): Bitmap? {
+        if (url.isNullOrBlank()) return null
+        return images.get(cacheKey(url, maxDim))
+    }
+
+    fun peekMatch(query: ArtworkQuery?): ArtworkMatch? = query?.let { matches.get(it) }
 
     suspend fun find(query: ArtworkQuery): ArtworkMatch? =
         withContext(dispatcher) {
@@ -67,20 +83,25 @@ internal object ArtworkCache {
             }
         }
 
-    suspend fun load(url: String): Bitmap? =
-        withContext(dispatcher) {
-            images.get(url)?.let {
-                return@withContext it
-            }
-            if ((unavailable.get(url) ?: 0L) > SystemClock.elapsedRealtime())
-                return@withContext null
-            val image = runCatching { download(url) }.getOrNull()
-            if (image != null) images.put(url, image)
+    suspend fun load(url: String, maxDim: Int = 480): Bitmap? {
+        val key = cacheKey(url, maxDim)
+        images.get(key)?.let { return it }
+        if ((unavailable.get(url) ?: 0L) > SystemClock.elapsedRealtime()) return null
+        val fresh = CompletableDeferred<Bitmap?>()
+        val existing = inFlight.putIfAbsent(key, fresh)
+        if (existing != null) return existing.await()
+        return try {
+            val image = withContext(dispatcher) { runCatching { download(url, maxDim) }.getOrNull() }
+            if (image != null) images.put(key, image)
             else unavailable.put(url, SystemClock.elapsedRealtime() + 90_000L)
+            fresh.complete(image)
             image
+        } finally {
+            inFlight.remove(key, fresh)
         }
+    }
 
-    private fun download(url: String): Bitmap? {
+    private fun download(url: String, maxDim: Int): Bitmap? {
         if (!isWebAddress(url)) return null
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = 5000
@@ -104,11 +125,16 @@ internal object ArtworkCache {
             if (options.outWidth <= 0 || options.outHeight <= 0) return null
             while (
                 maxOf(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) >
-                    900
+                    maxDim
             ) {
                 options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
             }
             options.inJustDecodeBounds = false
+            if (!options.outMimeType.equals("image/png", ignoreCase = true) &&
+                !options.outMimeType.equals("image/webp", ignoreCase = true)
+            ) {
+                options.inPreferredConfig = Bitmap.Config.RGB_565
+            }
             return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         } finally {
             connection.disconnect()
@@ -119,17 +145,28 @@ internal object ArtworkCache {
 private data class ArtworkFrame(val bitmap: Bitmap? = null, val match: ArtworkMatch? = null)
 
 @Composable
-private fun artworkFrame(m: Item): ArtworkFrame {
+private fun artworkFrame(m: Item, maxDim: Int): ArtworkFrame {
     val url = m.artworkUrl
-    val query = remember(m) { m.artworkQuery() }
-    return key(url, query) {
-        produceState(ArtworkFrame(), url, query) {
-                val provider = url?.let { ArtworkCache.load(it) }
+    val query = remember(m.id) { m.artworkQuery() }
+    val initial =
+        remember(url, query, maxDim) {
+            val cached = ArtworkCache.peek(url, maxDim)
+            if (cached != null) ArtworkFrame(cached)
+            else {
+                val mCached = ArtworkCache.peekMatch(query)
+                val bCached = ArtworkCache.peek(mCached?.imageUrl, maxDim)
+                if (bCached != null) ArtworkFrame(bCached, mCached) else ArtworkFrame()
+            }
+        }
+    return key(url, query, maxDim) {
+        produceState(initial, url, query, maxDim) {
+                if (value.bitmap != null) return@produceState
+                val provider = url?.let { ArtworkCache.load(it, maxDim) }
                 if (provider != null) {
                     value = ArtworkFrame(provider)
                 } else if (query != null) {
                     val match = ArtworkCache.find(query)
-                    val found = match?.let { ArtworkCache.load(it.imageUrl) }
+                    val found = match?.let { ArtworkCache.load(it.imageUrl, maxDim) }
                     if (found != null) value = ArtworkFrame(found, match)
                 }
             }
@@ -152,7 +189,7 @@ private fun ArtworkCredit(match: ArtworkMatch, mod: Modifier) {
 
 @Composable
 fun Art(m: Item, mod: Modifier = Modifier, alignment: Alignment = Alignment.Center) {
-    val frame = artworkFrame(m)
+    val frame = artworkFrame(m, 960)
     val bitmap = frame.bitmap
     if (bitmap != null) {
         Image(remember(bitmap) { bitmap.asImageBitmap() }, null, mod, alignment, ContentScale.Crop)
@@ -163,7 +200,7 @@ fun Art(m: Item, mod: Modifier = Modifier, alignment: Alignment = Alignment.Cent
 
 @Composable
 fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
-    val frame = artworkFrame(m)
+    val frame = artworkFrame(m, 480)
     val bitmap = frame.bitmap
     Box(
         Modifier.fillMaxWidth()

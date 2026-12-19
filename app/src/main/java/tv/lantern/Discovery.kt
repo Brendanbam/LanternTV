@@ -32,10 +32,11 @@ private val finderTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("
 fun BroadcastArt(entry: Airing, mod: Modifier) {
     Box(mod.background(obsidian), contentAlignment = Alignment.CenterEnd) {
         val url = entry.program.image
+        val initial = remember(url) { ArtworkCache.peek(url, 480) }
         val image by
             key(url) {
-                produceState<android.graphics.Bitmap?>(null, url) {
-                    if (url != null) value = ArtworkCache.load(url)
+                produceState(initial, url) {
+                    if (value == null && url != null) value = ArtworkCache.load(url, 480)
                 }
             }
         val art = image
