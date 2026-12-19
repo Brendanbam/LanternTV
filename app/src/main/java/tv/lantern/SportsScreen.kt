@@ -92,12 +92,11 @@ private fun Main.weeklyScheduleForDay(
 }
 
 @Composable
-private fun Main.WeeklyScheduleSection(demo: Boolean) {
+private fun Main.WeeklyScheduleSection(demo: Boolean, selectedLeague: String) {
     val zone = ZoneId.systemDefault()
     val today = remember(clock / 60000) { Instant.ofEpochMilli(clock).atZone(zone).toLocalDate() }
     val days = remember(today) { (1L..6L).map { today.plusDays(it) } }
     var selectedDayIndex by remember { mutableIntStateOf(0) }
-    var selectedLeague by remember(selectedDayIndex) { mutableStateOf("All") }
     var teamPickerMatch by remember { mutableStateOf<Match?>(null) }
 
     val selectedDay = days.getOrElse(selectedDayIndex) { days.first() }
@@ -105,9 +104,9 @@ private fun Main.WeeklyScheduleSection(demo: Boolean) {
 
     teamPickerMatch?.let { m ->
         Dialog(onDismissRequest = { teamPickerMatch = null }) {
-            GlassCard(Modifier.fillMaxWidth(), shape = roundLg, backgroundColor = surfaceElevated) {
+            GlassCard(Modifier.fillMaxWidth(), shape = roundLg, backgroundColor = surfaceElevated, hairline = true) {
                 Column(Modifier.padding(18.dp), verticalArrangement = gap) {
-                    T(m.name, 20, true)
+                    T(m.name, 20, true, cream)
                     m.sides.forEach { s ->
                         val key = "team:" + s.name
                         B((if (p.flag(key)) "★ " else "☆ ") + s.name, p.flag(key), Modifier.fillMaxWidth()) {
@@ -125,8 +124,8 @@ private fun Main.WeeklyScheduleSection(demo: Boolean) {
             dayMatches
                 .filter { m ->
                     when (selectedLeague) {
-                        "All" -> true
-                        "My teams" -> m.sides.any { p.flag("team:" + it.name) }
+                        "All", "Live" -> true
+                        "My Teams" -> m.sides.any { p.flag("team:" + it.name) }
                         else -> m.league == selectedLeague
                     }
                 }
@@ -140,17 +139,11 @@ private fun Main.WeeklyScheduleSection(demo: Boolean) {
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                T("This Week's Schedule", 20, true, cream)
-                T("Next 6 days", 13, false, textMuted)
-            }
+            T("This Week's Schedule", 20, true, cream)
+            T("Next 6 days", 13, false, textMuted)
         }
 
         // Day Selector Chips
@@ -161,21 +154,13 @@ private fun Main.WeeklyScheduleSection(demo: Boolean) {
             }
         }
 
-        // League Filter Chips for Selected Day
-        if (dayMatches.isNotEmpty()) {
-            H {
-                (listOf("All", "My teams") + dayMatches.map { it.league }.distinct().sorted())
-                    .forEach { l -> Chip(l, selectedLeague == l) { selectedLeague = l } }
-            }
-        }
-
         if (loading && dayMatches.isEmpty()) {
             Skeleton()
         } else if (filtered.isEmpty()) {
             GlassCard(Modifier.fillMaxWidth(), shape = round, hairline = true) {
                 T(
-                    if (selectedLeague == "My teams") "No favorite-team games scheduled on this day."
-                    else "No games scheduled for ${if (selectedDayIndex == 0) "Tomorrow" else selectedDay.format(dayFmt)}.",
+                    if (selectedLeague == "My Teams") "No favorite-team games scheduled on this day."
+                    else "No $selectedLeague games scheduled for ${if (selectedDayIndex == 0) "Tomorrow" else selectedDay.format(dayFmt)}.",
                     15,
                     false,
                     textSecondary,
@@ -192,33 +177,43 @@ private fun Main.WeeklyScheduleSection(demo: Boolean) {
                     val net = m.networks.joinToString(" / ")
                     val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
                     GlassCard(
-                        modifier = Modifier.width(if (wideCard) 310.dp else 284.dp),
+                        modifier = Modifier.width(if (wideCard) 348.dp else 296.dp),
                         shape = roundLg,
+                        backgroundColor = Color(0xFF121722),
                         hairline = true,
                     ) {
                         Column(
                             Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                T("${m.league} · ${m.detail}", 13, true, amberHighlight, lines = 1)
-                                if (m.sides.isNotEmpty()) {
-                                    Box(
-                                        Modifier.cinemaFocusable(shape = pill, onClick = { teamPickerMatch = m })
-                                            .background(if (isFavTeam) amber.copy(alpha = 0.16f) else glassLight, pill)
-                                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                                    ) {
-                                        T(
-                                            if (isFavTeam) "★ Teams" else "☆ Teams",
-                                            12,
-                                            true,
-                                            if (isFavTeam) amber else textSecondary,
-                                            lines = 1,
-                                        )
+                                T("${m.league} · ${m.detail}", 13, true, textSecondary, Modifier.weight(1f), lines = 1)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (net.isNotBlank()) MicroBadge(net)
+                                    if (m.sides.isNotEmpty()) {
+                                        Box(
+                                            Modifier.cinemaFocusable(
+                                                shape = androidx.compose.foundation.shape.CircleShape,
+                                                backgroundColor = if (isFavTeam) amber.copy(alpha = 0.16f) else glassLight,
+                                                onClick = { teamPickerMatch = m },
+                                            )
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            T(
+                                                if (isFavTeam) "★" else "☆",
+                                                12,
+                                                true,
+                                                if (isFavTeam) amber else textSecondary,
+                                                lines = 1,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -231,20 +226,275 @@ private fun Main.WeeklyScheduleSection(demo: Boolean) {
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Logo(s.logo, 26)
-                                        T(s.name, 15, true, cream, Modifier.weight(1f), lines = 1)
+                                        Logo(s.logo, 28)
+                                        T(s.name, 16, true, cream, Modifier.weight(1f), lines = 1)
                                     }
                                 }
                             }
 
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .cinemaFocusable(
+                                        shape = pill,
+                                        showIdleBorder = true,
+                                        backgroundColor = glassLight,
+                                        onClick = {
+                                            remind(m.name, net.ifBlank { m.league }, m.start, m.start + 10800000)
+                                        },
+                                    )
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                T("Remind Me", 13, true, cream, lines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Main.SportsLiveSection(
+    matches: List<Match>,
+    now: List<Airing>,
+    selectedLeague: String,
+    wide: Boolean,
+    onOpenStats: (Match) -> Unit,
+) {
+    var options by remember { mutableStateOf<Pair<Match, List<Item>>?>(null) }
+    var teamPicker by remember { mutableStateOf<Match?>(null) }
+    val hidden = p.flag("hideScores")
+
+    options?.let { (game, list) ->
+        PickChannel(
+            title = game.name,
+            options = list,
+            subtitle = game.networks.joinToString(" / "),
+            emptyMessage =
+                if (game.networks.isNotEmpty())
+                    "No ${game.networks.joinToString(" / ")} channels found in your playlist."
+                else "No matching channels found for this game in your playlist.",
+            onBrowseAll = { go(0) },
+        ) { options = null }
+    }
+
+    teamPicker?.let { m ->
+        Dialog(onDismissRequest = { teamPicker = null }) {
+            GlassCard(Modifier.fillMaxWidth(), shape = roundLg, backgroundColor = surfaceElevated, hairline = true) {
+                Column(Modifier.padding(18.dp), verticalArrangement = gap) {
+                    T(m.name, 20, true, cream)
+                    m.sides.forEach { s ->
+                        val key = "team:" + s.name
+                        B((if (p.flag(key)) "★ " else "☆ ") + s.name, p.flag(key), Modifier.fillMaxWidth()) {
+                            p.save(key, !p.flag(key))
+                        }
+                    }
+                    B("Done", true, Modifier.fillMaxWidth()) { teamPicker = null }
+                }
+            }
+        }
+    }
+
+    val sorted =
+        remember(matches, selectedLeague, hidden, p.revision) {
+            matches
+                .filter { m ->
+                    when (selectedLeague) {
+                        "All" -> true
+                        "Live" -> m.live
+                        "My Teams" -> m.sides.any { p.flag("team:" + it.name) }
+                        else -> m.league == selectedLeague
+                    }
+                }
+                .sortedWith(
+                    compareByDescending<Match> { it.live }
+                        .thenByDescending { m -> m.sides.any { p.flag("team:" + it.name) } }
+                        .thenByDescending { !hidden && it.close }
+                        .thenBy { it.state == "post" }
+                        .thenBy { it.start }
+                )
+        }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            T("Live Scores", 20, true, cream)
+            T(
+                if (channels.firstOrNull()?.local == true) "Sample scores" else scoreNote,
+                13,
+                false,
+                textMuted,
+                lines = 1,
+            )
+        }
+
+        if (matches.isEmpty()) {
+            if (scoreNote == "Checking scores…") Skeleton()
+            else
+                GlassCard(Modifier.fillMaxWidth(), shape = round, hairline = true) {
+                    T(
+                        if (scoreNote == "Scores unavailable") "Scores unavailable — retrying automatically."
+                        else "No games listed today.",
+                        15,
+                        false,
+                        textSecondary,
+                        Modifier.padding(18.dp),
+                    )
+                }
+        } else if (sorted.isEmpty()) {
+            GlassCard(Modifier.fillMaxWidth(), shape = round, hairline = true) {
+                T(
+                    if (selectedLeague == "My Teams") "Tap ☆ on a game card to follow your favorite teams."
+                    else "No $selectedLeague games listed right now. Try All.",
+                    15,
+                    false,
+                    textSecondary,
+                    Modifier.padding(18.dp),
+                )
+            }
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(sorted, key = { i, m -> "$i-${m.league}|${m.eventId}|${m.name}" }) { _, m ->
+                    val net = m.networks.joinToString(" / ")
+                    val exact =
+                        remember(m, now) {
+                            if (!m.live) emptyList()
+                            else
+                                now.filter {
+                                    verified(m, it) ||
+                                        m.league == "Demo" && it.channel.title == "Sports One"
+                                }
+                        }
+                    val matched =
+                        remember(m, now, channels) {
+                            if (!m.live) emptyList() else matchGameChannels(m, now, channels)
+                        }
+                    val action: () -> Unit = {
+                        if (m.live) {
+                            if (exact.size == 1) tune(exact.first().channel)
+                            else if (matched.size == 1) tune(matched.first())
+                            else options = m to matched
+                        } else if (m.state == "pre") remind(m.name, net, m.start, m.start + 10800000)
+                        else if (m.eventId != "" && m.league in leagues) onOpenStats(m)
+                        else teamPicker = m
+                    }
+                    val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
+                    GlassCard(
+                        modifier = Modifier.width(if (wide) 348.dp else 296.dp),
+                        shape = roundLg,
+                        backgroundColor = Color(0xFF121722),
+                        hairline = true,
+                    ) {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                T(net.ifBlank { "TV TBD" }, 13, false, textSecondary, Modifier.weight(1f), lines = 1)
-                                Chip("Remind me") {
-                                    remind(m.name, net.ifBlank { m.league }, m.start, m.start + 10800000)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    if (m.live) LivePulseDot(7.dp)
+                                    T(
+                                        if (m.live) "LIVE · ${m.detail}" else "${m.league} · ${m.detail}",
+                                        13,
+                                        true,
+                                        if (m.live) cream.copy(alpha = 0.88f) else textSecondary,
+                                        lines = 1,
+                                    )
+                                    if (m.close && !hidden && m.live) {
+                                        MicroBadge("CLOSE", accent = true)
+                                    }
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (net.isNotBlank()) MicroBadge(net)
+                                    if (m.sides.isNotEmpty()) {
+                                        Box(
+                                            Modifier.cinemaFocusable(
+                                                shape = androidx.compose.foundation.shape.CircleShape,
+                                                backgroundColor = if (isFavTeam) amber.copy(alpha = 0.16f) else glassLight,
+                                                onClick = { teamPicker = m },
+                                            )
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            T(
+                                                if (isFavTeam) "★" else "☆",
+                                                12,
+                                                true,
+                                                if (isFavTeam) amber else textSecondary,
+                                                lines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (m.sides.isEmpty()) T(m.name, 16, true, cream, lines = 2)
+                            m.sides.take(2).forEach { s ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Logo(s.logo, 28)
+                                    T(s.name, 16, true, cream, Modifier.weight(1f), lines = 1)
+                                    if (!hidden) T(s.points, 20, true, cream, lines = 1)
+                                }
+                            }
+
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (m.eventId != "" && m.league in leagues) {
+                                    Box(
+                                        Modifier.weight(1f)
+                                            .cinemaFocusable(
+                                                shape = pill,
+                                                showIdleBorder = true,
+                                                backgroundColor = glassLight,
+                                                onClick = { onOpenStats(m) },
+                                            )
+                                            .padding(vertical = 9.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        T("Game Stats", 13, true, cream, lines = 1)
+                                    }
+                                }
+                                Box(
+                                    Modifier.weight(1f)
+                                        .cinemaFocusable(
+                                            shape = pill,
+                                            selected = m.live,
+                                            showIdleBorder = !m.live,
+                                            backgroundColor = if (m.live) activePillBg else glassLight,
+                                            onClick = action,
+                                        )
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    T(
+                                        if (m.live) if (exact.size == 1) "Watch Live" else "Find Channel"
+                                        else if (m.state == "pre") "Remind Me" else "Final",
+                                        13,
+                                        true,
+                                        if (m.live) obsidian else cream,
+                                        lines = 1,
+                                    )
                                 }
                             }
                         }
@@ -291,21 +541,25 @@ fun Main.OpenSports(wide: Boolean) {
         }
     val spot = gameSpot ?: liveSports.firstOrNull()
 
+    var statsMatch by remember { mutableStateOf<Match?>(null) }
     var showStatsDialog by remember { mutableStateOf(false) }
+    var selectedLeague by remember { mutableStateOf("All") }
+    val hidden = p.flag("hideScores")
     if (showStatsDialog) {
         Dialog(
-            onDismissRequest = { showStatsDialog = false },
+            onDismissRequest = { showStatsDialog = false; statsMatch = null },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            StatsPanel(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.90f)) {
+            StatsPanel(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.90f), match = statsMatch) {
                 showStatsDialog = false
+                statsMatch = null
             }
         }
     }
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
         item {
@@ -314,73 +568,28 @@ fun Main.OpenSports(wide: Boolean) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
-                    T("LIVE SPORTS & SCORES", 11, true, amberHighlight)
-                    T("Sports Hub", if (wide) 32 else 26, true, cream)
-                }
-                Chip("Game Stats") { showStatsDialog = true }
-            }
-        }
-
-        if (spot != null) {
-            item {
-                val chScrub = scrubbedChannel(spot.channel)
-                val (_, nextProg) = schedule(spot.channel)
-                Box(
-                    Modifier.fillMaxWidth()
-                        .heightIn(min = 240.dp, max = 330.dp)
-                        .clip(roundLg)
-                        .background(surfaceElevated)
-                ) {
-                    BroadcastArt(spot, Modifier.matchParentSize())
-                    Box(
-                        Modifier.matchParentSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(obsidian, obsidian.copy(alpha = 0.86f), Color.Transparent)
-                                )
-                            )
-                    )
-                    Box(
-                        Modifier.matchParentSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Transparent, obsidian.copy(alpha = 0.30f), obsidian.copy(alpha = 0.94f))
-                                )
-                            )
-                    )
-                    Column(
-                        Modifier.align(Alignment.BottomStart)
-                            .fillMaxWidth(if (wide) 0.68f else 1f)
-                            .padding(if (wide) 26.dp else 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            MicroBadge("LIVE", live = true)
-                            T(chScrub.title, 15, true, amberHighlight, lines = 1)
-                            chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
-                        }
-                        T(spot.program.label, if (wide) 34 else 24, true, cream, lines = 2)
-                        if (nextProg != "—") {
-                            T("Up next · $nextProg", 14, false, textSecondary, lines = 1)
-                        }
-                        H {
-                            B("▶  Watch Live", true) { tune(spot.channel) }
-                            B("Game Stats") { showStatsDialog = true }
+                Box(Modifier.weight(1f)) {
+                    H {
+                        (listOf("All", "Live", "My Teams") + leagues.keys.toList()).forEach { l ->
+                            Chip(l, selectedLeague == l) { selectedLeague = l }
                         }
                     }
                 }
+                Spacer(Modifier.width(10.dp))
+                Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
             }
         }
 
-        // ESPN Live Scores & Instant Tune
-        item { ScoreRow(board, now) }
+        // First-Party Live Scores & Instant Tune
+        item {
+            SportsLiveSection(board, now, selectedLeague, wide) { match ->
+                statsMatch = match
+                showStatsDialog = true
+            }
+        }
 
-        // 7-Day Weekly Schedule (Tomorrow through +6 days)
-        item { WeeklyScheduleSection(demo) }
+        // 7-Day Weekly Schedule (Tomorrow through +6 days, synced with top league bar)
+        item { WeeklyScheduleSection(demo, selectedLeague) }
 
         // Live Sports Channels On Now
         if (sportsChannels.isNotEmpty()) {

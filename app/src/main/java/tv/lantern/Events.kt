@@ -345,3 +345,68 @@ fun highlights(rows: List<Airing>, favorite: Set<String>): List<Airing> =
                 group.map { it.channel.channel }.distinct().size.coerceAtMost(12)
         }
         .map { g -> g.firstOrNull { it.channel.id in favorite } ?: g.first() }
+
+val liveQuickCategories =
+    listOf(
+        "All",
+        "Entertainment",
+        "News",
+        "Sports",
+        "Local",
+        "Movies",
+        "Documentary",
+        "Lifestyle",
+        "Kids",
+        "Music",
+        "24/7",
+    )
+
+private val entertainmentPattern =
+    Regex(
+        """(?i)\b(entertain|drama|comedy|bravo|tbs|tnt|usa network|fx|fxx|amc|syfy|a&e|paramount|lifetime|hallmark|e!|trutv|oxygen|bet|cw|pop|tv land|adult swim|comedy central|ion|we tv|own|freeform|ifc|sundance|bbc america)\b"""
+    )
+private val newsPattern =
+    Regex(
+        """(?i)\b(news|cnn|fox news|msnbc|cnbc|bloomberg|cbs news|abc news|nbc news|newsmax|newsnation|bbc|weather|c-?span|hln|fox business|sky news)\b"""
+    )
+private val localPattern =
+    Regex(
+        """(?i)\b(local|abc|cbs|nbc|fox|pbs|cw|wgn|mynetwork|me ?tv|antenna tv|cozi|grit|ion|telemundo|univision)\b"""
+    )
+private val movieChannelPattern =
+    Regex(
+        """(?i)\b(movie|cinema|film|hbo|showtime|starz|cinemax|tcm|epix|mgm|fxm|lmn|encore|flix|reelz|pixl|hallmark movies|lifetime movies)\b"""
+    )
+private val documentaryPattern =
+    Regex(
+        """(?i)\b(doc|documentary|discovery|history|nat ?geo|national geographic|science|animal planet|smithsonian|investigation|id\b|crime|american heroes|curiosity|vice|a&e|tlc)\b"""
+    )
+private val lifestylePattern =
+    Regex(
+        """(?i)\b(lifestyle|food|hgtv|diy|cooking|magnolia|tlc|home|garden|travel|motor ?trend|outdoor|hunting|fishing|sportsman|pursuit|bravo|oprah|own)\b"""
+    )
+private val kidsPattern =
+    Regex(
+        """(?i)\b(kid|kids|cartoon|disney|nick|nickelodeon|pbs kids|boomerang|baby|family|toon|junior|discovery family|universal kids)\b"""
+    )
+private val musicPattern =
+    Regex("""(?i)\b(music|mtv|vh1|cmt|vevo|stingray|radio|concert|bet soul|bet jams|gac|axs)\b""")
+private val twentyFourSevenPattern = Regex("""(?i)(24/7|24-7|24x7)""")
+
+fun matchesLiveCategory(channel: Item, category: String): Boolean {
+    if (category == "All") return true
+    val text = "${channel.genre} ${channel.title} ${channel.now}"
+    return when (category) {
+        "Sports" -> sportsPattern.containsMatchIn(text)
+        "Entertainment" -> entertainmentPattern.containsMatchIn(text)
+        "News" -> newsPattern.containsMatchIn(text)
+        "Local" -> localPattern.containsMatchIn(text)
+        "Movies" -> movieChannelPattern.containsMatchIn(text)
+        "Documentary" -> documentaryPattern.containsMatchIn(text)
+        "Lifestyle" -> lifestylePattern.containsMatchIn(text)
+        "Kids" -> kidsPattern.containsMatchIn(text)
+        "Music" -> musicPattern.containsMatchIn(text)
+        "24/7" -> twentyFourSevenPattern.containsMatchIn(text)
+        else -> channel.genre.equals(category, ignoreCase = true) || text.contains(category, ignoreCase = true)
+    }
+}

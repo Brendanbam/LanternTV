@@ -507,9 +507,72 @@ fun Main.schedule(m: Item): Pair<String, String> {
 @Composable
 fun Main.Live(wide: Boolean) {
     var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("All") }
+    var providerCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var pickingLiveCategory by remember { mutableStateOf(false) }
+    var liveCatSearch by remember(pickingLiveCategory) { mutableStateOf("") }
     var fav by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var channelSearch by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val current = p.current
+    val cleanOn = p.flag("cleanTitles", true)
+    val liveCategories =
+        remember(channels) {
+            channels
+                .mapNotNull { it.genre.trim().takeIf { g -> g.isNotEmpty() } }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .map { it.key to it.value }
+        }
+
+    if (pickingLiveCategory) {
+        Dialog(onDismissRequest = { pickingLiveCategory = false }) {
+            GlassCard(shape = roundLg, backgroundColor = surfaceElevated, hairline = true) {
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(18.dp),
+                    verticalArrangement = gap,
+                ) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            T("Live TV Categories", 22, true, cream)
+                            Chip("Close") { pickingLiveCategory = false }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        CinemaSearchBar(
+                            value = liveCatSearch,
+                            onValueChange = { liveCatSearch = it },
+                            placeholder = "Find a category",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    item {
+                        B("All Categories", providerCategory.isEmpty(), Modifier.fillMaxWidth()) {
+                            providerCategory = ""
+                            pickingLiveCategory = false
+                        }
+                    }
+                    itemsIndexed(
+                        liveCategories.filter { (cat, _) ->
+                            cat.contains(liveCatSearch.trim(), true) ||
+                                scrubTitle(cat, cleanOn).title.contains(liveCatSearch.trim(), true)
+                        },
+                        key = { i, (cat, _) -> "$i-$cat" },
+                    ) { _, (cat, count) ->
+                        val label = scrubTitle(cat, cleanOn).title.ifBlank { cat }
+                        B("$label ($count)", providerCategory == cat, Modifier.fillMaxWidth()) {
+                            providerCategory = cat
+                            filter = "All"
+                            pickingLiveCategory = false
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     @Composable
     fun playerStage(mod: Modifier) {
@@ -521,36 +584,37 @@ fun Main.Live(wide: Boolean) {
                     .weight(1f)
                     .clip(roundLg)
                     .background(Color.Black)
-                    .border(1.dp, amber.copy(alpha = 0.25f), roundLg)
+                    .border(1.dp, glassBorder, roundLg)
             ) {
                 Video(false)
             }
-            // Quick Info Strip below player
-            GlassCard(Modifier.fillMaxWidth(), shape = round) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            if (!wide || "live" in sectionsLoading || "live" in catalogErrors) {
+                GlassCard(Modifier.fillMaxWidth(), shape = round, hairline = true) {
                     Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f),
                     ) {
-                        MicroBadge("LIVE", live = true)
-                        T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
-                        chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
-                        if ("live" in sectionsLoading) {
-                            T("Refreshing…", 13, false, textSecondary, lines = 1)
-                        } else if ("live" in catalogErrors) {
-                            provider?.let { api ->
-                                B("Retry") { loadSection(api, "live") }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            MicroBadge("LIVE", live = true)
+                            T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
+                            chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
+                            if ("live" in sectionsLoading) {
+                                T("Refreshing…", 13, false, textSecondary, lines = 1)
+                            } else if ("live" in catalogErrors) {
+                                provider?.let { api ->
+                                    B("Retry") { loadSection(api, "live") }
+                                }
                             }
                         }
-                    }
-                    if (prevCh != null) {
-                        val prevScrub = scrubbedChannel(prevCh)
-                        T("Prev: ${prevScrub.title}", 13, true, amberHighlight, lines = 1)
+                        if (prevCh != null) {
+                            val prevScrub = scrubbedChannel(prevCh)
+                            T("Prev: ${prevScrub.title}", 13, true, amberHighlight, lines = 1)
+                        }
                     }
                 }
             }
@@ -594,33 +658,46 @@ fun Main.Live(wide: Boolean) {
                 if (statsOpen) {
                     StatsPanel(Modifier.fillMaxSize(), embedded = true)
                 } else {
-                    CinemaSearchBar(
-                        value = channelSearch,
-                        onValueChange = { channelSearch = it },
-                        placeholder = "Find a channel",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CinemaSearchBar(
+                            value = channelSearch,
+                            onValueChange = { channelSearch = it },
+                            placeholder = "Find a channel",
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (liveCategories.isNotEmpty()) {
+                            val catLabel =
+                                if (providerCategory.isNotEmpty())
+                                    "${scrubTitle(providerCategory, cleanOn).title.ifBlank { providerCategory }} ▾"
+                                else "Categories ▾"
+                            Chip(catLabel, selected = providerCategory.isNotEmpty()) {
+                                pickingLiveCategory = true
+                            }
+                        }
+                    }
                     H {
                         Chip("★ Favorites", fav) { fav = !fav }
-                        listOf("All", "Sports", "News", "Movies", "Kids").forEach { f ->
-                            Chip(f, filter == f) { filter = f }
+                        liveQuickCategories.forEach { f ->
+                            Chip(f, filter == f && providerCategory.isEmpty()) {
+                                filter = f
+                                providerCategory = ""
+                            }
                         }
                     }
                     val rows =
-                        remember(channels, fav, channelSearch, filter, p.revision) {
+                        remember(channels, fav, channelSearch, filter, providerCategory, p.revision) {
+                            val q = channelSearch.trim()
                             channels.filter {
                                 (!fav || p.flag("star" + it.id)) &&
-                                    it.title.contains(channelSearch.trim(), true) &&
-                                    (filter == "All" ||
-                                        (if (filter == "Sports")
-                                            sportsPattern.containsMatchIn(
-                                                it.genre + " " + it.title + " " + it.now
-                                            )
-                                        else
-                                            (it.genre + " " + it.title + " " + it.now).contains(
-                                                filter.removeSuffix("s"),
-                                                true,
-                                            )))
+                                    (q.isEmpty() ||
+                                        it.title.contains(q, true) ||
+                                        it.genre.contains(q, true)) &&
+                                    (if (providerCategory.isNotEmpty()) it.genre.equals(providerCategory, true)
+                                    else matchesLiveCategory(it, filter))
                             }
                         }
                     if (rows.isEmpty()) {

@@ -142,4 +142,29 @@ https://example.invalid/abc
         assertTrue(eventPattern.containsMatchIn("MTV Video Music Awards"))
         assertTrue(eventPattern.containsMatchIn("Holiday Special Live"))
     }
+
+    @Test
+    fun matchesRichLiveTvCategoriesAccurately() {
+        val tnt = Item("US| TNT HD", "https://example.invalid/1", 0, true, genre = "US| ENTERTAINMENT")
+        val cnn = Item("US| CNN HD", "https://example.invalid/2", 0, true, genre = "US| NEWS")
+        val wnbc = Item("US| NBC 4 New York", "https://example.invalid/3", 0, true, genre = "US| LOCAL")
+        val hbo = Item("US| HBO East", "https://example.invalid/4", 0, true, genre = "US| MOVIES")
+        val natGeo = Item("US| National Geographic", "https://example.invalid/5", 0, true, genre = "US| DOC")
+        val hgtv = Item("US| HGTV HD", "https://example.invalid/6", 0, true, genre = "US| LIFESTYLE")
+        val disney = Item("US| Disney Channel", "https://example.invalid/7", 0, true, genre = "US| KIDS")
+        val mtv = Item("US| MTV Live", "https://example.invalid/8", 0, true, genre = "US| MUSIC")
+        val office247 = Item("24/7 The Office", "https://example.invalid/9", 0, true, genre = "24/7 SHOWS")
+
+        assertTrue(matchesLiveCategory(tnt, "Entertainment"))
+        assertTrue(matchesLiveCategory(cnn, "News"))
+        assertTrue(matchesLiveCategory(wnbc, "Local"))
+        assertTrue(matchesLiveCategory(hbo, "Movies"))
+        assertTrue(matchesLiveCategory(natGeo, "Documentary"))
+        assertTrue(matchesLiveCategory(hgtv, "Lifestyle"))
+        assertTrue(matchesLiveCategory(disney, "Kids"))
+        assertTrue(matchesLiveCategory(mtv, "Music"))
+        assertTrue(matchesLiveCategory(office247, "24/7"))
+        assertFalse(matchesLiveCategory(cnn, "Kids"))
+        assertTrue(matchesLiveCategory(cnn, "All"))
+    }
 }
