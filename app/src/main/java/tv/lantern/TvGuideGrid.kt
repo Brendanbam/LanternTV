@@ -44,8 +44,26 @@ fun Main.TvGuideGrid(
                     (q.isBlank() ||
                         scrubbedChannel(ch).title.contains(q, true) ||
                         ch.title.contains(q, true))
-            }.take(160)
+            }
         }
+    var upcoming by remember { mutableStateOf<Pair<Item, Program>?>(null) }
+    upcoming?.let { (channel, program) ->
+        val saved = GameReminderManager.isReminded(p, program.label, program.start)
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { upcoming = null },
+            title = { T(program.label, 22, true) },
+            text = { T("${scrubbedChannel(channel).title}  ·  ${timeFmt.format(Date(program.start))}") },
+            confirmButton = {
+                B(if (saved) "Remove reminder" else "Remind me", true) {
+                    remind(program.label, channel.title, program.start, program.stop)
+                    upcoming = null
+                    onClose()
+                }
+            },
+            dismissButton = { B("Cancel") { upcoming = null } },
+            containerColor = surfaceElevated,
+        )
+    }
 
     Dialog(
         onDismissRequest = onClose,
@@ -71,7 +89,7 @@ fun Main.TvGuideGrid(
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             T("TV Guide Grid", 22, true, cream)
-                            T("Tap any channel or show to watch", 13, false, textSecondary)
+                            T("Select a live show to watch or a future show for a reminder", 13, false, textSecondary)
                         }
                         H {
                             Chip("Favorites", favOnly) { favOnly = !favOnly }
@@ -146,7 +164,7 @@ fun Main.TvGuideGrid(
                                             .sortedBy { it.start }
                                     }
                                 Row(
-                                    Modifier.fillMaxWidth().height(64.dp),
+                                    Modifier.fillMaxWidth().height(76.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(
@@ -232,8 +250,8 @@ fun Main.TvGuideGrid(
                                                                     if (isNow) amber.copy(alpha = 0.16f)
                                                                     else surfaceElevated,
                                                                 onClick = {
-                                                                    onClose()
-                                                                    tune(ch)
+                                    if (prog.start > System.currentTimeMillis()) upcoming = ch to prog
+                                    else { onClose(); tune(ch) }
                                                                 },
                                                             )
                                                             .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -241,14 +259,14 @@ fun Main.TvGuideGrid(
                                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                             T(
                                                                 prog.label,
-                                                                12,
+                                        15,
                                                                 true,
                                                                 if (isNow) cream else textSecondary,
                                                                 lines = 1,
                                                             )
                                                             T(
                                                                 "${timeFmt.format(Date(prog.start))} – ${timeFmt.format(Date(prog.stop))}",
-                                                                10,
+                                        13,
                                                                 false,
                                                                 if (isNow) amberHighlight else textMuted,
                                                                 lines = 1,

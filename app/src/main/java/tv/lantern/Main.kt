@@ -265,7 +265,8 @@ class Main : ComponentActivity() {
         if (connecting || "live" in sectionsLoading) return
         pendingReminder = null
         val matchCh =
-            channels.firstOrNull { ch ->
+            channels.firstOrNull { it.live && it.title.equals(net, true) }
+                ?: channels.firstOrNull { ch ->
                 ch.live && (net.isNotBlank() && ch.title.contains(net.substringBefore(" /").trim(), true))
             }
         if (matchCh != null) tune(matchCh)

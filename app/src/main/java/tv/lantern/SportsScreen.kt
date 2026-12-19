@@ -582,8 +582,7 @@ fun Main.OpenSports(wide: Boolean) {
     var showStatsDialog by remember { mutableStateOf(false) }
     var showStandings by remember { mutableStateOf(false) }
     var selectedLeague by remember { mutableStateOf("All") }
-    val hidden = p.flag("hideScores")
-    val spoilerFree = p.flag("spoilerFree")
+    val hidden = scoresHidden()
     if (showStandings) {
         StandingsDialog(selectedLeague) { showStandings = false }
     }
@@ -621,10 +620,7 @@ fun Main.OpenSports(wide: Boolean) {
                     Spacer(Modifier.width(10.dp))
                     H {
                         Chip("Standings") { showStandings = true }
-                        Chip(if (spoilerFree) "Spoiler-Free: ON" else "Spoiler-Free", spoilerFree) {
-                            p.save("spoilerFree", !spoilerFree)
-                        }
-                        Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
+                    Chip(if (hidden) "Show scores" else "Hide scores") { toggleScores() }
                     }
                 }
             } else {
@@ -636,10 +632,7 @@ fun Main.OpenSports(wide: Boolean) {
                     }
                     H {
                         Chip("Standings") { showStandings = true }
-                        Chip(if (spoilerFree) "Spoiler-Free: ON" else "Spoiler-Free", spoilerFree) {
-                            p.save("spoilerFree", !spoilerFree)
-                        }
-                        Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
+                    Chip(if (hidden) "Show scores" else "Hide scores") { toggleScores() }
                     }
                 }
             }

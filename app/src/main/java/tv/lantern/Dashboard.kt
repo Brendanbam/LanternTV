@@ -1,5 +1,6 @@
 package tv.lantern
 
+
 import android.content.Intent
 import android.provider.CalendarContract
 import androidx.compose.foundation.*
@@ -303,12 +304,7 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(if (p.flag("spoilerFree")) "Spoiler-Free: ON" else "Spoiler-Free", p.flag("spoilerFree")) {
-                    p.save("spoilerFree", !p.flag("spoilerFree"))
-                }
-                Chip(if (p.flag("hideScores")) "Show scores" else "Hide scores") {
-                    p.save("hideScores", !p.flag("hideScores"))
-                }
+                Chip(if (hidden) "Show scores" else "Hide scores") { toggleScores() }
             }
         }
         if (matches.any { it.league != "Demo" })
@@ -603,4 +599,12 @@ fun Main.EventRow(label: String, entries: List<Airing>) {
             }
         }
     }
+}
+
+internal fun Main.scoresHidden() = p.flag("hideScores") || p.flag("spoilerFree")
+
+internal fun Main.toggleScores() {
+    val hide = !scoresHidden()
+    p.save("hideScores", hide)
+    p.save("spoilerFree", false)
 }

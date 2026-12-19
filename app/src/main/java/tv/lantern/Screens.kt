@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
@@ -49,9 +50,9 @@ fun T(
 @Composable
 fun B(s: String, on: Boolean = false, mod: Modifier = Modifier, action: () -> Unit) {
     Box(
-        mod.defaultMinSize(44.dp, 44.dp)
-            .cinemaFocusable(shape = pill, selected = on, showIdleBorder = !on, onClick = action)
-            .background(if (on) amber else Color(0x1CFFFFFF), pill)
+        mod.defaultMinSize(48.dp, 48.dp)
+            .cinemaFocusable(shape = round, selected = on, showIdleBorder = !on, onClick = action)
+            .background(if (on) amber else Color(0x1CFFFFFF), round)
             .padding(horizontal = 20.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -91,13 +92,7 @@ private val destinations =
 
 @Composable
 private fun Main.BottomNavigation() {
-    val dadMode = p.flag("dadMode")
-    val visibleTabs =
-        destinations.filter {
-            it.page != LIST_PAGE &&
-                it.page != 3 &&
-                (!dadMode || it.page in setOf(HOME_PAGE, 0, SPORTS_PAGE))
-        }
+    val visibleTabs = destinations.filter { it.page != LIST_PAGE && it.page != 3 }
     HorizontalDivider(color = glassBorder)
     NavigationBar(containerColor = surfaceElevated, windowInsets = WindowInsets(0.dp)) {
         visibleTabs.forEach { tab ->
@@ -136,48 +131,28 @@ private fun Main.TopGlassNavBar(
             T("Lantern TV", 18, true, cream, lines = 1)
         }
 
-        // Center: Floating Frosted-Glass Pill Bar
-        Row(
-            Modifier.weight(1f, fill = false)
-                .padding(horizontal = 12.dp)
-                .horizontalScroll(rememberScrollState())
-                .clip(pill)
-                .background(glassPillBg)
-                .border(0.75.dp, glassBorder, pill)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        val tabs = destinations.filter { it.page != 3 }
+        val navState = rememberLazyListState()
+        LaunchedEffect(page) {
+            val index = tabs.indexOfFirst { it.page == page }
+            if (index >= 0 && navState.layoutInfo.visibleItemsInfo.none {
+                    it.index == index && it.offset >= 0 && it.offset + it.size <= navState.layoutInfo.viewportEndOffset
+                }) navState.scrollToItem(index)
+        }
+        androidx.compose.foundation.lazy.LazyRow(
+            Modifier.weight(1f).padding(horizontal = 12.dp),
+            state = navState, horizontalArrangement = Arrangement.Center,
         ) {
-            val dadMode = p.flag("dadMode")
-            destinations
-                .filter { it.page != 3 && (!dadMode || it.page in setOf(HOME_PAGE, 0, SPORTS_PAGE)) }
-                .forEach { dest ->
-                val isActive = dest.page == page
-                val label =
-                    if (dest.page == LIST_PAGE && savedCount > 0) "${dest.label} ($savedCount)"
-                    else dest.label
-                Row(
-                    Modifier.defaultMinSize(minHeight = 36.dp)
-                        .cinemaFocusable(
-                            shape = pill,
-                            selected = isActive,
-                            backgroundColor = if (isActive) activePillBg else Color.Transparent,
-                            onClick = { go(dest.page) },
-                        )
-                        .padding(horizontal = 16.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (dest.page == 0) {
-                        LivePulseDot(size = 6.dp)
-                    }
-                    T(
-                        label,
-                        14,
-                        isActive,
-                        if (isActive) obsidian else cream.copy(alpha = 0.80f),
-                        lines = 1,
-                    )
+            items(tabs, key = { it.page }) { tab ->
+                val active = page == tab.page
+                Box(Modifier.heightIn(min = 48.dp)
+                    .semantics { selected = active }
+                    .cinemaFocusable(shape = round, onClick = { go(tab.page) })
+                    .padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
+                    T(tab.label, 16, active, if (active) cream else cream.copy(alpha = 0.84f),
+                        Modifier.padding(vertical = 10.dp), lines = 1)
+                    if (active) Box(Modifier.align(Alignment.BottomCenter).width(42.dp)
+                        .height(3.dp).background(amber, pill))
                 }
             }
         }
@@ -188,7 +163,7 @@ private fun Main.TopGlassNavBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(40.dp)
+                Modifier.size(48.dp).semantics { contentDescription = "Search" }
                     .cinemaFocusable(
                         shape = CircleShape,
                         showIdleBorder = true,
@@ -200,7 +175,7 @@ private fun Main.TopGlassNavBar(
                 CinemaIcon("search", cream, 18.dp)
             }
             Box(
-                Modifier.size(40.dp)
+                Modifier.size(48.dp).semantics { contentDescription = "Watch on TV" }
                     .cinemaFocusable(
                         shape = CircleShape,
                         selected = p.destination.isNotEmpty(),
@@ -213,7 +188,7 @@ private fun Main.TopGlassNavBar(
                 CinemaIcon("cast", if (p.destination.isNotEmpty()) obsidian else cream, 18.dp)
             }
             Box(
-                Modifier.size(40.dp)
+                Modifier.size(48.dp).semantics { contentDescription = "Settings" }
                     .cinemaFocusable(
                         shape = CircleShape,
                         selected = page == 3,
@@ -233,7 +208,7 @@ private fun Main.TopGlassNavBar(
 fun Main.Lantern() {
     val density = LocalDensity.current
     val fontScale =
-        if (p.flag("largeMenus") || p.flag("dadMode")) density.fontScale * 1.18f
+        if (p.flag("largeMenus")) density.fontScale * 1.18f
         else density.fontScale
     CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
         MaterialTheme(colorScheme = palette) {
@@ -266,7 +241,7 @@ fun Main.Lantern() {
                 }
                 val savedScreens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 val wide = maxWidth >= 880.dp && maxWidth > maxHeight
-                val useTopPill = wide || maxWidth >= 600.dp
+            val useTopPill = maxWidth >= 900.dp && maxWidth > maxHeight && fontScale <= 1.32f
                 val stacked = !useTopPill
                 if (searchOpen) Finder { searchOpen = false }
                 if (multiViewOpen) MultiViewOverlay { multiViewOpen = false }
@@ -325,7 +300,7 @@ fun Main.Lantern() {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Box(
-                                        Modifier.size(40.dp)
+                Modifier.size(48.dp).semantics { contentDescription = "My List" }
                                             .cinemaFocusable(
                                                 shape = CircleShape,
                                                 selected = page == LIST_PAGE,
@@ -338,7 +313,7 @@ fun Main.Lantern() {
                                         CinemaIcon("list", if (page == LIST_PAGE) obsidian else cream, 18.dp)
                                     }
                                     Box(
-                                        Modifier.size(40.dp)
+                Modifier.size(48.dp).semantics { contentDescription = "Search" }
                                             .cinemaFocusable(
                                                 shape = CircleShape,
                                                 showIdleBorder = true,
@@ -350,7 +325,7 @@ fun Main.Lantern() {
                                         CinemaIcon("search", cream, 18.dp)
                                     }
                                     Box(
-                                        Modifier.size(40.dp)
+                Modifier.size(48.dp).semantics { contentDescription = "Watch on TV" }
                                             .cinemaFocusable(
                                                 shape = CircleShape,
                                                 selected = p.destination.isNotEmpty(),
@@ -363,7 +338,7 @@ fun Main.Lantern() {
                                         CinemaIcon("cast", if (p.destination.isNotEmpty()) obsidian else cream, 18.dp)
                                     }
                                     Box(
-                                        Modifier.size(40.dp)
+                Modifier.size(48.dp).semantics { contentDescription = "Settings" }
                                             .cinemaFocusable(
                                                 shape = CircleShape,
                                                 selected = page == 3,
@@ -797,7 +772,28 @@ fun Main.Live(wide: Boolean) {
             ) {
                 Video(false)
             }
-            if (!wide || "live" in sectionsLoading || "live" in catalogErrors) {
+            val (now, next) = schedule(current)
+            val running = programs[current.channel]?.firstOrNull { clock in it.start until it.stop }
+            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+            val times = running?.let { "${time.format(java.util.Date(it.start))} – ${time.format(java.util.Date(it.stop))}" }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    T(if (now == "No guide") chScrub.title else now, if (wide) 23 else 17, true, lines = 1)
+                    if (times != null || now != "No guide")
+                        T(listOfNotNull(chScrub.title, times).joinToString("  ·  "), 14, false, textSecondary, lines = 1)
+                }
+                B(if (p.destination.isBlank()) "Watch on TV" else "Back to tablet", true) { openTv() }
+            }
+            if (wide) {
+                Row(Modifier.fillMaxWidth().clip(round).background(glassLight).padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    T("Up Next", 15, true, amberHighlight, lines = 1)
+                    T(if (next == "—") "Schedule unavailable" else next, 15, false, cream, Modifier.weight(1f), lines = 1)
+                    Chip("Full Guide") { showGuideGrid = true }
+                }
+            }
+            if ("live" in sectionsLoading || "live" in catalogErrors) {
                 GlassCard(Modifier.fillMaxWidth(), shape = round, hairline = true) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -837,31 +833,9 @@ fun Main.Live(wide: Boolean) {
                 Modifier.fillMaxSize().padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Segmented Switcher: Channel Guide vs Live Game Stats
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clip(round)
-                        .background(obsidian.copy(alpha = 0.65f))
-                        .border(1.dp, glassBorder, round)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    listOf(false to "Channel Guide", true to "Live Game Stats").forEach { (isStats, label) ->
-                        val active = statsOpen == isStats
-                        Box(
-                            Modifier.weight(1f)
-                                .cinemaFocusable(
-                                    shape = RoundedCornerShape(10.dp),
-                                    selected = active,
-                                    backgroundColor = if (active) activePillBg else Color.Transparent,
-                                    onClick = { statsOpen = isStats },
-                                )
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            T(label, 14, true, if (active) obsidian else textSecondary, lines = 1)
-                        }
-                    }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    T(if (statsOpen) "Game stats" else "Channels", 20, true, cream, Modifier.weight(1f), lines = 1)
+                    Chip(if (statsOpen) "Channels" else "Stats", statsOpen) { statsOpen = !statsOpen }
                 }
 
                 if (statsOpen) {
@@ -878,49 +852,20 @@ fun Main.Live(wide: Boolean) {
                             placeholder = "Find a channel",
                             modifier = Modifier.weight(1f),
                         )
-                        val activeCat = providerCategory.isNotEmpty() || filter != "All"
-                        val catLabel =
-                            when {
-                                providerCategory.isNotEmpty() ->
-                                    "${scrubTitle(providerCategory, cleanOn).title.ifBlank { providerCategory }} ▾"
-                                filter != "All" -> "$filter ▾"
-                                else -> "Categories ▾"
-                            }
-                        Chip(catLabel, selected = activeCat) {
-                            pickingLiveCategory = true
-                        }
                     }
-                    Box(Modifier.fillMaxWidth()) {
-                        val visibleQuickCats =
-                            remember(p.revision) {
-                                applyCategoryPreferences(
-                                    liveQuickCategories,
-                                    hiddenCategories("live"),
-                                    pinnedCategories("live"),
-                                )
-                            }
-                        H(Modifier.padding(end = 24.dp)) {
-                            Chip("Guide Grid") { showGuideGrid = true }
-                            Chip("Multi-View") { multiViewOpen = true }
-                            Chip("★ Favorites", fav) { fav = !fav }
-                            visibleQuickCats.forEach { f ->
-                                Chip(f, filter == f && providerCategory.isEmpty()) {
-                                    filter = f
-                                    providerCategory = ""
-                                }
-                            }
-                            Chip("Manage") { managingLiveCats = true }
+                    H {
+                        Chip("All", !fav && filter == "All" && providerCategory.isEmpty(), accent = true) {
+                            fav = false
+                            filter = "All"
+                            providerCategory = ""
+                            channelSearch = ""
                         }
-                        Box(
-                            Modifier.align(Alignment.CenterEnd)
-                                .width(28.dp)
-                                .height(38.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(Color.Transparent, surfaceElevated)
-                                    )
-                                )
-                        )
+                        Chip("Favorites", fav, accent = true) { fav = !fav }
+                        if (!wide) Chip("Guide") { showGuideGrid = true }
+                        Chip(providerCategory.ifBlank { filter.takeUnless { it == "All" } ?: "Categories" },
+                            providerCategory.isNotBlank() || filter != "All") { pickingLiveCategory = true }
+                        Chip("Multi-View") { multiViewOpen = true }
+                        Chip("Manage") { managingLiveCats = true }
                     }
                     val rows =
                         remember(channels, fav, channelSearch, filter, providerCategory, p.revision) {
@@ -936,9 +881,10 @@ fun Main.Live(wide: Boolean) {
                         }
                     if (rows.isEmpty()) {
                         T(
-                            if (channelSearch.isNotBlank() || filter != "All")
-                                "No channels match your search."
-                            else "Tap a star beside a channel to add a favorite.",
+                            when {
+                                fav && channels.none { p.flag("star" + it.id) } -> "Tap All, then star a channel to add a favorite."
+                                else -> "No matches. Tap All to clear filters."
+                            },
                             15,
                             false,
                             textSecondary,
@@ -973,15 +919,7 @@ fun Main.Live(wide: Boolean) {
                             ) {
                                 Box(
                                     Modifier.size(44.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            listOf(
-                                                Color(0xFF1D4ED8),
-                                                Color(0xFF6D28D9),
-                                                Color(0xFF0F766E),
-                                                Color(0xFFB45309),
-                                            )[(m.title.hashCode() and 3)]
-                                        ),
+                                    .background(surfaceElevated),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (m.artworkUrl != null) Logo(m.artworkUrl, 34)
@@ -993,8 +931,6 @@ fun Main.Live(wide: Boolean) {
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
-                                        if (active) MicroBadge("LIVE", live = true)
-                                        chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
                                     }
                                     if (now == "No guide") {
                                         Row(
@@ -1032,8 +968,8 @@ fun Main.Live(wide: Boolean) {
             Modifier.fillMaxSize().padding(bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            playerStage(Modifier.weight(1.6f).fillMaxHeight())
             sideDrawer(Modifier.weight(1f).fillMaxHeight())
+            playerStage(Modifier.weight(2.42f).fillMaxHeight())
         }
     } else {
         Column(
@@ -1053,6 +989,7 @@ fun Main.Hero(
     details: Boolean = false,
     overlayTopInset: Dp = 76.dp,
     vodDetails: VodDetails? = null,
+    previewSeries: Boolean = false,
 ) {
     val clean = scrubbed(m)
     val fullBleedTop = series || details
@@ -1147,7 +1084,7 @@ fun Main.Hero(
                 ) {
                     if (!series && !details) {
                         T(
-                            if (p.progress(m) > 0) "CONTINUE WATCHING" else "FEATURED",
+                            if (p.progress(m) > 0) "CONTINUE WATCHING" else if (previewSeries) "FEATURED SERIES" else "FEATURED MOVIE",
                             12,
                             true,
                             amberHighlight,
@@ -1164,7 +1101,7 @@ fun Main.Hero(
                         MicroBadge(cert)
                     }
                 }
-                T(clean.title, 34, true, cream, lines = 2)
+                T(if (previewSeries) m.displayShow else clean.title, if (wideHero) 40 else 30, true, cream, lines = 2)
                 if (clean.subtitle.isNotBlank()) {
                     T(clean.subtitle, 15, true, amberHighlight, lines = 1)
                 }
@@ -1176,7 +1113,9 @@ fun Main.Hero(
                     T(desc, 15, false, textSecondary, lines = 2)
                 }
                 H {
-                    if (series) {
+                if (previewSeries) {
+                    B("View Episodes", true) { openSeries(m) }
+                } else if (series) {
                         B("▶  Play S${m.season} · E${m.episode}", true) { watch(m) }
                     } else {
                         if (p.progress(m) > 0) B("▶  Resume", true) { watch(m) }
@@ -1184,7 +1123,7 @@ fun Main.Hero(
                             B("▶  Play", p.progress(m) == 0L) { watch(m, 0) }
                         if (details) B("Watch on TV") { watch(m, cast = true) }
                     }
-                    if (series || details) SaveToList(m)
+                SaveToList(m)
                     val trailer = vodDetails?.trailerUrl
                     if (!trailer.isNullOrBlank()) {
                         val uriHandler = LocalUriHandler.current
@@ -1357,7 +1296,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                 .filter { it.show.isNotBlank() == series }
                 .let { if (series) it.distinctBy { m -> m.seriesKey } else it }
         }
-    var sort by androidx.compose.runtime.saveable.rememberSaveable(series) { mutableIntStateOf(0) }
+    var sort by androidx.compose.runtime.saveable.rememberSaveable(series) { mutableIntStateOf(3) }
     val alphabetical = sort == 1
     val matches =
         remember(list, q, genre, series) {
@@ -1377,7 +1316,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             else matches
         }
     val selected = detail
-    val columns = if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
+    val columns = if (wide && LocalConfiguration.current.screenWidthDp >= 1160) 6 else if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
     val scroll = rememberLazyListState()
     var lastFilter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     LaunchedEffect(series, activeCategory, q, sort, genre) {
@@ -1429,6 +1368,13 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             }
         }
         else {
+            if (q.isBlank() && genre == "All" && activeCategory == null && visible.isNotEmpty()) {
+                val featured = remember(visible, series, p.revision) {
+                    visible.firstOrNull { it.id == p.text("movie") && p.progress(it) > 0 }
+                        ?: visible.first()
+                }
+                item { Hero(featured, previewSeries = series) }
+            }
             stickyHeader {
                 Column(
                     Modifier.fillMaxWidth().background(obsidian).padding(bottom = 12.dp),
@@ -1450,35 +1396,26 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                             else
                                 Chip(if (wide) "Categories ▾" else "Filter", activeCategory != null) { pickingCategory = true }
                         }
-                        Chip(listOf("Sort", "A–Z", "Year ↓", "Added ↓")[sort], sort != 0) {
-                            sort = (sort + 1) % 4
+                    var choosingSort by remember { mutableStateOf(false) }
+                    val orders = listOf("Provider order", "A–Z", "Release year", "Recently added")
+                    Box {
+                        Chip(if (wide) orders[sort] + " ▾" else "Sort ▾", sort != 0) { choosingSort = true }
+                        DropdownMenu(expanded = choosingSort, onDismissRequest = { choosingSort = false }) {
+                            orders.forEachIndexed { index, label ->
+                                DropdownMenuItem(text = { Text(label) }, onClick = { sort = index; choosingSort = false })
+                            }
                         }
                     }
+                    }
                     if (activeCategory != null) T(activeCategory.name, 13, true, amberHighlight, lines = 1)
-                    if (!series && categories.isEmpty() && list.any { it.genre.isNotBlank() })
-                        H {
-                            (listOf("All") +
-                                    list
-                                        .map { it.genre }
-                                        .filter { it.isNotBlank() }
-                                        .distinct()
-                                        .sorted())
-                                .forEach { g -> Chip(g, g == genre) { genre = g } }
-                        }
+                val genres = remember(list) {
+                    list.asSequence().map { it.genre }.filter { it.isNotBlank() }.distinct().sorted().toList()
                 }
-            }
-            if (
-                !series &&
-                    list.isNotEmpty() &&
-                    q.isBlank() &&
-                    genre == "All" &&
-                    activeCategory == null
-            ) {
-                val resume =
-                    list.find { it.id == p.text("movie") && p.progress(it) > 0 }
-                        ?: list.find { p.progress(it) > 0 }
-                        ?: list.firstOrNull()?.takeIf { provider == null }
-                if (resume != null) item { Hero(resume) }
+                if (genres.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = gap) {
+                    item { Chip(if (series) "All Shows" else "All Movies", genre == "All") { genre = "All" } }
+                    items(genres) { g -> Chip(g, genre == g) { genre = g } }
+                }
+                }
             }
             item {
                 T(
@@ -1487,13 +1424,14 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                         when {
                             kind in sectionsLoading || connecting || refreshingCatalog == kind ->
                                 "Refreshing library…"
-                            provider != null && load == null -> "Couldn’t load this library"
+                            provider != null && load == null -> "Library unavailable. Try refreshing or choose a category."
                             load != null && load.hiddenByRegion > 0 ->
                                 "No English or US titles found"
                             else -> if (series) "No TV shows available" else "No movies available"
                         }
                     } else if (visible.isEmpty()) "No matching titles"
-                    else if (series) "All Shows" else "Browse Movies",
+                    else if (sort == 3 && visible.firstOrNull()?.addedAt?.let { it > 0 } == true) "New Arrivals"
+                    else if (series) "TV Shows" else "Movies",
                     24,
                     true,
                 )
@@ -1562,8 +1500,13 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                                         onClick = { if (series) openSeries(m) else detail = m },
                                     )
                             ) {
-                                LibraryArtwork(m, 2f / 3f, clean.title)
-                                if (qualityBadge != null) {
+                                LibraryArtwork(m, 2f / 3f, if (series) m.displayShow else clean.title)
+                            if (!series && p.flag("done" + m.id)) Box(Modifier.align(Alignment.BottomStart).padding(8.dp)) {
+                                MicroBadge("Watched", accent = true)
+                            } else if (!series && p.progress(m) > 0L) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
+                                Bar(p.ratio(m))
+                            }
+                            if (qualityBadge != null) {
                                     Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                                         MicroBadge(qualityBadge, accent = true)
                                     }
@@ -1739,6 +1682,9 @@ fun Main.Settings(wide: Boolean) {
     @Composable
     fun playback(mod: Modifier) {
         Panel("Playback", mod) {
+            Setting("Prefer reliable channel sources", checked = p.flag("smartMirror", true)) {
+                p.save("smartMirror", !p.flag("smartMirror", true))
+            }
             listOf(
                     Triple("Automatic buffer adjustment", "autoBuffer", true),
                     Triple("Auto-switch backup stream", "autoFailover", true),
@@ -1780,10 +1726,10 @@ fun Main.Settings(wide: Boolean) {
     }
     @Composable
     fun access(mod: Modifier) {
-        Panel("Accessibility & TV", mod) {
+        Panel("Accessibility", mod) {
+            Setting("Large text", checked = p.flag("largeMenus")) { p.save("largeMenus", !p.flag("largeMenus")) }
             Setting("Closed captions", checked = p.flag("cc")) { p.save("cc", !p.flag("cc")) }
             Setting("Caption size", p.text("size", "Large")) { sheet = "Caption size" }
-            Setting("Favorite TV", p.text("tv", "Choose")) { sheet = "Favorite TV" }
         }
     }
     var section by remember { mutableStateOf("Appearance") }
@@ -1799,7 +1745,8 @@ fun Main.Settings(wide: Boolean) {
         val sections =
             listOf(
                 "Appearance" to "home",
-                "Captions & TV" to "cast",
+            "Accessibility" to "captions",
+            "Watch on TV" to "cast",
                 "Playback" to "movies",
                 "Sports" to "sports",
                 "Advanced" to "settings",
@@ -1840,20 +1787,7 @@ fun Main.Settings(wide: Boolean) {
                     val cleanOn = p.flag("cleanTitles", true)
                     val ambientOn = p.flag("ambientGlow", true)
                     val largeOn = p.flag("largeMenus", false)
-                    val dadOn = p.flag("dadMode", false)
-                    Panel("Warm Cinema & Readability", Modifier.fillMaxWidth()) {
-                        Setting(
-                            "Simple / Dad Mode",
-                            checked = dadOn,
-                        ) {
-                            p.save("dadMode", !dadOn)
-                        }
-                        Setting(
-                            "Smart Mirror Learning",
-                            checked = p.flag("smartMirror", true),
-                        ) {
-                            p.save("smartMirror", !p.flag("smartMirror", true))
-                        }
+                Panel("Appearance", Modifier.fillMaxWidth()) {
                         Setting("Clean up channel & movie titles", checked = cleanOn) {
                             p.save("cleanTitles", !cleanOn)
                         }
@@ -1896,23 +1830,20 @@ fun Main.Settings(wide: Boolean) {
                         Setting("Ambient Lantern Glow", checked = ambientOn) {
                             p.save("ambientGlow", !ambientOn)
                         }
-                        Setting("Large 10-Foot Text", checked = largeOn) {
-                            p.save("largeMenus", !largeOn)
-                        }
                     }
                 }
                 "Playback" -> playback(Modifier.fillMaxWidth())
-                "Captions & TV" -> access(Modifier.fillMaxWidth())
+            "Accessibility" -> access(Modifier.fillMaxWidth())
+            "Watch on TV" -> Panel("Watch on TV", Modifier.fillMaxWidth()) {
+                Setting("Favorite TV", p.text("tv", "Choose")) { sheet = "Favorite TV" }
+                Setting(if (p.destination.isBlank()) "Choose a TV" else "Back to tablet", p.destination) { openTv() }
+                T("Choose a trusted device on your Wi-Fi. Direct casting shares the full stream address with it.", 15, false, textSecondary)
+            }
                 "Sports" ->
                     Panel("Game day", Modifier.fillMaxWidth()) {
-                        Setting("Spoiler-Free Scores", checked = p.flag("spoilerFree")) {
-                            p.save("spoilerFree", !p.flag("spoilerFree"))
-                        }
+                    Setting("Hide scores until revealed", checked = scoresHidden()) { toggleScores() }
                         Setting("Crunch Time Alerts", checked = p.flag("crunchTimeAlerts", true)) {
                             p.save("crunchTimeAlerts", !p.flag("crunchTimeAlerts", true))
-                        }
-                        Setting("Hide scores", checked = p.flag("hideScores")) {
-                            p.save("hideScores", !p.flag("hideScores"))
                         }
                         Setting("Live ticker in player", checked = p.flag("ticker")) {
                             p.save("ticker", !p.flag("ticker"))
@@ -2041,7 +1972,7 @@ fun Main.Settings(wide: Boolean) {
     else
         Column(verticalArrangement = gap) {
             H {
-                listOf("Appearance", "Captions & TV", "Playback", "Sports", "Advanced").forEach {
+                listOf("Appearance", "Accessibility", "Watch on TV", "Playback", "Sports", "Advanced").forEach {
                     label ->
                     Chip(label, section == label) {
                         section = label

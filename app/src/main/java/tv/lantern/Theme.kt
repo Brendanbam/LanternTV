@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 // Concept #1: Apple TV+ Minimalist Glass Design Tokens
-val obsidian = Color(0xFF05070B)
+val obsidian = Color(0xFF080E18)
 val surfaceElevated = Color(0xFF0E121B)
 val glassSurface = Color(0xD9101520)
 val glassPillBg = Color(0xA6161B26)
@@ -58,13 +58,13 @@ val glassLight = Color(0x14FFFFFF)
 val activePillBg = Color(0xFFF8FAFC)
 val amberHighlight = Color(0xFFFFC15E)
 val textSecondary = Color(0xFF94A3B8)
-val textMuted = Color(0xFF7C8EA6)
+val textMuted = Color(0xFF99A9BF)
 val liveRed = Color(0xFFEF4444)
 val emeraldLive = Color(0xFF34D399)
 
 // Backward-compatible aliases
 val navy = obsidian
-val amber = Color(0xFFF5A623)
+val amber = Color(0xFFFFB442)
 val cream = Color(0xFFF8FAFC)
 val muted = textSecondary
 
@@ -241,7 +241,7 @@ fun Chip(
         }
     Box(
         modifier
-            .defaultMinSize(minHeight = 36.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .cinemaFocusable(shape = pill, selected = selected, onClick = onClick)
             .background(bg, pill)
             .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -250,7 +250,7 @@ fun Chip(
         Text(
             text = label,
             color = if (selected) obsidian else cream,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -271,7 +271,7 @@ fun CinemaSearchBar(
     var focused by remember { mutableStateOf(false) }
     Row(
         modifier
-            .height(44.dp)
+            .heightIn(min = 48.dp)
             .clip(pill)
             .background(glassLight)
             .then(

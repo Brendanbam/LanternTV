@@ -78,9 +78,8 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             ).distinctBy { it.id }.take(4)
         }
     var heroSlideIdx by remember(heroSlides) { mutableIntStateOf(0) }
-    val dadMode = p.flag("dadMode")
-    LaunchedEffect(heroSlides.size, dadMode) {
-        if (heroSlides.size > 1 && !dadMode) {
+    LaunchedEffect(heroSlides.size) {
+        if (heroSlides.size > 1) {
             while (isActive) {
                 delay(9000)
                 heroSlideIdx = (heroSlideIdx + 1) % heroSlides.size
@@ -193,7 +192,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 .distinctBy { it.program.label.lowercase() to it.channel.id }
                 .take(18)
         }
-    val spot = gameSpot ?: specials.firstOrNull() ?: sports.firstOrNull()
+    val spot = gameSpot ?: if (feature == null) specials.firstOrNull() ?: sports.firstOrNull() else null
     val columns = if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
     val savedChunks = remember(saved, columns) { saved.chunked(columns) }
     val hPad = if (wide) 24.dp else 16.dp
@@ -288,7 +287,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 LaunchedEffect(spot.channel.id) { heroAccent = amber }
                 Box(
                     Modifier.fillMaxWidth()
-                        .heightIn(min = if (wide) 380.dp else 320.dp)
+                        .heightIn(min = if (wide) 344.dp else 310.dp)
                         .background(surfaceElevated)
                 ) {
                     BroadcastArt(spot, Modifier.matchParentSize())
@@ -358,7 +357,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     }
                     Box(
                         Modifier.fillMaxWidth()
-                            .heightIn(min = if (wide) 380.dp else 320.dp)
+                            .heightIn(min = if (wide) 344.dp else 310.dp)
                             .background(surfaceElevated)
                     ) {
                         if (heroBmp != null) {
@@ -416,14 +415,14 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                         else if (slideItem.show.isBlank()) "FEATURED MOVIE" else "FEATURED SERIES",
                                         12,
                                         true,
-                                        cream.copy(alpha = 0.72f),
+                                        amberHighlight,
                                         lines = 1,
                                     )
                                     clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
                                         MicroBadge(it, accent = true)
                                     }
                                 }
-                                T(clean.title, if (wide) 44 else 30, true, cream, lines = 2)
+                                T(clean.title, if (wide) 48 else 30, true, cream, lines = 2)
                                 val metaParts =
                                     listOfNotNull(
                                         clean.subtitle.takeIf { it.isNotBlank() },
@@ -443,13 +442,14 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     Box(Modifier.width(260.dp).padding(vertical = 2.dp)) { Bar(p.ratio(slideItem)) }
                                 }
                                 H {
-                                    B(if (resume) "▶  Resume" else "▶  View Details", true) {
-                                        if (resume) watch(slideItem) else openLibraryItem(slideItem)
-                                    }
-                                    if (resume) B("View Details") { openLibraryItem(slideItem) }
+                            val playable = slideItem.url.isNotBlank() && slideItem.show.isBlank()
+                            B(when { resume -> "▶  Resume"; playable -> "▶  Watch Now"; else -> "View Details" }, true) {
+                                if (resume || playable) watch(slideItem) else openLibraryItem(slideItem)
+                            }
+                            if (resume || playable) B("Details") { openLibraryItem(slideItem) }
                                     SaveToList(slideItem)
                                 }
-                                if (heroSlides.size > 1 && !dadMode) {
+                            if (heroSlides.size > 1) {
                                     Row(
                                         Modifier.padding(top = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -505,66 +505,56 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             }
         }
 
-        if (dadMode) {
-            item {
-                Box(Modifier.padding(horizontal = hPad)) {
-                    GlassCard(Modifier.fillMaxWidth(), shape = round, hairline = true) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                T("SIMPLE MODE", 11, true, amberHighlight)
-                                T("Favorite Channels, Tonight’s Games & Continue Watching", 15, true, cream)
-                            }
-                            H {
-                                B("Live TV") { go(0) }
-                                B("Exit Simple Mode") { p.save("dadMode", false) }
-                            }
-                        }
-                    }
-                }
-            }
-            val dadFavs = if (favorites.isNotEmpty()) favorites else recent.ifEmpty { channels.take(8) }
-            if (dadFavs.isNotEmpty()) {
-                item {
-                    Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        T("Favorite Channels", 24, true, cream)
-                        LazyRow(
-                            contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            itemsIndexed(dadFavs, key = { i, ch -> "dad-$i-${ch.id}" }) { _, channel ->
-                                val chScrub = scrubbedChannel(channel)
-                                GlassCard(
-                                    modifier = Modifier.width(240.dp),
-                                    shape = roundLg,
-                                    onClick = { tune(channel) },
-                                ) {
-                                    Row(
-                                        Modifier.padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Logo(channel.artworkUrl, 40)
-                                        T(chScrub.title, 17, true, cream, Modifier.weight(1f), lines = 2)
+        if (continuing.isNotEmpty()) item {
+            Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                T("Continue Watching", 23, true)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val tile = if (wide) (maxWidth - 36.dp) / 4 else 232.dp
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        itemsIndexed(continuing, key = { i, m -> "resume-$i-${m.id}" }) { _, m ->
+                            Box(Modifier.width(tile).aspectRatio(16f / 9f)
+                                .cinemaFocusable(shape = round, onClick = { watch(m) })) {
+                                LibraryArtwork(m, 16f / 9f, scrubbed(m).title)
+                                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF505080F))))
+                                    .padding(start = 12.dp, end = 12.dp, top = 24.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        T(if (m.show.isBlank()) m.displayTitle else "${m.displayShow} · S${m.season} E${m.episode}",
+                                            16, true, cream, Modifier.weight(1f), lines = 1)
+                                        val left = p.prefs.getLong("d" + m.id, 0L) - p.progress(m)
+                                        if (left > 0) T("${(left + 59999) / 60000}m left", 12, false, cream)
                                     }
+                                    Bar(p.ratio(m))
                                 }
                             }
                         }
                     }
                 }
             }
-            item { Box(Modifier.padding(horizontal = hPad)) { ScoreRow(board, now) } }
-            if (continuing.isNotEmpty()) {
-                item {
-                    Box(Modifier.padding(horizontal = hPad)) {
-                        HomeShelf("Continue Watching", continuing, wide, action = ::openLibraryItem)
+        }
+        val picks = favorites.ifEmpty { recent.ifEmpty { channels.take(8) } }
+        if (picks.isNotEmpty()) item {
+            Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                T(when { favorites.isNotEmpty() -> "Favorite Channels"; recent.isNotEmpty() -> "Recent Channels"; else -> "Live Channels" }, 23, true)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val tile = if (wide) (maxWidth - 60.dp) / 6 else 156.dp
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        itemsIndexed(picks, key = { i, ch -> "network-$i-${ch.id}" }) { _, ch ->
+                            GlassCard(Modifier.width(tile), shape = round, onClick = { tune(ch) }) {
+                                Row(Modifier.fillMaxWidth().heightIn(min = 84.dp).padding(10.dp),
+                                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                                    if (!ch.artworkUrl.isNullOrBlank()) {
+                                        Logo(ch.artworkUrl, 40)
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    T(scrubbedChannel(ch).title, 16, true, lines = 2)
+                                }
+                            }
+                        }
                     }
                 }
             }
-            return@LazyColumn
         }
 
         // 2. Live Scores & Instant Tune Ribbon (immediately below Hero like Concept #1)
@@ -596,89 +586,6 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         onSeeAll = { go(2) },
                         action = ::openLibraryItem,
                     )
-                }
-            }
-        }
-
-        // 5. Jump Back In Strip (Last Watched Live + In-Progress VOD)
-        if (recent.isNotEmpty() || continuing.isNotEmpty()) {
-            item {
-                Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        T("Jump Back In", 22, true, cream)
-                        T("Resume where you left off", 14, false, textMuted)
-                    }
-                    LazyRow(
-                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        itemsIndexed(recent.take(3), key = { i, ch -> "$i-recent-${ch.id}" }) { _, ch ->
-                            val chScrub = scrubbedChannel(ch)
-                            val (nowProg, _) = schedule(ch)
-                            GlassCard(
-                                modifier = Modifier.width(if (wide) 290.dp else 250.dp),
-                                shape = round,
-                                onClick = { tune(ch) },
-                            ) {
-                                Row(
-                                    Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Box(
-                                        Modifier.size(56.dp, 44.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(surfaceElevated),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Logo(ch.artworkUrl, 36)
-                                        Box(Modifier.align(Alignment.TopStart).padding(4.dp)) {
-                                            LivePulseDot(7.dp)
-                                        }
-                                    }
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
-                                            chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
-                                        }
-                                        val progLabel = if (nowProg == "No guide") "Live broadcast" else nowProg
-                                        T(progLabel, 13, false, textSecondary, lines = 1)
-                                    }
-                                }
-                            }
-                        }
-                        itemsIndexed(continuing.take(6), key = { i, m -> "$i-cont-${m.id}" }) { _, m ->
-                            val clean = scrubbed(m)
-                            GlassCard(
-                                modifier = Modifier.width(if (wide) 290.dp else 250.dp),
-                                shape = round,
-                                onClick = { watch(m) },
-                            ) {
-                                Row(
-                                    Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Box(Modifier.size(56.dp, 44.dp).clip(RoundedCornerShape(10.dp))) {
-                                        LibraryArtwork(m, 1.27f, clean.title)
-                                    }
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        T(clean.title, 15, true, cream, lines = 1)
-                                        if (m.show.isNotBlank()) {
-                                            T("S${m.season} · E${m.episode}", 12, false, textSecondary, lines = 1)
-                                        }
-                                        Bar(p.ratio(m))
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -779,48 +686,6 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                             }
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 6. Favorite Channels
-        if (favorites.isNotEmpty()) {
-            item {
-                Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    T("Favorite Channels", 22, true, cream)
-                    LazyRow(
-                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        itemsIndexed(favorites, key = { i, channel -> "$i-${channel.id}" }) { _, channel ->
-                            val chScrub = scrubbedChannel(channel)
-                            val (nowProg, _) = schedule(channel)
-                            GlassCard(
-                                modifier = Modifier.width(if (wide) 224.dp else 184.dp),
-                                shape = round,
-                                onClick = { tune(channel) },
-                            ) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Logo(channel.artworkUrl, 34)
-                                        chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
-                                    }
-                                    T(chScrub.title, 16, true, cream, lines = 1)
-                                    T(
-                                        if (nowProg == "No guide") "Live broadcast" else nowProg,
-                                        13,
-                                        false,
-                                        textSecondary,
-                                        lines = 2,
-                                    )
                                 }
                             }
                         }
