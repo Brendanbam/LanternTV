@@ -185,6 +185,25 @@ abstract class Capture {
             root.draw(Canvas(frame))
             File(dir, "$prefix-Guide.png").outputStream().use { frame.compress(Bitmap.CompressFormat.PNG, 100, it) }
             frame.recycle()
+
+            // Only one movie has been opened. Other results come from credits and provider data.
+            val first = Item("The Color of Money (MULTI) (1986)", "one", 0)
+            p.catalog = listOf(first, Item("Top Gun (1986)", "two", 0),
+                Item("Mission: Impossible (1996)", "three", 0, castNames = listOf("Tom Cruise")),
+                Item("Another movie", "four", 0))
+            a.vodDetailsCache[first.id] = VodDetails(cast = listOf("Tom Cruise"))
+            a.creditCache["tom cruise|false"] = Credits(setOf(Credit("topgun", 1986, false)))
+            a.searchInitialQuery = "Tom Cruise"
+            a.setContent { a.Finder {} }
+            idle(350)
+            repeat(6) { Thread.sleep(30); idle(100) }
+            val finder = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            assertTrue(finder.isShowing)
+            val results = requireNotNull(finder.window).decorView
+            val image = Bitmap.createBitmap(results.width, results.height, Bitmap.Config.ARGB_8888)
+            results.draw(Canvas(image))
+            File(dir, "$prefix-Actor.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            image.recycle()
         }
         ctrl.pause().stop().destroy()
     }

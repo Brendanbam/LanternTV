@@ -1,4 +1,12 @@
-# Lantern TV US · 2.33
+# Lantern TV US · 2.34
+
+## New in 2.34
+
+- Tap Trailer on a movie or show to view it in Lantern. Direct video previews use a separate player and YouTube uses its embedded player. Close or Back returns to details. Some publishers disable embedded playback.
+- Tap a cast member or type a name and select Find actor. Lantern combines provider cast data with matching credits from TMDB when configured, otherwise Apple movie search and TVmaze. Only the requested actor name is used as the search term. Your IPTV login and library are not sent to the credit services.
+- Results show available matches in loaded categories. Credits can be incomplete, especially for alternate titles or missing years. Local matches stay available when a lookup fails.
+
+## Version 2.33
 
 ## New in 2.33
 

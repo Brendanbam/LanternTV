@@ -116,7 +116,10 @@ fun Main.Finder(close: () -> Unit) {
         produceState<Credits?>(null) {
             if (actorMode) {
                 val person = actor
-                value = withContext(Dispatchers.IO) { lookupCredits(person, apiKey) }
+                val cacheKey = person.trim().lowercase() + "|" + apiKey.isNotBlank()
+                val results = creditCache[cacheKey] ?: withContext(Dispatchers.IO) { lookupCredits(person, apiKey) }
+                if (!results.incomplete && results.titles.isNotEmpty()) creditCache[cacheKey] = results
+                value = results
             }
         }
     }
@@ -170,7 +173,7 @@ fun Main.Finder(close: () -> Unit) {
                 .background(obsidian.copy(alpha = 0.88f))
                 .systemBarsPadding()
                 .imePadding()
-                .padding(24.dp),
+                .padding(if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600) 8.dp else 24.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             GlassCard(
@@ -190,7 +193,7 @@ fun Main.Finder(close: () -> Unit) {
                             placeholder = "Search movies, shows, actors, channels, or teams…",
                             modifier = Modifier.weight(1f),
                         )
-                        Chip("🎤 Voice") { launchVoiceSearch { spoken -> changeQuery(spoken) } }
+                        Chip(if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600) "Voice" else "🎤 Voice") { launchVoiceSearch { spoken -> changeQuery(spoken) } }
                         Chip("Close") { close() }
                     }
                     H {
@@ -206,7 +209,7 @@ fun Main.Finder(close: () -> Unit) {
                     if (actorMode) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
                             T(when {
-                                credits == null -> "Looking up credits…"
+                                credits == null || hits == null -> "Looking up credits…"
                                 credits?.incomplete == true -> "Some credits couldn’t load. Showing available matches."
                                 else -> "In your loaded library · ${hits?.size ?: 0} matches"
                             }, 15, false, textSecondary, Modifier.weight(1f))

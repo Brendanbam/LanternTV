@@ -102,7 +102,8 @@ internal fun castMatches(
         if (!actorOnly && d != null && (matches(d.director) || matches(d.genre))) return@filter true
         if (index.isEmpty()) return@filter false
         val raw = if (show) item.show else item.title
-        val title = scrubTitle(raw, true, item.releaseYear).title
+        // Some providers put quality tags before the year, others after it.
+        val title = scrubTitle(scrubTitle(raw, true, item.releaseYear).title).title
         index[canonical(title)]?.any {
             it.show == show && (it.year == null || item.releaseYear == 0 || kotlin.math.abs(it.year - item.releaseYear) <= 1)
         } == true

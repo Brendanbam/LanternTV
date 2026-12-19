@@ -1882,6 +1882,7 @@ fun Main.Settings(wide: Boolean) {
                                 B("Save TMDB Key", tmdbDraft.trim().isNotEmpty()) {
                                     p.save("tmdbApiKey", tmdbDraft.trim())
                                     vodDetailsCache.clear()
+                                    creditCache.clear()
                                     p.notice = if (tmdbDraft.isBlank()) "TMDB key cleared" else "TMDB key saved"
                                 }
                             }

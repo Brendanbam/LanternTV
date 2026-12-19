@@ -26,7 +26,7 @@ class TrailerAndCreditsTest {
 
     @Test fun unopenedMoviesMatchCreditsAndRejectWrongRemake() {
         val current = Item("The Color of Money (1986)", "one", 0)
-        val unopened = Item("4K| Top Gun (1986)", "two", 0)
+        val unopened = Item("4K| Top Gun (MULTI) (1986)", "two", 0)
         val later = Item("Top Gun (2021)", "three", 0)
         val other = Item("Other", "four", 0)
         val credits = lookupCredits("Tom Cruise", "") { u ->

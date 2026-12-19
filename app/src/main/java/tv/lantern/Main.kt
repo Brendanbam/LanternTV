@@ -44,6 +44,9 @@ class Main : ComponentActivity() {
     var heroAccent by mutableStateOf(amber)
     var searchOpen by mutableStateOf(false)
     var trailerItem by mutableStateOf<Pair<String, String>?>(null)
+    internal val creditCache = object : LinkedHashMap<String, Credits>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Credits>?) = size > 24
+    }
     var actorLibrary by mutableStateOf<Map<String, List<Item>>>(emptyMap())
     var searchInitialQuery by mutableStateOf("")
     var pendingReminder by mutableStateOf<Pair<String, String>?>(null)
