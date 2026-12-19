@@ -106,12 +106,24 @@ fun searchLibrary(
 
 @Composable
 fun Main.Finder(close: () -> Unit) {
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(searchInitialQuery) }
     var scope by remember { mutableStateOf("All") }
+    DisposableEffect(Unit) { onDispose { searchInitialQuery = "" } }
     val list = channels
     val guide = programs
     val catalog = p.catalog
     val now = clock
+    val detailsSnapshot = vodDetailsCache.toMap()
+    val matchingGames =
+        remember(query, scope, liveMatches) {
+            if (query.isBlank() || (scope != "All" && scope != "Sports")) emptyList()
+            else
+                liveMatches.filter { m ->
+                    m.name.contains(query, true) ||
+                        m.league.contains(query, true) ||
+                        m.sides.any { it.name.contains(query, true) || it.short.contains(query, true) }
+                }.take(8)
+        }
     val hits by
         key(query, scope) {
             produceState<List<Hit>?>(null, list, guide, catalog, now / 60000) {
@@ -119,7 +131,26 @@ fun Main.Finder(close: () -> Unit) {
                     delay(200)
                     value =
                         withContext(Dispatchers.Default) {
-                            searchLibrary(query, list, guide, catalog, now, scope)
+                            if (scope == "Sports") emptyList()
+                            else {
+                                val base = searchLibrary(query, list, guide, catalog, now, scope)
+                                val extra =
+                                    if (scope == "All" || scope == "Movies" || scope == "TV Shows") {
+                                        catalog
+                                            .filter { item ->
+                                                (scope != "Movies" || item.show.isBlank()) &&
+                                                    (scope != "TV Shows" || item.show.isNotBlank()) &&
+                                                    detailsSnapshot[item.id]?.let { d ->
+                                                        d.director.contains(query, true) ||
+                                                            d.genre.contains(query, true) ||
+                                                            d.cast.any { it.contains(query, true) }
+                                                    } == true
+                                            }
+                                            .take(15)
+                                            .map { Hit(it, null) }
+                                    } else emptyList()
+                                (base + extra).distinctBy { it.item.id to it.program?.start }
+                            }
                         }
                 }
             }
@@ -150,20 +181,21 @@ fun Main.Finder(close: () -> Unit) {
                         CinemaSearchBar(
                             value = query,
                             onValueChange = { query = it },
-                            placeholder = "Search movies, shows, live channels, or teams…",
+                            placeholder = "Search movies, shows, actors, channels, or teams…",
                             modifier = Modifier.weight(1f),
                         )
+                        Chip("🎤 Voice") { launchVoiceSearch { spoken -> query = spoken } }
                         Chip("Close") { close() }
                     }
                     H {
-                        listOf("All", "Channels", "Programs", "Movies", "TV Shows").forEach { f ->
+                        listOf("All", "Channels", "Sports", "Programs", "Movies", "TV Shows").forEach { f ->
                             Chip(f, scope == f) { scope = f }
                         }
                     }
                     if (query.isBlank())
-                        T("Search your guide and loaded movie and TV categories.", 16, false, textSecondary)
-                    else if (hits == null) Skeleton()
-                    else if (hits.isNullOrEmpty())
+                        T("Search your guide, live games, actors, and loaded movie and TV categories.", 16, false, textSecondary)
+                    else if (hits == null && matchingGames.isEmpty()) Skeleton()
+                    else if (hits.isNullOrEmpty() && matchingGames.isEmpty())
                         T("No matches. Try fewer words or load another category.", 16, false, textSecondary)
                     else
                         key(query, scope) {
@@ -171,6 +203,36 @@ fun Main.Finder(close: () -> Unit) {
                                 contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                itemsIndexed(matchingGames, key = { i, m -> "gm-$i-${m.eventId}-${m.name}" }) { _, m ->
+                                    GlassCard(
+                                        Modifier.fillMaxWidth(),
+                                        shape = round,
+                                        selected = m.live,
+                                        onClick = {
+                                            close()
+                                            val ch = matchGameChannels(m, emptyList(), channels).firstOrNull()
+                                            if (ch != null) tune(ch) else go(SPORTS_PAGE)
+                                        },
+                                    ) {
+                                        Row(
+                                            Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                T("${m.league} · ${m.name}", 15, true, cream, lines = 1)
+                                                T(
+                                                    listOfNotNull(m.detail, m.networks.joinToString(" / ").takeIf { it.isNotBlank() }).joinToString(" · "),
+                                                    13,
+                                                    false,
+                                                    amberHighlight,
+                                                    lines = 1,
+                                                )
+                                            }
+                                            MicroBadge(if (m.live) "LIVE GAME" else "UPCOMING", live = m.live, accent = !m.live)
+                                        }
+                                    }
+                                }
                                 itemsIndexed(
                                     hits.orEmpty(),
                                     key = { i, h -> "$i-${h.item.id}|${h.program?.start ?: 0L}|${h.program?.label.orEmpty()}" },
@@ -246,12 +308,14 @@ fun Main.Finder(close: () -> Unit) {
 
 @Composable
 fun Main.Surf(close: () -> Unit) {
-    var mode by remember { mutableStateOf("All") }
+    var mode by remember { mutableStateOf("Recent") }
+    val liveGames = remember(liveMatches) { liveMatches.filter { it.live } }
     val rows =
         when (mode) {
             "Favorites" -> channels.filter { p.flag("star" + it.id) }
             "Recent" -> recentChannels(p.text("recentChannels"), channels)
-            else -> channels
+            "All" -> channels
+            else -> emptyList()
         }
     GlassCard(
         Modifier.fillMaxWidth().padding(8.dp),
@@ -262,9 +326,47 @@ fun Main.Surf(close: () -> Unit) {
         Column(Modifier.padding(14.dp), verticalArrangement = gap) {
             H {
                 Chip("Close") { close() }
-                listOf("All", "Favorites", "Recent").forEach { f -> Chip(f, f == mode) { mode = f } }
+                listOf("Recent", "Favorites", "Live Games", "All").forEach { f ->
+                    Chip(f, f == mode) { mode = f }
+                }
             }
-            if (rows.isEmpty()) T("Star a channel to add it here.", 16, false, textSecondary)
+            if (mode == "Live Games") {
+                if (liveGames.isEmpty()) {
+                    T("No live games right now.", 16, false, textSecondary)
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        itemsIndexed(liveGames, key = { i, g -> "surf-g-$i-${g.eventId}" }) { _, g ->
+                            GlassCard(
+                                Modifier.width(268.dp),
+                                shape = round,
+                                onClick = {
+                                    close()
+                                    val ch = matchGameChannels(g, emptyList(), channels).firstOrNull()
+                                    if (ch != null) tune(ch) else go(SPORTS_PAGE)
+                                },
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        LivePulseDot(6.dp)
+                                        T("${g.league} · ${g.detail}", 12, true, amberHighlight, lines = 1)
+                                    }
+                                    T(g.name, 15, true, cream, lines = 1)
+                                    T(
+                                        g.networks.joinToString(" / ").ifBlank { "Tap to find channel" },
+                                        12,
+                                        false,
+                                        textSecondary,
+                                        lines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (rows.isEmpty()) T("Star a channel or watch one to add it here.", 16, false, textSecondary)
             else
                 key(mode) {
                     val scroll =

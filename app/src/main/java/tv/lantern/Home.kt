@@ -1,5 +1,7 @@
 package tv.lantern
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +23,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.*
 
 fun Main.openLibraryItem(item: Item) {
@@ -64,7 +68,88 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         remember(channels, p.revision) {
             channels.asSequence().filter { p.flag("star" + it.id) }.take(12).toList()
         }
-    val feature = continuing.firstOrNull() ?: movies.firstOrNull() ?: shows.firstOrNull()
+    val heroSlides =
+        remember(continuing, movies, shows) {
+            listOfNotNull(
+                continuing.firstOrNull(),
+                movies.firstOrNull(),
+                shows.firstOrNull(),
+                movies.getOrNull(1),
+            ).distinctBy { it.id }.take(4)
+        }
+    var heroSlideIdx by remember(heroSlides) { mutableIntStateOf(0) }
+    val dadMode = p.flag("dadMode")
+    LaunchedEffect(heroSlides.size, dadMode) {
+        if (heroSlides.size > 1 && !dadMode) {
+            while (isActive) {
+                delay(9000)
+                heroSlideIdx = (heroSlideIdx + 1) % heroSlides.size
+            }
+        }
+    }
+    val feature = heroSlides.getOrNull(heroSlideIdx) ?: heroSlides.firstOrNull()
+    val collections =
+        remember(catalog, p.revision) {
+            buildFranchiseCollections(catalog, p.flag("cleanTitles", true))
+        }
+    val smartRows =
+        remember(catalog) {
+            val allMovies = catalog.filter { it.show.isBlank() && !it.live }
+            val allShows = catalog.filter { it.show.isNotBlank() }.distinctBy { it.show }
+            buildSmartRows(allMovies, allShows)
+        }
+    var openCollection by remember { mutableStateOf<Pair<String, List<Item>>?>(null) }
+    openCollection?.let { (cTitle, cItems) ->
+        Dialog(onDismissRequest = { openCollection = null }) {
+            GlassCard(
+                Modifier.fillMaxWidth().padding(6.dp),
+                shape = roundLg,
+                backgroundColor = Color(0xFF0E131D),
+                hairline = true,
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        T("$cTitle Collection (${cItems.size})", 20, true, cream)
+                        Chip("Close") { openCollection = null }
+                    }
+                    LazyColumn(
+                        Modifier.heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(cItems, key = { i, m -> "$i-${m.id}" }) { _, m ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .cinemaFocusable(
+                                        shape = round,
+                                        onClick = {
+                                            openCollection = null
+                                            openLibraryItem(m)
+                                        },
+                                    )
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(46.dp, 68.dp).clip(RoundedCornerShape(8.dp))) {
+                                    LibraryArtwork(m, 2f / 3f, scrubbed(m).title)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    T(scrubbed(m).title, 15, true, cream, lines = 1)
+                                    m.releaseYear.takeIf { it > 0 }?.let {
+                                        T(it.toString(), 12, false, textSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     val board = if (savedOnly) emptyList() else scoreFeed()
     val listings by
@@ -257,112 +342,140 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     }
                 }
             } else if (feature != null) {
-                val resume = p.progress(feature) > 0 && feature.url.isNotBlank()
-                val clean = scrubbed(feature)
-                val ratingStr = formatRating(feature.rating)
-                val heroBmp = artworkBitmap(feature, 1280)
-                val portraitHero = isPortraitBitmap(heroBmp)
-                Box(
-                    Modifier.fillMaxWidth()
-                        .heightIn(min = if (wide) 380.dp else 320.dp)
-                        .background(surfaceElevated)
-                ) {
-                    if (heroBmp != null) {
-                        val img = remember(heroBmp) { heroBmp.asImageBitmap() }
-                        androidx.compose.foundation.Image(
-                            img,
-                            null,
-                            Modifier.matchParentSize(),
-                            contentScale = ContentScale.Crop,
-                            alpha = if (portraitHero) 0.24f else 1f,
-                        )
-                    } else if (feature.local || feature.live) {
-                        Art(feature, Modifier.matchParentSize(), Alignment.Center)
+                Crossfade(
+                    targetState = feature,
+                    animationSpec = tween(durationMillis = 550),
+                    label = "HomeHeroCrossfade",
+                ) { slideItem ->
+                    val resume = p.progress(slideItem) > 0 && slideItem.url.isNotBlank()
+                    val clean = scrubbed(slideItem)
+                    val ratingStr = formatRating(slideItem.rating)
+                    val heroBmp = artworkBitmap(slideItem, 1280)
+                    val portraitHero = isPortraitBitmap(heroBmp)
+                    LaunchedEffect(heroBmp) {
+                        heroAccent = extractDominantAccent(heroBmp)
                     }
                     Box(
-                        Modifier.matchParentSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    0.0f to obsidian.copy(alpha = if (portraitHero) 0.90f else 0.86f),
-                                    0.32f to obsidian.copy(alpha = if (portraitHero) 0.65f else 0.48f),
-                                    0.58f to if (portraitHero) obsidian.copy(alpha = 0.45f) else Color.Transparent,
-                                    1.0f to if (portraitHero) obsidian.copy(alpha = 0.65f) else Color.Transparent,
-                                )
-                            )
-                    )
-                    Box(
-                        Modifier.matchParentSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to obsidian.copy(alpha = 0.35f),
-                                    0.20f to Color.Transparent,
-                                    0.65f to Color.Transparent,
-                                    0.88f to obsidian.copy(alpha = 0.72f),
-                                    1.0f to obsidian,
-                                )
-                            )
-                    )
-                    Row(
-                        Modifier.align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .padding(start = hPad, end = hPad, top = overlayTopInset, bottom = 26.dp),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                        verticalAlignment = Alignment.Bottom,
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = if (wide) 380.dp else 320.dp)
+                            .background(surfaceElevated)
                     ) {
-                        Column(
-                            Modifier.weight(1f).widthIn(max = 620.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                T(
-                                    if (resume) "CONTINUE WATCHING"
-                                    else if (feature.show.isBlank()) "FEATURED MOVIE" else "FEATURED SERIES",
-                                    12,
-                                    true,
-                                    cream.copy(alpha = 0.72f),
-                                    lines = 1,
-                                )
-                                clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
-                                    MicroBadge(it, accent = true)
-                                }
-                            }
-                            T(clean.title, if (wide) 44 else 30, true, cream, lines = 2)
-                            val metaParts =
-                                listOfNotNull(
-                                    clean.subtitle.takeIf { it.isNotBlank() },
-                                    feature.releaseYear.takeIf { it > 0 }?.toString(),
-                                    feature.duration.takeIf { it.isNotBlank() },
-                                    ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
-                                ).joinToString(" · ")
-                            if (metaParts.isNotBlank()) {
-                                T(metaParts, 15, false, textSecondary, lines = 1)
-                            }
-                            if (resume && feature.show.isNotBlank()) {
-                                T(feature.label, 15, false, textSecondary, lines = 2)
-                            } else if (feature.description.isNotBlank()) {
-                                T(feature.description, 15, false, textSecondary, lines = 2)
-                            }
-                            if (resume && p.ratio(feature) > 0f) {
-                                Box(Modifier.width(260.dp).padding(vertical = 2.dp)) { Bar(p.ratio(feature)) }
-                            }
-                            H {
-                                B(if (resume) "▶  Resume" else "▶  View Details", true) {
-                                    if (resume) watch(feature) else openLibraryItem(feature)
-                                }
-                                if (resume) B("View Details") { openLibraryItem(feature) }
-                                SaveToList(feature)
-                            }
+                        if (heroBmp != null) {
+                            val img = remember(heroBmp) { heroBmp.asImageBitmap() }
+                            androidx.compose.foundation.Image(
+                                img,
+                                null,
+                                Modifier.matchParentSize(),
+                                contentScale = ContentScale.Crop,
+                                alpha = if (portraitHero) 0.24f else 1f,
+                            )
+                        } else if (slideItem.local || slideItem.live) {
+                            Art(slideItem, Modifier.matchParentSize(), Alignment.Center)
                         }
-                        if (wide && portraitHero) {
-                            Box(
-                                Modifier.height(256.dp)
-                                    .aspectRatio(2f / 3f)
-                                    .cinemaFocusable(shape = roundLg, onClick = { openLibraryItem(feature) })
+                        Box(
+                            Modifier.matchParentSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0.0f to obsidian.copy(alpha = if (portraitHero) 0.90f else 0.86f),
+                                        0.32f to obsidian.copy(alpha = if (portraitHero) 0.65f else 0.48f),
+                                        0.58f to if (portraitHero) obsidian.copy(alpha = 0.45f) else Color.Transparent,
+                                        1.0f to if (portraitHero) obsidian.copy(alpha = 0.65f) else Color.Transparent,
+                                    )
+                                )
+                        )
+                        Box(
+                            Modifier.matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to obsidian.copy(alpha = 0.35f),
+                                        0.20f to Color.Transparent,
+                                        0.65f to Color.Transparent,
+                                        0.88f to obsidian.copy(alpha = 0.72f),
+                                        1.0f to obsidian,
+                                    )
+                                )
+                        )
+                        Row(
+                            Modifier.align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(start = hPad, end = hPad, top = overlayTopInset, bottom = 26.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Column(
+                                Modifier.weight(1f).widthIn(max = 620.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                LibraryArtwork(feature, 2f / 3f, clean.title)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    T(
+                                        if (resume) "CONTINUE WATCHING"
+                                        else if (slideItem.show.isBlank()) "FEATURED MOVIE" else "FEATURED SERIES",
+                                        12,
+                                        true,
+                                        cream.copy(alpha = 0.72f),
+                                        lines = 1,
+                                    )
+                                    clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
+                                        MicroBadge(it, accent = true)
+                                    }
+                                }
+                                T(clean.title, if (wide) 44 else 30, true, cream, lines = 2)
+                                val metaParts =
+                                    listOfNotNull(
+                                        clean.subtitle.takeIf { it.isNotBlank() },
+                                        slideItem.releaseYear.takeIf { it > 0 }?.toString(),
+                                        slideItem.duration.takeIf { it.isNotBlank() },
+                                        ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                                    ).joinToString(" · ")
+                                if (metaParts.isNotBlank()) {
+                                    T(metaParts, 15, false, textSecondary, lines = 1)
+                                }
+                                if (resume && slideItem.show.isNotBlank()) {
+                                    T(slideItem.label, 15, false, textSecondary, lines = 2)
+                                } else if (slideItem.description.isNotBlank()) {
+                                    T(slideItem.description, 15, false, textSecondary, lines = 2)
+                                }
+                                if (resume && p.ratio(slideItem) > 0f) {
+                                    Box(Modifier.width(260.dp).padding(vertical = 2.dp)) { Bar(p.ratio(slideItem)) }
+                                }
+                                H {
+                                    B(if (resume) "▶  Resume" else "▶  View Details", true) {
+                                        if (resume) watch(slideItem) else openLibraryItem(slideItem)
+                                    }
+                                    if (resume) B("View Details") { openLibraryItem(slideItem) }
+                                    SaveToList(slideItem)
+                                }
+                                if (heroSlides.size > 1 && !dadMode) {
+                                    Row(
+                                        Modifier.padding(top = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        heroSlides.forEachIndexed { idx, _ ->
+                                            Box(
+                                                Modifier.size(if (idx == heroSlideIdx) 20.dp else 8.dp, 8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (idx == heroSlideIdx) amber
+                                                        else Color.White.copy(alpha = 0.28f)
+                                                    )
+                                                    .clickable { heroSlideIdx = idx }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (wide && portraitHero) {
+                                Box(
+                                    Modifier.height(256.dp)
+                                        .aspectRatio(2f / 3f)
+                                        .cinemaFocusable(shape = roundLg, onClick = { openLibraryItem(slideItem) })
+                                ) {
+                                    LibraryArtwork(slideItem, 2f / 3f, clean.title)
+                                }
                             }
                         }
                     }
@@ -379,6 +492,65 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     }
                 }
             }
+        }
+
+        if (dadMode) {
+            item {
+                Box(Modifier.padding(horizontal = hPad)) {
+                    GlassCard(Modifier.fillMaxWidth(), shape = round, hairline = true) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                T("SIMPLE MODE", 11, true, amberHighlight)
+                                T("Favorite Channels, Tonight’s Games & Continue Watching", 15, true, cream)
+                            }
+                            B("Live TV") { go(0) }
+                        }
+                    }
+                }
+            }
+            val dadFavs = if (favorites.isNotEmpty()) favorites else recent.ifEmpty { channels.take(8) }
+            if (dadFavs.isNotEmpty()) {
+                item {
+                    Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        T("Favorite Channels", 24, true, cream)
+                        LazyRow(
+                            contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            itemsIndexed(dadFavs, key = { i, ch -> "dad-$i-${ch.id}" }) { _, channel ->
+                                val chScrub = scrubbedChannel(channel)
+                                GlassCard(
+                                    modifier = Modifier.width(240.dp),
+                                    shape = roundLg,
+                                    onClick = { tune(channel) },
+                                ) {
+                                    Row(
+                                        Modifier.padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Logo(channel.artworkUrl, 40)
+                                        T(chScrub.title, 17, true, cream, Modifier.weight(1f), lines = 2)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item { Box(Modifier.padding(horizontal = hPad)) { ScoreRow(board, now) } }
+            if (continuing.isNotEmpty()) {
+                item {
+                    Box(Modifier.padding(horizontal = hPad)) {
+                        HomeShelf("Continue Watching", continuing, wide, action = ::openLibraryItem)
+                    }
+                }
+            }
+            return@LazyColumn
         }
 
         // 2. Live Scores & Instant Tune Ribbon (immediately below Hero like Concept #1)
@@ -655,6 +827,47 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         if (tonight.isNotEmpty() && tonight.size != later.size) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Tonight", tonight) } }
         if (now.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Live Now", now) } }
         if (saved.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { HomeShelf("My List", saved, wide, action = ::openLibraryItem) } }
+        if (collections.isNotEmpty()) {
+            item {
+                Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    T("Franchise Collections", 22, true, cream)
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        itemsIndexed(collections, key = { i, c -> "col-$i-${c.first}" }) { _, pair ->
+                            val (title, items) = pair
+                            GlassCard(
+                                modifier = Modifier.width(240.dp),
+                                shape = roundLg,
+                                onClick = { openCollection = pair },
+                            ) {
+                                Row(
+                                    Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(Modifier.size(52.dp, 76.dp).clip(RoundedCornerShape(8.dp))) {
+                                        LibraryArtwork(items.first(), 2f / 3f, title)
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        T(title, 16, true, cream, lines = 2)
+                                        T("${items.size} Movies", 12, true, amberHighlight)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        smartRows.forEach { (rowTitle, rowItems) ->
+            item {
+                Box(Modifier.padding(horizontal = hPad)) {
+                    HomeShelf(rowTitle, rowItems, wide, action = ::openLibraryItem)
+                }
+            }
+        }
     }
 }
 

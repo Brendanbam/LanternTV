@@ -68,6 +68,16 @@ data class ShotEvent(
     val period: String,
 )
 
+data class PlayEvent(
+    val period: String,
+    val clock: String,
+    val text: String,
+    val scoringPlay: Boolean,
+    val awayScore: Int,
+    val homeScore: Int,
+    val teamIndex: Int,
+)
+
 data class GameStats(
     val score: String,
     val state: String,
@@ -77,6 +87,8 @@ data class GameStats(
     val teamSummaries: List<TeamSummary> = emptyList(),
     val playerGroups: List<Pair<String, List<PlayerStatLine>>> = emptyList(),
     val shots: List<ShotEvent> = emptyList(),
+    val plays: List<PlayEvent> = emptyList(),
+    val winProb: List<Float> = emptyList(),
 )
 
 internal fun JSONObject.rows(k: String): List<JSONObject> {
@@ -217,6 +229,40 @@ fun gameStats(root: JSONObject): GameStats {
             val period = play.optJSONObject("period")?.optString("displayValue").orEmpty()
             ShotEvent(x, y, made, tIdx, play.optString("text"), period)
         }
+    val playEvents =
+        root.rows("plays")
+            .mapNotNull { play ->
+                val text = play.optString("text").trim()
+                if (text.isBlank()) null
+                else {
+                    val teamId = play.optJSONObject("team")?.optString("id").orEmpty()
+                    val tIdx = teamIndexById[teamId] ?: -1
+                    val period = play.optJSONObject("period")?.optString("displayValue").orEmpty()
+                    val clock = play.optJSONObject("clock")?.optString("displayValue").orEmpty()
+                    PlayEvent(
+                        period = period,
+                        clock = clock,
+                        text = text,
+                        scoringPlay = play.optBoolean("scoringPlay", false),
+                        awayScore = play.optInt("awayScore", 0),
+                        homeScore = play.optInt("homeScore", 0),
+                        teamIndex = tIdx,
+                    )
+                }
+            }
+    val rawWinProb =
+        root.rows("winprobability").mapNotNull { wp ->
+            val p = wp.optDouble("homeWinPercentage", Double.NaN)
+            if (p.isNaN()) null else p.toFloat().coerceIn(0.02f, 0.98f)
+        }
+    val winProb =
+        if (rawWinProb.size >= 2) rawWinProb
+        else if (playEvents.size >= 2) {
+            playEvents.map { ev ->
+                val diff = (ev.homeScore - ev.awayScore).toDouble()
+                (1.0 / (1.0 + kotlin.math.exp(-diff * 0.16))).toFloat().coerceIn(0.04f, 0.96f)
+            }
+        } else emptyList()
     return GameStats(
         score = score,
         state = comp.status().optString("shortDetail"),
@@ -226,6 +272,8 @@ fun gameStats(root: JSONObject): GameStats {
         teamSummaries = teamSummaries,
         playerGroups = playerGroups,
         shots = shots,
+        plays = playEvents.asReversed().take(80),
+        winProb = winProb,
     )
 }
 
@@ -256,6 +304,11 @@ object SportsFeed {
         val path = pathFor(league)
         require(ymd.matches(Regex("[0-9]{8}")))
         return fetchJson("https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$ymd")
+    }
+
+    fun readStandings(league: String): JSONObject {
+        val path = pathFor(league)
+        return fetchJson("https://site.api.espn.com/apis/v2/sports/$path/standings")
     }
 }
 
@@ -378,6 +431,7 @@ fun Main.StatsPanel(
                     if (hasShotChart) {
                         Chip(if (league == "NHL") "Ice Chart" else "Shot Chart", tab == 2) { tab = 2 }
                     }
+                    Chip("Plays", tab == 3) { tab = 3 }
                 } else
                     leagues.keys.forEach { l ->
                         Chip(l, league == l) {
@@ -489,6 +543,71 @@ fun Main.StatsPanel(
                                     ShotLegendDot(teamColor, s.made, "")
                                     T(s.period.ifBlank { "Play" }, 12, true, teamColor, lines = 1)
                                     T(s.text.ifBlank { if (s.made) "Made shot" else "Missed shot" }, 13, false, cream, Modifier.weight(1f), lines = 2)
+                                }
+                            }
+                        }
+                    } else if (tab == 3) {
+                        val wp = data?.winProb.orEmpty()
+                        val summaries = data?.teamSummaries.orEmpty()
+                        val awayLabel = summaries.getOrNull(0)?.abbrev ?: "AWAY"
+                        val homeLabel = summaries.getOrNull(1)?.abbrev ?: "HOME"
+                        if (wp.size >= 2) {
+                            item(key = "win-prob") {
+                                WinProbabilityChart(wp, awayLabel, homeLabel)
+                            }
+                        }
+                        val playsList = data?.plays.orEmpty()
+                        if (playsList.isEmpty()) {
+                            item {
+                                T("Play-by-play feed will appear once the game is underway.", 14, false, textSecondary)
+                            }
+                        } else {
+                            itemsIndexed(playsList, key = { i, _ -> "play-$i" }) { _, play ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(round)
+                                        .background(
+                                            if (play.scoringPlay) amber.copy(alpha = 0.14f)
+                                            else Color(0xFF141A26)
+                                        )
+                                        .border(
+                                            0.75.dp,
+                                            if (play.scoringPlay) amber.copy(alpha = 0.45f) else glassBorder,
+                                            round,
+                                        )
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.width(64.dp)) {
+                                        T(
+                                            listOfNotNull(
+                                                play.period.takeIf { it.isNotBlank() },
+                                                play.clock.takeIf { it.isNotBlank() },
+                                            ).joinToString(" "),
+                                            11,
+                                            true,
+                                            if (play.scoringPlay) amberHighlight else textMuted,
+                                            lines = 1,
+                                        )
+                                        if (play.awayScore > 0 || play.homeScore > 0) {
+                                            T(
+                                                "${play.awayScore}-${play.homeScore}",
+                                                12,
+                                                true,
+                                                cream,
+                                                lines = 1,
+                                            )
+                                        }
+                                    }
+                                    T(
+                                        play.text,
+                                        13,
+                                        play.scoringPlay,
+                                        if (play.scoringPlay) cream else textSecondary,
+                                        Modifier.weight(1f),
+                                        lines = 3,
+                                    )
                                 }
                             }
                         }
@@ -760,6 +879,57 @@ private fun HockeyRinkChart(shots: List<ShotEvent>) {
                 val c = if (s.teamIndex == 0) amber else Color(0xFF38BDF8)
                 if (s.made) drawCircle(c, radius = 5.5.dp.toPx(), center = Offset(cx, cy))
                 else drawCircle(c, radius = 4.5.dp.toPx(), center = Offset(cx, cy), style = Stroke(1.8.dp.toPx()))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WinProbabilityChart(
+    winProb: List<Float>,
+    awayLabel: String,
+    homeLabel: String,
+) {
+    val homePct = (winProb.lastOrNull()?.times(100f) ?: 50f).toInt().coerceIn(1, 99)
+    val awayPct = 100 - homePct
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(round)
+            .background(Color(0xFF141A26))
+            .border(0.75.dp, glassBorder, round)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            T("$homeLabel $homePct%", 13, true, Color(0xFF38BDF8))
+            T("WIN PROBABILITY", 11, true, textMuted)
+            T("$awayLabel $awayPct%", 13, true, amberHighlight)
+        }
+        Canvas(Modifier.fillMaxWidth().height(92.dp)) {
+            val w = size.width
+            val h = size.height
+            drawLine(
+                Color(0x40FFFFFF),
+                Offset(0f, h / 2f),
+                Offset(w, h / 2f),
+                strokeWidth = 1.dp.toPx(),
+            )
+            if (winProb.size >= 2) {
+                val step = w / (winProb.size - 1).coerceAtLeast(1)
+                val path = androidx.compose.ui.graphics.Path()
+                winProb.forEachIndexed { idx, p ->
+                    val x = idx * step
+                    val y = h - (p.coerceIn(0.02f, 0.98f) * h)
+                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                drawPath(
+                    path = path,
+                    color = Color(0xFF38BDF8),
+                    style = Stroke(width = 2.4.dp.toPx()),
+                )
+                val lastX = (winProb.size - 1) * step
+                val lastY = h - (winProb.last().coerceIn(0.02f, 0.98f) * h)
+                drawCircle(amber, radius = 4.dp.toPx(), center = Offset(lastX, lastY))
             }
         }
     }

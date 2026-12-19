@@ -245,3 +245,38 @@ fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
         frame.match?.let { ArtworkCredit(it, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
     }
 }
+
+private val accentCache = LruCache<Int, Color>(64)
+
+fun extractDominantAccent(bitmap: Bitmap?): Color {
+    if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) return amber
+    val key = System.identityHashCode(bitmap)
+    accentCache.get(key)?.let { return it }
+    val w = bitmap.width
+    val h = bitmap.height
+    var bestScore = -1f
+    var bestColor = amber
+    val hsv = FloatArray(3)
+    val steps = 10
+    for (iy in 1 until steps) {
+        val y = (h * iy) / steps
+        for (ix in 1 until steps) {
+            val x = (w * ix) / steps
+            val px = bitmap.getPixel(x, y)
+            if (android.graphics.Color.alpha(px) < 180) continue
+            android.graphics.Color.colorToHSV(px, hsv)
+            val sat = hsv[1]
+            val valBr = hsv[2]
+            if (sat < 0.22f || valBr < 0.18f || valBr > 0.96f) continue
+            val score = sat * 1.4f + valBr * 0.6f
+            if (score > bestScore) {
+                bestScore = score
+                hsv[1] = sat.coerceIn(0.45f, 0.85f)
+                hsv[2] = valBr.coerceIn(0.55f, 0.88f)
+                bestColor = Color(android.graphics.Color.HSVToColor(hsv))
+            }
+        }
+    }
+    accentCache.put(key, bestColor)
+    return bestColor
+}

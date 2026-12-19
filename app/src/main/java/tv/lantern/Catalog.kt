@@ -478,20 +478,30 @@ class BufferPlan(
     fun retry(): Long? = listOf(1000L, 2500L, 5000L).getOrNull(tries++)
 }
 
-private fun normalizeChannelName(raw: String): String =
+internal fun normalizeChannelName(raw: String): String =
     scrubTitle(raw, enabled = true, includeRegionBadges = false)
         .title
         .lowercase()
         .replace(Regex("""[^a-z0-9]+"""), " ")
         .trim()
 
-fun findBackupStream(failed: Item, channels: List<Item>, triedIds: Set<String>): Item? {
+fun findBackupStream(
+    failed: Item,
+    channels: List<Item>,
+    triedIds: Set<String>,
+    health: MirrorHealth? = null,
+): Item? {
     if (!failed.live) return null
     val targetName = normalizeChannelName(failed.title)
     val candidates =
-        channels.filter {
-            it.live && it.url.isNotBlank() && it.id != failed.id && it.id !in triedIds
-        }
+        channels
+            .filter {
+                it.live && it.url.isNotBlank() && it.id != failed.id && it.id !in triedIds
+            }
+            .let { list ->
+                if (health == null) list
+                else list.sortedByDescending { health.score(it.id) }
+            }
     if (candidates.isEmpty()) return null
 
     // 1. Exact normalized title match (e.g. "US| ESPN" -> "4K| ESPN UHD")

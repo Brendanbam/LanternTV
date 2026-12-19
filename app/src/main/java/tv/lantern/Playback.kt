@@ -130,6 +130,12 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
     var onStarted: (Item) -> Unit = {}
     var channelsProvider: () -> List<Item> = { emptyList() }
     val triedFailoverIds = mutableSetOf<String>()
+    val mirrorHealth = MirrorHealth(ctx)
+    var detectedQuality by mutableStateOf("")
+    var detectedFps by mutableIntStateOf(0)
+    var detectedHdr by mutableStateOf(false)
+    var detectedAudioChannels by mutableIntStateOf(0)
+    private var lastHealthyMarkAt = 0L
 
     private fun liveBufferFloor(m: Item): Int {
         if (!m.live) return 0
@@ -163,9 +169,23 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         checkpoint()
         release()
         triedFailoverIds.clear()
+        val chosen =
+            if (!simulate && m.live && flag("smartMirror", true)) {
+                val best = pickBestMirror(m, channelsProvider(), mirrorHealth, enabled = true)
+                if (best.id != m.id) {
+                    val clean = scrubTitle(best.title, flag("cleanTitles", true)).title
+                    notice = "Using more reliable mirror: $clean"
+                }
+                best
+            } else m
         testMode = simulate
-        current = m
-        position = if (m.live) 0 else at
+        current = chosen
+        detectedQuality = ""
+        detectedFps = 0
+        detectedHdr = false
+        detectedAudioChannels = 0
+        lastHealthyMarkAt = 0L
+        position = if (chosen.live) 0 else at
         length = 0
         seekable = false
         finished = false
@@ -174,14 +194,14 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         ignored.clear()
         undo = null
         pauseRequested = false
-        plan = initialBufferPlan(m, simulate)
-        if (m.live) {
-            if (text("channel") != m.id) save("previous", text("channel"))
-            save("recentChannels", recordChannel(text("recentChannels"), m.id))
-            save("channel", m.id)
-        } else save(if (m.show.isEmpty()) "movie" else "episode" + m.show, m.id)
-        save("current", m.id)
-        onStarted(m)
+        plan = initialBufferPlan(chosen, simulate)
+        if (chosen.live) {
+            if (text("channel") != chosen.id) save("previous", text("channel"))
+            save("recentChannels", recordChannel(text("recentChannels"), chosen.id))
+            save("channel", chosen.id)
+        } else save(if (chosen.show.isEmpty()) "movie" else "episode" + chosen.show, chosen.id)
+        save("current", chosen.id)
+        onStarted(chosen)
         prepare()
     }
 
@@ -237,6 +257,42 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         }
         p.addListener(
             object : Player.Listener {
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (player !== p) return
+                    val h = videoSize.height
+                    detectedQuality =
+                        when {
+                            h >= 2000 -> "4K"
+                            h >= 1000 -> "1080p"
+                            h >= 700 -> "720p"
+                            h > 0 -> "SD"
+                            else -> ""
+                        }
+                }
+
+                override fun onTracksChanged(tracks: Tracks) {
+                    if (player !== p) return
+                    var fps = 0
+                    var hdr = false
+                    var audioCh = 0
+                    for (group in tracks.groups) {
+                        if (!group.isSelected) continue
+                        for (i in 0 until group.length) {
+                            if (!group.isTrackSelected(i)) continue
+                            val fmt = group.getTrackFormat(i)
+                            if (group.type == C.TRACK_TYPE_VIDEO) {
+                                if (fmt.frameRate > 0f) fps = fmt.frameRate.toInt()
+                                if (ColorInfo.isTransferHdr(fmt.colorInfo)) hdr = true
+                            } else if (group.type == C.TRACK_TYPE_AUDIO) {
+                                if (fmt.channelCount > audioCh) audioCh = fmt.channelCount
+                            }
+                        }
+                    }
+                    detectedFps = fps
+                    detectedHdr = hdr
+                    detectedAudioChannels = audioCh
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     if (player === p) recover()
                 }
@@ -317,9 +373,11 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 p?.release()
                 playing = false
                 if (wait == null) {
+                    if (current.live) mirrorHealth.recordFailure(current.id)
                     if (current.live && flag("autoFailover", true)) {
                         triedFailoverIds.add(current.id)
-                        val backup = findBackupStream(current, channelsProvider(), triedFailoverIds)
+                        val backup =
+                            findBackupStream(current, channelsProvider(), triedFailoverIds, mirrorHealth)
                         if (backup != null) {
                             val cleanName = scrubTitle(backup.title, flag("cleanTitles", true)).title
                             notice = "Stream unavailable · Switched to backup: $cleanName"
@@ -436,6 +494,10 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 if (p.duration > 0) length = p.duration
                 seekable = !current.live && p.isCurrentMediaItemSeekable
                 if (now - readySince > 30000 && playing) plan.tries = 0
+                if (current.live && playing && readySince > 0L && now - readySince >= 60_000L && now - lastHealthyMarkAt >= 60_000L) {
+                    mirrorHealth.recordSuccess(current.id)
+                    lastHealthyMarkAt = now
+                }
                 if (flag("autoBuffer", true) && plan.level > 0 && playing && now - readySince > 300_000L) {
                     if (plan.stepDown()) {
                         readySince = now

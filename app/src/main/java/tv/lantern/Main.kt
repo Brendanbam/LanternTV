@@ -1,12 +1,18 @@
 package tv.lantern
 
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.lifecycleScope
 import java.io.File
 import kotlinx.coroutines.*
@@ -32,6 +38,12 @@ class Main : ComponentActivity() {
     internal var sportsReader: (String, String?) -> org.json.JSONObject = SportsFeed::read
     var statsOpen by mutableStateOf(false)
     var full by mutableStateOf(false)
+    var inPipMode by mutableStateOf(false)
+    var multiViewOpen by mutableStateOf(false)
+    var multiViewSecondChannel by mutableStateOf<Item?>(null)
+    var heroAccent by mutableStateOf(amber)
+    var searchOpen by mutableStateOf(false)
+    var searchInitialQuery by mutableStateOf("")
     var detail by mutableStateOf<Item?>(null)
     var show by mutableStateOf("Harbor Patrol")
     var season by mutableIntStateOf(2)
@@ -177,6 +189,81 @@ class Main : ComponentActivity() {
             }
         }
     }
+    private var voiceCallback: ((String) -> Unit)? = null
+    private val voicePicker =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            val text =
+                res.data
+                    ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull()
+                    .orEmpty()
+            if (text.isNotBlank()) voiceCallback?.invoke(text)
+            voiceCallback = null
+        }
+
+    private val notifPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 && !GameReminderManager.hasNotificationPermission(this)) {
+            runCatching { notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+        }
+    }
+
+    fun launchVoiceSearch(onResult: (String) -> Unit) {
+        voiceCallback = onResult
+        val intent =
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                )
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Search channels, games, movies, or shows")
+            }
+        runCatching { voicePicker.launch(intent) }
+            .onFailure {
+                voiceCallback = null
+                p.notice = "Voice search isn’t available on this device."
+            }
+    }
+
+    fun enterPip() {
+        runCatching {
+            val params = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+            enterPictureInPictureMode(params)
+        }.onFailure { p.notice = "Picture-in-Picture is unavailable on this device." }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPipMode = isInPictureInPictureMode
+    }
+
+    private fun handleReminderIntent(intent: Intent?) {
+        val net = intent?.getStringExtra(EXTRA_REMIND_NETWORK).orEmpty()
+        val title = intent?.getStringExtra(EXTRA_REMIND_TITLE).orEmpty()
+        if (title.isBlank() && net.isBlank()) return
+        val matchCh =
+            channels.firstOrNull { ch ->
+                ch.live && (net.isNotBlank() && ch.title.contains(net.substringBefore(" /").trim(), true))
+            }
+        if (matchCh != null) tune(matchCh)
+        else {
+            page = 3
+            p.save("page", "3")
+            p.notice = "Game starting soon: $title"
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleReminderIntent(intent)
+    }
+
     private var kind = ""
     private val picker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -505,6 +592,7 @@ class Main : ComponentActivity() {
                 delay(250)
             }
         }
+        handleReminderIntent(intent)
     }
 
     override fun onSaveInstanceState(out: Bundle) {

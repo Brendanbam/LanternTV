@@ -222,14 +222,16 @@ private fun Main.TopGlassNavBar(
 @Composable
 fun Main.Lantern() {
     val density = LocalDensity.current
-    val fontScale = if (p.flag("largeMenus")) density.fontScale * 1.18f else density.fontScale
+    val fontScale =
+        if (p.flag("largeMenus") || p.flag("dadMode")) density.fontScale * 1.18f
+        else density.fontScale
     CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
         MaterialTheme(colorScheme = palette) {
             BoxWithConstraints(
                 Modifier.fillMaxSize().background(obsidian).systemBarsPadding().imePadding()
             ) {
                 val ambientEnabled = p.flag("ambientGlow", true)
-                AmbientLanternBackdrop(accent = amber, enabled = ambientEnabled)
+                AmbientLanternBackdrop(accent = heroAccent, enabled = ambientEnabled)
 
                 if (!initialized) {
                     Column(
@@ -256,14 +258,15 @@ fun Main.Lantern() {
                 val wide = maxWidth >= 880.dp && maxWidth > maxHeight
                 val useTopPill = wide || maxWidth >= 600.dp
                 val stacked = !useTopPill
-                var spotlightSearch by remember { mutableStateOf(false) }
-                if (spotlightSearch) Finder { spotlightSearch = false }
+                if (searchOpen) Finder { searchOpen = false }
+                if (multiViewOpen) MultiViewOverlay { multiViewOpen = false }
+                var dismissedCrunchId by remember { mutableStateOf("") }
 
                 BackHandler(
-                    spotlightSearch || statsOpen || full || detail != null || page != HOME_PAGE || sheet != ""
+                    searchOpen || statsOpen || full || detail != null || page != HOME_PAGE || sheet != ""
                 ) {
                     when {
-                        spotlightSearch -> spotlightSearch = false
+                        searchOpen -> searchOpen = false
                         sheet != "" -> sheet = ""
                         statsOpen -> statsOpen = false
                         full -> closePlayer()
@@ -326,7 +329,7 @@ fun Main.Lantern() {
                                                 shape = CircleShape,
                                                 showIdleBorder = true,
                                                 backgroundColor = glassPillBg,
-                                                onClick = { spotlightSearch = true },
+                                                onClick = { searchOpen = true },
                                             ),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -450,8 +453,44 @@ fun Main.Lantern() {
                         ) {
                             TopGlassNavBar(
                                 savedCount = savedCount,
-                                onSearch = { spotlightSearch = true },
+                                onSearch = { searchOpen = true },
                             )
+                        }
+                    }
+                    if (!full && p.flag("crunchTimeAlerts", true)) {
+                        val followedTeams =
+                            remember(liveMatches, p.revision) {
+                                liveMatches
+                                    .flatMap { it.sides }
+                                    .map { it.name }
+                                    .filter { p.flag("team:$it") }
+                                    .toSet()
+                            }
+                        val crunch = remember(liveMatches, followedTeams) {
+                            detectCrunchTimeGame(liveMatches, followedTeams)
+                        }
+                        if (crunch != null && crunch.eventId != dismissedCrunchId) {
+                            GlassCard(
+                                Modifier.align(Alignment.TopEnd)
+                                    .padding(top = if (useTopPill) 80.dp else 56.dp, end = 16.dp),
+                                shape = pill,
+                                backgroundColor = Color(0xE60E131D),
+                                hairline = true,
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    MicroBadge("🔥 CRUNCH TIME", live = true)
+                                    T("${crunch.league} · ${crunch.name}", 13, true, cream, lines = 1)
+                                    Chip("Watch", true) {
+                                        val ch = matchGameChannels(crunch, emptyList(), channels).firstOrNull()
+                                        if (ch != null) tune(ch) else go(SPORTS_PAGE)
+                                    }
+                                    Chip("×") { dismissedCrunchId = crunch.eventId }
+                                }
+                            }
                         }
                     }
                 }
@@ -604,7 +643,13 @@ fun Main.Live(wide: Boolean) {
     var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("All") }
     var providerCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var pickingLiveCategory by remember { mutableStateOf(false) }
+    var showGuideGrid by remember { mutableStateOf(false) }
+    var managingLiveCats by remember { mutableStateOf(false) }
     var liveCatSearch by remember(pickingLiveCategory) { mutableStateOf("") }
+    if (showGuideGrid) TvGuideGrid(channels) { showGuideGrid = false }
+    if (managingLiveCats) {
+        CategoryManagerDialog("live", "Live TV", liveQuickCategories) { managingLiveCats = false }
+    }
     var fav by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var channelSearch by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val current = p.current
@@ -827,14 +872,25 @@ fun Main.Live(wide: Boolean) {
                         }
                     }
                     Box(Modifier.fillMaxWidth()) {
+                        val visibleQuickCats =
+                            remember(p.revision) {
+                                applyCategoryPreferences(
+                                    liveQuickCategories,
+                                    hiddenCategories("live"),
+                                    pinnedCategories("live"),
+                                )
+                            }
                         H(Modifier.padding(end = 24.dp)) {
+                            Chip("Guide Grid") { showGuideGrid = true }
+                            Chip("Multi-View") { multiViewOpen = true }
                             Chip("★ Favorites", fav) { fav = !fav }
-                            liveQuickCategories.forEach { f ->
+                            visibleQuickCats.forEach { f ->
                                 Chip(f, filter == f && providerCategory.isEmpty()) {
                                     filter = f
                                     providerCategory = ""
                                 }
                             }
+                            Chip("Manage") { managingLiveCats = true }
                         }
                         Box(
                             Modifier.align(Alignment.CenterEnd)
@@ -1081,6 +1137,9 @@ fun Main.Hero(
                     if (ratingStr.isNotBlank()) {
                         T("★ $ratingStr", 13, true, textSecondary, lines = 1)
                     }
+                    vodDetails?.ageRating?.takeIf { it.isNotBlank() }?.let { cert ->
+                        MicroBadge(cert)
+                    }
                 }
                 T(clean.title, 34, true, cream, lines = 2)
                 if (clean.subtitle.isNotBlank()) {
@@ -1103,6 +1162,11 @@ fun Main.Hero(
                         if (details) B("Watch on TV") { watch(m, cast = true) }
                     }
                     if (series || details) SaveToList(m)
+                    val trailer = vodDetails?.trailerUrl
+                    if (!trailer.isNullOrBlank()) {
+                        val uriHandler = LocalUriHandler.current
+                        B("▶  Trailer") { runCatching { uriHandler.openUri(trailer) } }
+                    }
                 }
                 if (series || details) {
                     val info =
@@ -1133,7 +1197,12 @@ fun Main.Hero(
 }
 
 @Composable
-private fun AboutAndCastSection(details: VodDetails?, fallbackPlot: String, hPad: Dp) {
+private fun AboutAndCastSection(
+    details: VodDetails?,
+    fallbackPlot: String,
+    hPad: Dp,
+    onActorClick: ((String) -> Unit)? = null,
+) {
     val plot = details?.plot?.ifBlank { fallbackPlot } ?: fallbackPlot
     val director = details?.director.orEmpty()
     val cast = details?.cast.orEmpty()
@@ -1153,13 +1222,17 @@ private fun AboutAndCastSection(details: VodDetails?, fallbackPlot: String, hPad
                 T("Director: $director", 14, true, textSecondary, lines = 1)
             }
             if (cast.isNotEmpty()) {
-                T("Cast", 15, true, cream)
+                T("Cast · Tap an actor to find more", 15, true, cream)
                 H {
                     cast.forEach { actor ->
                         Box(
                             Modifier.clip(pill)
                                 .background(glassLight, pill)
                                 .border(0.75.dp, glassBorder, pill)
+                                .then(
+                                    if (onActorClick != null) Modifier.clickable { onActorClick(actor) }
+                                    else Modifier
+                                )
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             T(actor, 13, false, cream, lines = 1)
@@ -1274,10 +1347,17 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                 val vodInfo = vodDetailsCache[selected.id]
                 LaunchedEffect(selected.id, provider) {
                     val api = provider
-                    if (api != null && selected.id !in vodDetailsCache) {
-                        val fetched = withContext(Dispatchers.IO) { runCatching { api.vodInfo(selected) }.getOrNull() }
-                        if (fetched != null) vodDetailsCache[selected.id] = fetched
-                    }
+                    val key = p.text("tmdbApiKey")
+                    val primary =
+                        if (api != null) {
+                            withContext(Dispatchers.IO) { runCatching { api.vodInfo(selected) }.getOrNull() }
+                        } else null
+                    val enriched =
+                        withContext(Dispatchers.IO) {
+                            runCatching { MetadataEnricher.enrich(selected, key) }.getOrNull()
+                        }
+                    val merged = mergeVodDetails(primary, enriched)
+                    if (merged != null) vodDetailsCache[selected.id] = merged
                 }
                 Hero(selected, details = true, overlayTopInset = overlayTopInset, vodDetails = vodInfo)
             }
@@ -1286,6 +1366,10 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     vodDetailsCache[selected.id],
                     selected.description,
                     if (wide) 24.dp else 16.dp,
+                    onActorClick = { actor ->
+                        searchInitialQuery = actor
+                        searchOpen = true
+                    },
                 )
             }
         }
@@ -1456,10 +1540,17 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val seriesDetails = vodDetailsCache[m.id]
     LaunchedEffect(m.id, provider) {
         val api = provider
-        if (api != null && m.id !in vodDetailsCache) {
-            val fetched = withContext(Dispatchers.IO) { runCatching { api.seriesDetails(m) }.getOrNull() }
-            if (fetched != null) vodDetailsCache[m.id] = fetched
-        }
+        val key = p.text("tmdbApiKey")
+        val primary =
+            if (api != null) {
+                withContext(Dispatchers.IO) { runCatching { api.seriesDetails(m) }.getOrNull() }
+            } else null
+        val enriched =
+            withContext(Dispatchers.IO) {
+                runCatching { MetadataEnricher.enrich(m, key) }.getOrNull()
+            }
+        val merged = mergeVodDetails(primary, enriched)
+        if (merged != null) vodDetailsCache[m.id] = merged
     }
     val episodeChunks =
         remember(episodes, selected, n) {
@@ -1470,14 +1561,35 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item { Hero(m, series = true, overlayTopInset = overlayTopInset, vodDetails = seriesDetails) }
-        item { AboutAndCastSection(seriesDetails, m.description, hPad) }
         item {
+            AboutAndCastSection(
+                seriesDetails,
+                m.description,
+                hPad,
+                onActorClick = { actor ->
+                    searchInitialQuery = actor
+                    searchOpen = true
+                },
+            )
+        }
+        item {
+            val seasonEpisodes = remember(episodes, selected) { episodes.filter { it.season == selected } }
+            val allWatched = seasonEpisodes.isNotEmpty() && seasonEpisodes.all { p.flag("done" + it.id) }
             H(Modifier.padding(horizontal = hPad)) {
                 T("Episodes", 22, true, cream)
                 seasons.forEach { i ->
                     Chip("Season $i", selected == i) {
                         season = i
                         p.save("season", i.toString())
+                    }
+                }
+                if (seasonEpisodes.isNotEmpty()) {
+                    Chip(
+                        if (allWatched) "Reset Season" else "✓ Mark Season Watched",
+                        allWatched,
+                    ) {
+                        val nextVal = !allWatched
+                        seasonEpisodes.forEach { ep -> p.save("done" + ep.id, nextVal) }
                     }
                 }
             }
@@ -1672,7 +1784,20 @@ fun Main.Settings(wide: Boolean) {
                     val cleanOn = p.flag("cleanTitles", true)
                     val ambientOn = p.flag("ambientGlow", true)
                     val largeOn = p.flag("largeMenus", false)
+                    val dadOn = p.flag("dadMode", false)
                     Panel("Warm Cinema & Readability", Modifier.fillMaxWidth()) {
+                        Setting(
+                            "Simple / Dad Mode",
+                            checked = dadOn,
+                        ) {
+                            p.save("dadMode", !dadOn)
+                        }
+                        Setting(
+                            "Smart Mirror Learning",
+                            checked = p.flag("smartMirror", true),
+                        ) {
+                            p.save("smartMirror", !p.flag("smartMirror", true))
+                        }
                         Setting("Clean up channel & movie titles", checked = cleanOn) {
                             p.save("cleanTitles", !cleanOn)
                         }
@@ -1724,6 +1849,12 @@ fun Main.Settings(wide: Boolean) {
                 "Captions & TV" -> access(Modifier.fillMaxWidth())
                 "Sports" ->
                     Panel("Game day", Modifier.fillMaxWidth()) {
+                        Setting("Spoiler-Free Scores", checked = p.flag("spoilerFree")) {
+                            p.save("spoilerFree", !p.flag("spoilerFree"))
+                        }
+                        Setting("Crunch Time Alerts", checked = p.flag("crunchTimeAlerts", true)) {
+                            p.save("crunchTimeAlerts", !p.flag("crunchTimeAlerts", true))
+                        }
                         Setting("Hide scores", checked = p.flag("hideScores")) {
                             p.save("hideScores", !p.flag("hideScores"))
                         }
@@ -1942,7 +2073,7 @@ fun Main.Sheet() {
                     }
                 }
                 "Caption size" ->
-                    listOf("Normal", "Large", "Extra large").forEach { s ->
+                    listOf("Small", "Normal", "Large", "Extra large").forEach { s ->
                         B(s, p.text("size", "Large") == s) {
                             p.save("size", s)
                             sheet = ""

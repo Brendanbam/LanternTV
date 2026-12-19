@@ -14,6 +14,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 
@@ -34,7 +35,7 @@ fun Main.Video(expanded: Boolean) {
     }
     var controls by remember(expanded, m) { mutableStateOf(true) }
     var guide by remember { mutableStateOf(false) }
-    if (guide) PickChannel("Now & Next", channels) { guide = false }
+    if (guide) TvGuideGrid(channels) { guide = false }
     var surf by remember(m.id) { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(surf) { surf = false }
     val ex = p.player
@@ -69,9 +70,14 @@ fun Main.Video(expanded: Boolean) {
                         if (m.live) step(-1)
                         true
                     }
+                    android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                        if (expanded && !controls && !surf) {
+                            if (m.live) surf = true else controls = true
+                            true
+                        } else false
+                    }
                     android.view.KeyEvent.KEYCODE_DPAD_CENTER,
                     android.view.KeyEvent.KEYCODE_ENTER,
-                    android.view.KeyEvent.KEYCODE_DPAD_UP,
                     android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (expanded && !controls && !surf) {
                             controls = true
@@ -85,6 +91,7 @@ fun Main.Video(expanded: Boolean) {
         if (!local || ex == null || p.status != "") Art(m, Modifier.matchParentSize())
         if (ex != null) {
             val size = p.text("size", "Large")
+            val aspectMode = p.text("aspectMode", "Fit")
             AndroidView(
                 factory = { c ->
                     PlayerView(c).apply {
@@ -97,12 +104,19 @@ fun Main.Video(expanded: Boolean) {
                 modifier = Modifier.matchParentSize(),
                 update = { v ->
                     if (v.player !== ex) v.player = ex
+                    v.resizeMode =
+                        when (aspectMode) {
+                            "Fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                            "Zoom" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
                     v.subtitleView?.setBottomPaddingFraction(
                         if (expanded && (controls || !p.playing)) 0.22f else 0.08f
                     )
                     v.subtitleView?.setFixedTextSize(
                         TypedValue.COMPLEX_UNIT_SP,
                         when (size) {
+                            "Small" -> 15f
                             "Normal" -> 18f
                             "Large" -> 26f
                             else -> 34f
@@ -117,8 +131,8 @@ fun Main.Video(expanded: Boolean) {
                 if (surf) surf = false else controls = !controls
             }
         )
-        if (surf) Box(Modifier.align(Alignment.BottomCenter)) { Surf { surf = false } }
-        else if (!expanded || controls || !p.playing || !local) {
+        if (!inPipMode && surf) Box(Modifier.align(Alignment.BottomCenter)) { Surf { surf = false } }
+        else if (!inPipMode && (!expanded || controls || !p.playing || !local)) {
             val chScrub = scrubbedChannel(m)
             val (nowProg, nextProg) = if (m.live) schedule(m) else "" to ""
             Column(
@@ -139,10 +153,28 @@ fun Main.Video(expanded: Boolean) {
                             chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
                         }
                     }
+                    if (p.detectedQuality.isNotBlank()) MicroBadge(p.detectedQuality, accent = true)
+                    if (p.detectedFps >= 50) MicroBadge("${p.detectedFps}fps")
+                    if (p.detectedHdr) MicroBadge("HDR", accent = true)
+                    if (p.detectedAudioChannels >= 6) MicroBadge("5.1")
                     if (!local) MicroBadge(p.destination, accent = true)
                     if (expanded) {
                         B(if (local) "Watch on TV" else "Back to tablet") { openTv() }
                         if (local) {
+                            val curAspect = p.text("aspectMode", "Fit")
+                            B("Aspect: $curAspect") {
+                                val nextAspect =
+                                    when (curAspect) {
+                                        "Fit" -> "Fill"
+                                        "Fill" -> "Zoom"
+                                        else -> "Fit"
+                                    }
+                                p.save("aspectMode", nextAspect)
+                            }
+                            if (m.live) {
+                                B("Multi-View") { multiViewOpen = true }
+                            }
+                            B("PiP") { enterPip() }
                             B("Captions") { sheet = "Captions" }
                             B("Audio") { sheet = "Audio" }
                         }
@@ -317,20 +349,60 @@ fun Main.Video(expanded: Boolean) {
                     }
             }
         }
-        if (expanded)
-            H(Modifier.align(Alignment.CenterEnd).padding(16.dp)) {
-                p.active()?.let { (k, s) ->
-                    B(if (k == "intro") "Skip Intro" else "Skip Credits", true) { p.skip(s) }
-                    if (k == "credits" && m.post == null)
-                        p.next()?.let { n -> B("Next Episode") { watch(n, 0) } }
-                }
-                if (p.undo != null) B("Undo") { p.undoSkip() }
-                if (p.counter > 0)
-                    B("Next in ${p.counter} · Cancel", true) {
-                        p.cancelled = true
-                        p.counter = 0
+        if (expanded && !inPipMode)
+            Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    H {
+                        p.active()?.let { (k, s) ->
+                            B(if (k == "intro") "Skip Intro" else "Skip Credits", true) { p.skip(s) }
+                            if (k == "credits" && m.post == null)
+                                p.next()?.let { n -> B("Next Episode") { watch(n, 0) } }
+                        }
+                        if (p.undo != null) B("Undo") { p.undoSkip() }
                     }
-                else if (p.finished) p.next()?.let { n -> B("Next Episode", true) { watch(n, 0) } }
+                    val upNext = p.next()
+                    if (upNext != null && (p.counter > 0 || p.finished)) {
+                        GlassCard(
+                            Modifier.widthIn(max = 360.dp),
+                            shape = roundLg,
+                            backgroundColor = Color(0xE60B0F17),
+                            hairline = true,
+                        ) {
+                            Row(
+                                Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Art(upNext, Modifier.size(96.dp, 54.dp).clip(round))
+                                Column(
+                                    Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    T(
+                                        if (p.counter > 0) "UP NEXT IN ${p.counter}S" else "UP NEXT",
+                                        11,
+                                        true,
+                                        amberHighlight,
+                                        lines = 1,
+                                    )
+                                    T(scrubbed(upNext).title, 15, true, cream, lines = 1)
+                                    H {
+                                        Chip("▶ Play Now", true) { watch(upNext, 0) }
+                                        if (p.counter > 0) {
+                                            Chip("Cancel") {
+                                                p.cancelled = true
+                                                p.counter = 0
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
     }
 }
@@ -352,7 +424,12 @@ fun Main.Tracks(audio: Boolean) {
     tracks.forEachIndexed { g, group ->
         for (i in 0 until group.length) if (group.isTrackSupported(i)) {
             val f = group.getTrackFormat(i)
-            B(f.label ?: f.language ?: "Track ${g+1}.${i+1}", group.isTrackSelected(i)) {
+            val base = f.label ?: f.language ?: "Track ${g + 1}.${i + 1}"
+            val extra =
+                if (audio && f.channelCount >= 6) "$base · 5.1"
+                else if (audio && f.channelCount == 2) "$base · Stereo"
+                else base
+            B(extra, group.isTrackSelected(i)) {
                 player.trackSelectionParameters =
                     player.trackSelectionParameters
                         .buildUpon()

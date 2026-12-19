@@ -5,6 +5,7 @@ import android.provider.CalendarContract
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -47,15 +48,22 @@ fun Main.tune(channel: Item) {
 }
 
 fun Main.remind(name: String, network: String, start: Long, end: Long) {
-    val intent =
-        Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
-            .putExtra(CalendarContract.Events.TITLE, name)
-            .putExtra(CalendarContract.Events.DESCRIPTION, "Lantern TV · $network")
-            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
-            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
-            .putExtra(CalendarContract.Events.HAS_ALARM, true)
-    runCatching { startActivity(intent) }
-        .onFailure { p.notice = "Install a calendar app to save reminders." }
+    val added = GameReminderManager.toggle(applicationContext, p, name, network, start)
+    if (added) {
+        requestNotificationsIfNeeded()
+        p.notice = "Reminder set for 5 min before $name"
+    } else {
+        p.notice = "Reminder removed for $name"
+    }
+}
+
+fun detectCrunchTimeGame(matches: List<Match>, followedTeams: Set<String>): Match? {
+    val liveGames = matches.filter { it.live && it.league != "Demo" }
+    if (liveGames.isEmpty()) return null
+    val closeGames = liveGames.filter { it.close }
+    if (closeGames.isEmpty()) return null
+    return closeGames.firstOrNull { m -> m.sides.any { it.name in followedTeams } }
+        ?: closeGames.first()
 }
 
 @Composable
@@ -204,7 +212,12 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
             StatsPanel(Modifier.fillMaxWidth(.94f).fillMaxHeight(.9f), match) { box = null }
         }
     }
-    val hidden = p.flag("hideScores")
+    val hidden = p.flag("hideScores") || p.flag("spoilerFree")
+    val revealed = remember { mutableStateMapOf<String, Boolean>() }
+    var teamDetail by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
+    teamDetail?.let { (lg, tName, tLogo) ->
+        TeamDetailDialog(lg, tName, tLogo) { teamDetail = null }
+    }
     val sorted =
         remember(matches, mode, hidden, selected) {
             matches
@@ -282,7 +295,14 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                     lines = 1,
                 )
             }
-            Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip(if (p.flag("spoilerFree")) "Spoiler-Free: ON" else "Spoiler-Free", p.flag("spoilerFree")) {
+                    p.save("spoilerFree", !p.flag("spoilerFree"))
+                }
+                Chip(if (p.flag("hideScores")) "Show scores" else "Hide scores") {
+                    p.save("hideScores", !p.flag("hideScores"))
+                }
+            }
         }
         if (matches.any { it.league != "Demo" })
             H {
@@ -336,6 +356,9 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                     else if (m.eventId != "" && m.league in leagues) box = m else selected = m
                 }
                 val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
+                val scoreKey = "${m.league}|${m.eventId}|${m.name}"
+                val scoresHidden = hidden && revealed[scoreKey] != true
+                val isReminded = m.state == "pre" && GameReminderManager.isReminded(p, m.name, m.start)
                 GlassCard(
                     modifier = Modifier.width(332.dp),
                     shape = roundLg,
@@ -358,7 +381,9 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                             ) {
                                 if (m.live) LivePulseDot(6.dp)
                                 T(m.league, 12, true, textSecondary, lines = 1)
-                                if (m.close && !hidden && m.live) {
+                                if (isFavTeam) {
+                                    MicroBadge("★ MY TEAM", accent = true)
+                                } else if (m.close && !scoresHidden && m.live) {
                                     MicroBadge("CLOSE", accent = true)
                                 }
                                 if (net.isNotBlank()) {
@@ -416,7 +441,16 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                                 } else {
                                     m.sides.take(2).forEach { s ->
                                         Row(
-                                            Modifier.fillMaxWidth(),
+                                            Modifier.fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    if (m.league in leagues) {
+                                                        teamDetail = Triple(m.league, s.name, s.logo)
+                                                    } else if (hidden) {
+                                                        revealed[scoreKey] = revealed[scoreKey] != true
+                                                    }
+                                                }
+                                                .padding(vertical = 1.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
@@ -429,7 +463,13 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                                                 Modifier.weight(1f),
                                                 lines = 1,
                                             )
-                                            if (!hidden) T(s.points, 17, true, cream, lines = 1)
+                                            T(
+                                                if (scoresHidden) "•" else s.points,
+                                                17,
+                                                true,
+                                                if (scoresHidden) textMuted else cream,
+                                                lines = 1,
+                                            )
                                         }
                                     }
                                 }
@@ -455,10 +495,11 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                             ) {
                                 T(
                                     if (m.live) if (exact.size == 1) "Watch Live" else "Find Channel"
-                                    else if (m.state == "pre") "Remind me" else "Final",
+                                    else if (m.state == "pre") (if (isReminded) "✓ Reminded" else "Remind me")
+                                    else "Final",
                                     12,
                                     true,
-                                    if (m.live) obsidian else cream,
+                                    if (m.live) obsidian else if (isReminded) amberHighlight else cream,
                                     lines = 1,
                                 )
                             }

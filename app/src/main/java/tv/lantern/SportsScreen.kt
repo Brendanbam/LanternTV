@@ -265,7 +265,7 @@ private fun Main.SportsLiveSection(
 ) {
     var options by remember { mutableStateOf<Pair<Match, List<Item>>?>(null) }
     var teamPicker by remember { mutableStateOf<Match?>(null) }
-    val hidden = p.flag("hideScores")
+    val hidden = p.flag("hideScores") || p.flag("spoilerFree")
 
     options?.let { (game, list) ->
         PickChannel(
@@ -487,12 +487,14 @@ private fun Main.SportsLiveSection(
                                         .padding(vertical = 9.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
+                                    val isReminded = m.state == "pre" && GameReminderManager.isReminded(p, m.name, m.start)
                                     T(
                                         if (m.live) if (exact.size == 1) "Watch Live" else "Find Channel"
-                                        else if (m.state == "pre") "Remind Me" else "Final",
+                                        else if (m.state == "pre") (if (isReminded) "✓ Reminded" else "Remind Me")
+                                        else "Final",
                                         13,
                                         true,
-                                        if (m.live) obsidian else cream,
+                                        if (m.live) obsidian else if (isReminded) amberHighlight else cream,
                                         lines = 1,
                                     )
                                 }
@@ -543,8 +545,13 @@ fun Main.OpenSports(wide: Boolean) {
 
     var statsMatch by remember { mutableStateOf<Match?>(null) }
     var showStatsDialog by remember { mutableStateOf(false) }
+    var showStandings by remember { mutableStateOf(false) }
     var selectedLeague by remember { mutableStateOf("All") }
     val hidden = p.flag("hideScores")
+    val spoilerFree = p.flag("spoilerFree")
+    if (showStandings) {
+        StandingsDialog(selectedLeague) { showStandings = false }
+    }
     if (showStatsDialog) {
         Dialog(
             onDismissRequest = { showStatsDialog = false; statsMatch = null },
@@ -576,7 +583,13 @@ fun Main.OpenSports(wide: Boolean) {
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
+                H {
+                    Chip("Standings") { showStandings = true }
+                    Chip(if (spoilerFree) "Spoiler-Free: ON" else "Spoiler-Free", spoilerFree) {
+                        p.save("spoilerFree", !spoilerFree)
+                    }
+                    Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
+                }
             }
         }
 

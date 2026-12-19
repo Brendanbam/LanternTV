@@ -473,6 +473,8 @@ data class VodDetails(
     val releaseDate: String = "",
     val rating: String = "",
     val backdropUrl: String? = null,
+    val ageRating: String = "",
+    val trailerUrl: String? = null,
 )
 
 fun parseVodDetails(info: JSONObject?): VodDetails? {
