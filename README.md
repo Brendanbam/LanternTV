@@ -1,4 +1,13 @@
-# Lantern TV US · 2.32
+# Lantern TV US · 2.33
+
+## New in 2.33
+
+- Home leads with Continue Watching and channel shortcuts. For You matches loaded genres from Continue Watching and My List on this device.
+- Live TV keeps channels beside the picture on landscape tablets. More opens categories, Multi-View and the guide. Tap a future listing to set a reminder. Full Screen opens the player, where More includes audio tracks, picture size and picture-in-picture.
+- Movies and TV Shows have featured banners, genres and a sort menu. Watch progress belongs to individual titles and episodes.
+- Sports and Home share one score visibility preference. Pick favorite teams using the star on a game.
+- Settings → General → Start on controls startup. Last screen remains the default. Accessibility holds captions and large text. Watch on TV holds receiver preferences. Simple Mode has been removed.
+- The Android checks workflow retains demo screenshots for seven days. Robolectric does not render decoded video frames. Verify real video, TV handoff and network behavior on hardware.
 
 ## Changes in 2.32
 
@@ -41,7 +50,7 @@ Tests use a blocked catalog response to check navigation and a separate blocked 
 - Tap Teams to favorite a team. Hide scores suppresses score numbers on Home and the optional player ticker. Settings → Sports enables the ticker. For detailed statistics, open Stats in live playback and choose a supported league and game.
 - A single matching live guide entry for both team names can open directly. Otherwise Find channel offers network candidates or the full guide. Check the listed program. Similar team names, blackouts and inaccurate provider schedules can still cause mismatches.
 - Trending sports and events are local guide highlights selected from English titles. These are not popularity rankings. Without matching XMLTV entries these rows may be absent. The guide supplies channel, title and available images. No separate entertainment artwork or popularity service is connected.
-- Tap an upcoming card and save the calendar entry with an alert. Delivery depends on your calendar settings. Upcoming game durations default to three hours. Demo times are illustrative.
+- Tap Remind Me for an upcoming game and allow notifications. Upcoming game durations default to three hours. Demo times are illustrative.
 - Movie and TV sort cycles through provider order, alphabetical, year and date added or updated. Metadata depends on the provider. Missing posters use provider art first and then TVmaze or eligible Wikimedia results. If a reliable match is unavailable, a readable title remains.
 
 ## Check at home
@@ -49,7 +58,7 @@ Tests use a blocked catalog response to check navigation and a separate blocked 
 1. Refresh the guide in Advanced. Open Home during a game and compare two successive updates with a trusted scoreboard. Select Teams and mark a favorite. Toggle Hide scores and check the ticker disappears.
 2. Check the network before tuning. Open Guide in the full-screen player, browse without selecting and close it. Confirm the same channel continues. Test Channel + and Channel − and star a channel.
 3. Save a reminder for an upcoming program in the calendar. Confirm its local time, network and alert. Check that opening a live event plays the listed channel.
-4. Verify Settings → Captions & TV, then rotate the tablet with larger menus enabled.
+4. Verify Settings → Accessibility and Watch on TV, then rotate the tablet with larger menus enabled.
 
 ## Xtream Codes
 
