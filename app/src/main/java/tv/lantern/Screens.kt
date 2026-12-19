@@ -243,8 +243,8 @@ fun Main.Lantern() {
             val useTopPill = maxWidth >= 900.dp && maxHeight >= 500.dp && maxWidth > maxHeight && fontScale <= 1.32f
                 val stacked = !useTopPill
                 if (searchOpen) Finder { searchOpen = false }
-                trailerItem?.let { (title, address) ->
-                    key(address) { TrailerDialog(title, address) { trailerItem = null } }
+                trailerItem?.let { (movie, address) ->
+                    key(address) { TrailerDialog(movie, address) { trailerItem = null } }
                 }
                 if (multiViewOpen) MultiViewOverlay { multiViewOpen = false }
                 var dismissedCrunchId by remember { mutableStateOf("") }
@@ -1131,7 +1131,7 @@ fun Main.Hero(
                 SaveToList(m)
                     val trailer = vodDetails?.trailerUrl?.takeIf { trailerSource(it) != null }
                     if (!trailer.isNullOrBlank()) {
-                        B("▶  Trailer") { trailerItem = m.displayShow.ifBlank { m.displayTitle } to trailer }
+                        B("▶  Trailer") { trailerItem = m to trailer }
                     }
                 }
                 if (series || details) {

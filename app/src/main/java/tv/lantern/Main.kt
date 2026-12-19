@@ -43,7 +43,7 @@ class Main : ComponentActivity() {
     var multiViewSecondChannel by mutableStateOf<Item?>(null)
     var heroAccent by mutableStateOf(amber)
     var searchOpen by mutableStateOf(false)
-    var trailerItem by mutableStateOf<Pair<String, String>?>(null)
+    var trailerItem by mutableStateOf<Pair<Item, String>?>(null)
     internal val creditCache = object : LinkedHashMap<String, Credits>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Credits>?) = size > 24
     }

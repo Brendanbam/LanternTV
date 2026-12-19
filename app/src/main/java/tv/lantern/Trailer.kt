@@ -26,6 +26,11 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.net.URI
+import android.webkit.WebChromeClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 internal data class TrailerSource(val videoId: String? = null, val media: String? = null)
 private val youtubeId = Regex("[a-zA-Z0-9_-]{11}")
@@ -49,11 +54,54 @@ internal fun trailerSource(raw: String): TrailerSource? {
     return id?.takeIf(youtubeId::matches)?.let { TrailerSource(videoId = it) }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+
+internal fun matchingPreview(q: ArtworkQuery, json: JSONObject): String? {
+    if (q.series) return null
+    fun normalize(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+    val rows = json.optJSONArray("results") ?: return null
+    for (i in 0 until rows.length()) {
+        val row = rows.optJSONObject(i) ?: continue
+        if (normalize(row.optString("trackName")) != normalize(q.title)) continue
+        val year = row.optString("releaseDate").take(4).toIntOrNull()
+        if (q.year != null && year != q.year) continue
+        val url = row.optString("previewUrl")
+        if (url.startsWith("https://") && trailerSource(url)?.media != null) return url
+    }
+    return null
+}
+
+internal fun trailerPage(id: String, origin: String): String {
+    require(youtubeId.matches(id))
+    require(origin.matches(Regex("https://[a-zA-Z0-9_.]+")))
+    return """
+        <!doctype html><html><head>
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <meta name="referrer" content="strict-origin-when-cross-origin">
+        <style>html,body,#player{width:100%;height:100%;margin:0;border:0;background:black}</style>
+        </head><body><div id="player"></div><script>
+        function onYouTubeIframeAPIReady(){
+          new YT.Player('player',{width:'100%',height:'100%',videoId:'$id',
+            playerVars:{origin:'$origin',playsinline:1,controls:1,fs:0,autoplay:1},
+            events:{
+              onReady:function(e){e.target.playVideo()},
+              onAutoplayBlocked:function(){document.title='trailer:tap'},
+              onStateChange:function(e){
+                if(e.data===1 || e.data===0 || e.data===2) document.title='trailer:visible';
+                if(e.data===3) document.title='trailer:buffering';
+              },
+              onError:function(e){document.title='trailer:error:'+e.data}
+            }
+          });
+        }
+        </script><script src="https://www.youtube.com/iframe_api"
+        onerror="document.title='trailer:error:network'"></script></body></html>
+    """.trimIndent()
+}
+
 @Composable
-internal fun TrailerDialog(title: String, address: String, close: () -> Unit) {
-    val source = remember(address) { trailerSource(address) }
-    var failed by remember { mutableStateOf(false) }
+internal fun TrailerDialog(item: Item, address: String, close: () -> Unit) {
+    val title = item.displayShow.ifBlank { item.displayTitle }
+    val original = remember(address) { trailerSource(address) }
     var attempt by remember { mutableIntStateOf(0) }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
@@ -71,63 +119,113 @@ internal fun TrailerDialog(title: String, address: String, close: () -> Unit) {
             }
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 key(attempt) {
-                    if (failed || source == null) {
+                    var source by remember { mutableStateOf(original) }
+                    var reason by remember { mutableStateOf<String?>(null) }
+                    var searching by remember { mutableStateOf(false) }
+                    val active = source
+                    if (active == null || reason != null) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = gap) {
-                            T("This trailer is unavailable right now.")
-                            B("Retry") { failed = false; attempt++ }
+                            T(if (searching) "Looking for another preview…" else reason ?: "Unsupported trailer link.")
+                            B("Retry") { attempt++ }
                         }
-                    } else if (source.videoId != null) {
-                        val context = LocalContext.current
-                        val web = remember {
-                            runCatching { WebView(context) }.getOrNull()
+                    } else key(active) {
+                        TrailerPlayer(active) { reason = it }
+                    }
+                    LaunchedEffect(reason) {
+                        if (reason == null || source?.videoId == null || item.local || item.live) return@LaunchedEffect
+                        val q = item.artworkQuery()?.takeUnless { it.series } ?: return@LaunchedEffect
+                        searching = true
+                        val preview = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val term = java.net.URLEncoder.encode(q.title, "UTF-8")
+                                val url = "https://itunes.apple.com/search?media=movie&entity=movie&limit=10&term=$term"
+                                matchingPreview(q, JSONObject(MetadataEnricher.fetchString(url)))
+                            }.getOrNull()
                         }
-                        if (web == null) T("Android System WebView is unavailable.")
-                        else AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                web.apply {
-                                    setBackgroundColor(android.graphics.Color.BLACK)
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    settings.allowFileAccess = false
-                                    settings.allowContentAccess = false
-                                    settings.javaScriptCanOpenWindowsAutomatically = false
-                                    webViewClient = object : WebViewClient() {
-                                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                            if (request.isForMainFrame) return true
-                                            return request.url.scheme != "https" ||
-                                                request.url.host !in setOf("www.youtube.com", "www.youtube-nocookie.com")
-                                        }
-                                    }
-                                    val origin = "https://${ctx.packageName}"
-                                    val html = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body,iframe{width:100%;height:100%;background:black;margin:0;border:0;display:block}</style><iframe src="https://www.youtube.com/embed/${source.videoId}?playsinline=1&amp;fs=0&amp;origin=$origin" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture"></iframe>"""
-                                    loadDataWithBaseURL("$origin/", html, "text/html", "UTF-8", null)
-                                }
-                            },
-                            onRelease = { it.stopLoading(); it.onPause(); it.destroy() },
-                            update = {},
-                        )
-                    } else {
-                        val ctx = LocalContext.current
-                        val player = remember { ExoPlayer.Builder(ctx).build() }
-                        DisposableEffect(player) {
-                            player.addListener(object : Player.Listener {
-                                override fun onPlayerError(error: PlaybackException) { failed = true }
-                            })
-                            player.setMediaItem(MediaItem.fromUri(requireNotNull(source.media)))
-                            player.prepare()
-                            player.playWhenReady = true
-                            onDispose { player.release() }
+                        searching = false
+                        if (preview != null) {
+                            source = TrailerSource(media = preview)
+                            reason = null
                         }
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { PlayerView(it).also { view -> view.player = player } },
-                            onRelease = { it.player = null },
-                            update = {},
-                        )
                     }
                 }
             }
         }
     }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun TrailerPlayer(source: TrailerSource, fail: (String) -> Unit) {
+    var loading by remember { mutableStateOf(true) }
+    var tap by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    LaunchedEffect(loading) {
+        if (loading) {
+            delay(15000)
+            fail("Trailer timed out. Check your connection and retry.")
+        }
+    }
+    if (source.videoId != null) {
+        val web = remember { runCatching { WebView(context) }.getOrNull() }
+        if (web == null) {
+            LaunchedEffect(Unit) { fail("Android System WebView is unavailable.") }
+        } else AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                web.apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.javaScriptCanOpenWindowsAutomatically = false
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                            request.isForMainFrame || request.url.scheme != "https"
+                    }
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onReceivedTitle(view: WebView, title: String?) {
+                            when {
+                                title == "trailer:visible" -> { loading = false; tap = false }
+                                title == "trailer:tap" -> { loading = false; tap = true }
+                                title == "trailer:buffering" -> { loading = true; tap = false }
+                                title?.startsWith("trailer:error:") == true ->
+                                    fail("YouTube trailer unavailable (" + title.substringAfterLast(':').take(10) + ").")
+                            }
+                        }
+                    }
+                    val origin = "https://${ctx.packageName}"
+                    loadDataWithBaseURL("$origin/", trailerPage(source.videoId, origin), "text/html", "UTF-8", null)
+                }
+            },
+            onRelease = { it.webChromeClient = null; it.stopLoading(); it.onPause(); it.destroy() },
+            update = {},
+        )
+    } else {
+        val player = remember { ExoPlayer.Builder(context).build() }
+        DisposableEffect(player) {
+            player.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) { fail("Preview unavailable (" + error.errorCodeName + ").") }
+                override fun onRenderedFirstFrame() { loading = false }
+            })
+            player.setMediaItem(MediaItem.fromUri(requireNotNull(source.media)))
+            player.prepare()
+            player.playWhenReady = true
+            onDispose { player.release() }
+        }
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                val view = android.view.LayoutInflater.from(ctx).inflate(R.layout.trailer_player, null) as PlayerView
+                view.player = player
+                view
+            },
+            onRelease = { it.player = null },
+            update = {},
+        )
+    }
+    if (loading) T("Loading trailer…", 17, true, cream)
+    else if (tap) T("Tap the video to play", 16, true, cream, Modifier.padding(bottom = 90.dp))
 }
