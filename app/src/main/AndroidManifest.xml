@@ -19,6 +19,6 @@
         android:resource="@xml/update_paths"/>
 </provider>
 <meta-data android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME" android:value="tv.lantern.CastOptionsProvider"/>
-<activity android:name="tv.lantern.Main" android:supportsPictureInPicture="true" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" android:exported="true">
+<activity android:name="tv.lantern.Main" android:supportsPictureInPicture="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:exported="true">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
 </activity></application></manifest>

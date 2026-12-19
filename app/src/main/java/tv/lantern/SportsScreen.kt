@@ -232,12 +232,14 @@ private fun Main.WeeklyScheduleSection(demo: Boolean, selectedLeague: String) {
                                 }
                             }
 
+                            val schedReminded = GameReminderManager.isReminded(p, m.name, m.start)
                             Box(
                                 Modifier.fillMaxWidth()
                                     .cinemaFocusable(
                                         shape = pill,
-                                        showIdleBorder = true,
-                                        backgroundColor = glassLight,
+                                        selected = schedReminded,
+                                        showIdleBorder = !schedReminded,
+                                        backgroundColor = if (schedReminded) amber.copy(alpha = 0.16f) else glassLight,
                                         onClick = {
                                             remind(m.name, net.ifBlank { m.league }, m.start, m.start + 10800000)
                                         },
@@ -245,7 +247,13 @@ private fun Main.WeeklyScheduleSection(demo: Boolean, selectedLeague: String) {
                                     .padding(vertical = 9.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                T("Remind Me", 13, true, cream, lines = 1)
+                                T(
+                                    if (schedReminded) "✓ Reminded" else "Remind Me",
+                                    13,
+                                    true,
+                                    if (schedReminded) amberHighlight else cream,
+                                    lines = 1,
+                                )
                             }
                         }
                     }
@@ -266,6 +274,11 @@ private fun Main.SportsLiveSection(
     var options by remember { mutableStateOf<Pair<Match, List<Item>>?>(null) }
     var teamPicker by remember { mutableStateOf<Match?>(null) }
     val hidden = p.flag("hideScores") || p.flag("spoilerFree")
+    val revealed = remember { mutableStateMapOf<String, Boolean>() }
+    var teamDetail by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
+    teamDetail?.let { (lg, tName, tLogo) ->
+        TeamDetailDialog(lg, tName, tLogo) { teamDetail = null }
+    }
 
     options?.let { (game, list) ->
         PickChannel(
@@ -444,15 +457,37 @@ private fun Main.SportsLiveSection(
                                 }
                             }
 
+                            val scoreKey = "${m.league}|${m.eventId}|${m.name}"
+                            val scoresHidden = hidden && revealed[scoreKey] != true
                             if (m.sides.isEmpty()) T(m.name, 16, true, cream, lines = 2)
                             m.sides.take(2).forEach { s ->
                                 Row(
+                                    Modifier.fillMaxWidth()
+                                        .cinemaFocusable(
+                                            shape = RoundedCornerShape(8.dp),
+                                            onClick = {
+                                                if (scoresHidden) {
+                                                    revealed[scoreKey] = true
+                                                } else if (m.league in leagues) {
+                                                    teamDetail = Triple(m.league, s.name, s.logo)
+                                                } else if (hidden) {
+                                                    revealed[scoreKey] = false
+                                                }
+                                            },
+                                        )
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Logo(s.logo, 28)
                                     T(s.name, 16, true, cream, Modifier.weight(1f), lines = 1)
-                                    if (!hidden) T(s.points, 20, true, cream, lines = 1)
+                                    T(
+                                        if (scoresHidden) "•" else s.points,
+                                        20,
+                                        true,
+                                        if (scoresHidden) textMuted else cream,
+                                        lines = 1,
+                                    )
                                 }
                             }
 
@@ -570,25 +605,42 @@ fun Main.OpenSports(wide: Boolean) {
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
         item {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f)) {
+            if (wide) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        H {
+                            (listOf("All", "Live", "My Teams") + leagues.keys.toList()).forEach { l ->
+                                Chip(l, selectedLeague == l) { selectedLeague = l }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    H {
+                        Chip("Standings") { showStandings = true }
+                        Chip(if (spoilerFree) "Spoiler-Free: ON" else "Spoiler-Free", spoilerFree) {
+                            p.save("spoilerFree", !spoilerFree)
+                        }
+                        Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     H {
                         (listOf("All", "Live", "My Teams") + leagues.keys.toList()).forEach { l ->
                             Chip(l, selectedLeague == l) { selectedLeague = l }
                         }
                     }
-                }
-                Spacer(Modifier.width(10.dp))
-                H {
-                    Chip("Standings") { showStandings = true }
-                    Chip(if (spoilerFree) "Spoiler-Free: ON" else "Spoiler-Free", spoilerFree) {
-                        p.save("spoilerFree", !spoilerFree)
+                    H {
+                        Chip("Standings") { showStandings = true }
+                        Chip(if (spoilerFree) "Spoiler-Free: ON" else "Spoiler-Free", spoilerFree) {
+                            p.save("spoilerFree", !spoilerFree)
+                        }
+                        Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
                     }
-                    Chip(if (hidden) "Show scores" else "Hide scores") { p.save("hideScores", !hidden) }
                 }
             }
         }

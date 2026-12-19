@@ -126,8 +126,8 @@ fun Main.StandingsDialog(
                             Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            groups.forEach { grp ->
-                                item(key = "hdr-${grp.title}") {
+                            groups.forEachIndexed { gIdx, grp ->
+                                item(key = "hdr-$gIdx-${grp.title}") {
                                     Row(
                                         Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -139,17 +139,16 @@ fun Main.StandingsDialog(
                                         T("STRK", 12, true, textMuted, Modifier.width(48.dp))
                                     }
                                 }
-                                itemsIndexed(grp.teams, key = { i, t -> "${grp.title}-$i-${t.teamName}" }) { _, tm ->
+                                itemsIndexed(grp.teams, key = { i, t -> "row-$gIdx-$i-${t.teamName}" }) { _, tm ->
                                     val favKey = "team:" + tm.teamName
                                     val followed = p.flag(favKey)
                                     Row(
                                         Modifier.fillMaxWidth()
-                                            .clip(round)
-                                            .background(if (followed) amber.copy(alpha = 0.12f) else Color(0xFF141A26))
-                                            .border(0.75.dp, if (followed) amber.copy(alpha = 0.45f) else glassBorder, round)
                                             .cinemaFocusable(
                                                 shape = round,
                                                 selected = followed,
+                                                showIdleBorder = true,
+                                                backgroundColor = if (followed) amber.copy(alpha = 0.12f) else Color(0xFF141A26),
                                                 onClick = { p.save(favKey, !followed) },
                                             )
                                             .padding(horizontal = 12.dp, vertical = 10.dp),

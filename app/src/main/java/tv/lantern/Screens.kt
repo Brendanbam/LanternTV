@@ -91,9 +91,16 @@ private val destinations =
 
 @Composable
 private fun Main.BottomNavigation() {
+    val dadMode = p.flag("dadMode")
+    val visibleTabs =
+        destinations.filter {
+            it.page != LIST_PAGE &&
+                it.page != 3 &&
+                (!dadMode || it.page in setOf(HOME_PAGE, 0, SPORTS_PAGE))
+        }
     HorizontalDivider(color = glassBorder)
     NavigationBar(containerColor = surfaceElevated, windowInsets = WindowInsets(0.dp)) {
-        destinations.filter { it.page != LIST_PAGE && it.page != 3 }.forEach { tab ->
+        visibleTabs.forEach { tab ->
             val active = tab.page == page || (tab.page == HOME_PAGE && page == LIST_PAGE)
             NavigationBarItem(
                 selected = active,
@@ -141,7 +148,10 @@ private fun Main.TopGlassNavBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            destinations.filter { it.page != 3 }.forEach { dest ->
+            val dadMode = p.flag("dadMode")
+            destinations
+                .filter { it.page != 3 && (!dadMode || it.page in setOf(HOME_PAGE, 0, SPORTS_PAGE)) }
+                .forEach { dest ->
                 val isActive = dest.page == page
                 val label =
                     if (dest.page == LIST_PAGE && savedCount > 0) "${dest.label} ($savedCount)"
@@ -283,10 +293,14 @@ fun Main.Lantern() {
                     remember(p.catalog, provider?.account, p.revision) {
                         libraryState.bookmarks(p.catalog, provider?.account).size
                     }
+                val hasActiveSeries =
+                    remember(p.catalog, show) {
+                        show != "" && p.catalog.any { it.show == show && it.seriesId.isEmpty() }
+                    }
                 val isFullBleedPage =
                     page == HOME_PAGE ||
                         (page == 1 && detail != null) ||
-                        (page == 2 && show != "" && p.catalog.any { it.show == show && it.seriesId.isEmpty() })
+                        (page == 2 && hasActiveSeries)
                 val topInset = (74f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
                 val overlayTopInset = if (useTopPill) topInset else 20.dp
 
@@ -379,13 +393,13 @@ fun Main.Lantern() {
                                 if (wide)
                                     Row(Modifier.fillMaxSize()) {
                                         Box(Modifier.weight(1f)) { Video(true) }
-                                        if (statsOpen && p.current.live)
+                                        if (!inPipMode && statsOpen && p.current.live)
                                             StatsPanel(Modifier.fillMaxHeight().fillMaxWidth(.39f))
                                     }
                                 else
                                     Column(Modifier.fillMaxSize()) {
                                         Box(Modifier.weight(1f)) { Video(true) }
-                                        if (statsOpen && p.current.live)
+                                        if (!inPipMode && statsOpen && p.current.live)
                                             StatsPanel(Modifier.fillMaxWidth().fillMaxHeight(.53f))
                                     }
                             } else
@@ -421,12 +435,7 @@ fun Main.Lantern() {
                                         1 -> Library(false, wide, overlayTopInset)
                                         2 ->
                                             if (loadingEpisodes) Skeleton()
-                                            else if (
-                                                show != "" &&
-                                                    p.catalog.any {
-                                                        it.show == show && it.seriesId.isEmpty()
-                                                    }
-                                            )
+                                            else if (hasActiveSeries)
                                                 Series(wide, overlayTopInset)
                                             else Library(true, wide, overlayTopInset)
                                         3 -> Settings(wide)
@@ -457,7 +466,7 @@ fun Main.Lantern() {
                             )
                         }
                     }
-                    if (!full && p.flag("crunchTimeAlerts", true)) {
+                    if (!full && !inPipMode && p.flag("crunchTimeAlerts", true) && !p.flag("hideScores") && !p.flag("spoilerFree")) {
                         val followedTeams =
                             remember(liveMatches, p.revision) {
                                 liveMatches
@@ -471,8 +480,11 @@ fun Main.Lantern() {
                         }
                         if (crunch != null && crunch.eventId != dismissedCrunchId) {
                             GlassCard(
-                                Modifier.align(Alignment.TopEnd)
-                                    .padding(top = if (useTopPill) 80.dp else 56.dp, end = 16.dp),
+                                Modifier.align(Alignment.BottomCenter)
+                                    .padding(
+                                        horizontal = 16.dp,
+                                        vertical = if (stacked) 92.dp else 18.dp,
+                                    ),
                                 shape = pill,
                                 backgroundColor = Color(0xE60E131D),
                                 hairline = true,
@@ -483,7 +495,14 @@ fun Main.Lantern() {
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     MicroBadge("🔥 CRUNCH TIME", live = true)
-                                    T("${crunch.league} · ${crunch.name}", 13, true, cream, lines = 1)
+                                    T(
+                                        "${crunch.league} · ${crunch.name}",
+                                        13,
+                                        true,
+                                        cream,
+                                        Modifier.weight(1f, false),
+                                        lines = 1,
+                                    )
                                     Chip("Watch", true) {
                                         val ch = matchGameChannels(crunch, emptyList(), channels).firstOrNull()
                                         if (ch != null) tune(ch) else go(SPORTS_PAGE)
@@ -1039,9 +1058,10 @@ fun Main.Hero(
     val fullBleedTop = series || details
     val wideHero = LocalConfiguration.current.screenWidthDp >= 600
     val backdropUrl = vodDetails?.backdropUrl
+    val initialBackdrop = remember(backdropUrl) { ArtworkCache.peek(backdropUrl, 1280) }
     val backdropBmp by
         key(backdropUrl) {
-            produceState(ArtworkCache.peek(backdropUrl, 1280), backdropUrl) {
+            produceState(initialBackdrop, backdropUrl) {
                 if (value == null && backdropUrl != null) {
                     value = ArtworkCache.load(backdropUrl, 1280)
                 }
@@ -1050,6 +1070,9 @@ fun Main.Hero(
     val itemBmp = artworkBitmap(m, 1280)
     val portraitHero = backdropBmp == null && isPortraitBitmap(itemBmp)
     val heroImg = backdropBmp ?: itemBmp
+    LaunchedEffect(heroImg) {
+        if (heroImg != null) heroAccent = extractDominantAccent(heroImg)
+    }
 
     Box(
         Modifier.fillMaxWidth()
@@ -1226,13 +1249,20 @@ private fun AboutAndCastSection(
                 H {
                     cast.forEach { actor ->
                         Box(
-                            Modifier.clip(pill)
-                                .background(glassLight, pill)
-                                .border(0.75.dp, glassBorder, pill)
-                                .then(
-                                    if (onActorClick != null) Modifier.clickable { onActorClick(actor) }
-                                    else Modifier
-                                )
+                            Modifier.then(
+                                if (onActorClick != null) {
+                                    Modifier.cinemaFocusable(
+                                        shape = pill,
+                                        backgroundColor = glassLight,
+                                        showIdleBorder = true,
+                                        onClick = { onActorClick(actor) },
+                                    )
+                                } else {
+                                    Modifier.clip(pill)
+                                        .background(glassLight, pill)
+                                        .border(0.75.dp, glassBorder, pill)
+                                }
+                            )
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             T(actor, 13, false, cream, lines = 1)
@@ -1251,7 +1281,23 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val activeCategory = selectedVodCategories[kind]
     val categories = if (provider != null) vodCategories[kind].orEmpty() else emptyList()
     var pickingCategory by remember(series) { mutableStateOf(false) }
+    var managingVodCats by remember(series) { mutableStateOf(false) }
     var categorySearch by remember(series, pickingCategory) { mutableStateOf("") }
+    if (managingVodCats) {
+        CategoryManagerDialog(
+            scope = kind,
+            title = if (series) "TV Show" else "Movie",
+            categories = categories.map { it.name },
+        ) { managingVodCats = false }
+    }
+    val visibleCategories =
+        remember(categories, kind, p.revision) {
+            val hidden = hiddenCategories(kind)
+            val pinned = pinnedCategories(kind)
+            val orderedNames = applyCategoryPreferences(categories.map { it.name }, hidden, pinned)
+            val byName = categories.associateBy { it.name }
+            orderedNames.mapNotNull { byName[it] }
+        }
     if (pickingCategory)
         Dialog(onDismissRequest = { pickingCategory = false }) {
             GlassCard(shape = roundLg, backgroundColor = surfaceElevated) {
@@ -1266,7 +1312,13 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             T("Categories", 22, true)
-                            Chip("Close") { pickingCategory = false }
+                            H {
+                                Chip("Manage") {
+                                    pickingCategory = false
+                                    managingVodCats = true
+                                }
+                                Chip("Close") { pickingCategory = false }
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                         CinemaSearchBar(
@@ -1283,7 +1335,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                         }
                     }
                     itemsIndexed(
-                        categories.filter { it.name.contains(categorySearch, true) },
+                        visibleCategories.filter { it.name.contains(categorySearch, true) },
                         key = { i, entry -> "$i-${entry.id}" },
                     ) { _, entry ->
                         B(entry.name, entry == activeCategory, Modifier.fillMaxWidth()) {
@@ -1337,7 +1389,9 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val cleanOn = p.flag("cleanTitles", true)
     LazyColumn(
         state = scroll,
-        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
+        contentPadding =
+            if (selected != null && !series) PaddingValues(bottom = 28.dp)
+            else PaddingValues(vertical = 6.dp, horizontal = 4.dp),
         verticalArrangement = gap,
     ) {
         if (list.isEmpty() && (kind in sectionsLoading || connecting || refreshingCatalog == kind))
@@ -1346,6 +1400,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             item {
                 val vodInfo = vodDetailsCache[selected.id]
                 LaunchedEffect(selected.id, provider) {
+                    if (selected.id in vodDetailsCache) return@LaunchedEffect
                     val api = provider
                     val key = p.text("tmdbApiKey")
                     val primary =
@@ -1539,6 +1594,7 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val hPad = if (wide) 24.dp else 16.dp
     val seriesDetails = vodDetailsCache[m.id]
     LaunchedEffect(m.id, provider) {
+        if (m.id in vodDetailsCache) return@LaunchedEffect
         val api = provider
         val key = p.text("tmdbApiKey")
         val primary =
@@ -1901,6 +1957,19 @@ fun Main.Settings(wide: Boolean) {
                             val browser = LocalUriHandler.current
                             Setting("TV artwork by TVmaze") {
                                 runCatching { browser.openUri("https://www.tvmaze.com") }
+                            }
+                            var tmdbDraft by remember { mutableStateOf(p.text("tmdbApiKey")) }
+                            CinemaTextField(
+                                value = tmdbDraft,
+                                onValueChange = { tmdbDraft = it },
+                                label = "TMDB API Key (optional, for trailers & 4K art)",
+                            )
+                            H {
+                                B("Save TMDB Key", tmdbDraft.trim().isNotEmpty()) {
+                                    p.save("tmdbApiKey", tmdbDraft.trim())
+                                    vodDetailsCache.clear()
+                                    p.notice = if (tmdbDraft.isBlank()) "TMDB key cleared" else "TMDB key saved"
+                                }
                             }
                             Setting(
                                 "TV Provider (Xtream Codes)",

@@ -113,7 +113,6 @@ fun Main.Finder(close: () -> Unit) {
     val guide = programs
     val catalog = p.catalog
     val now = clock
-    val detailsSnapshot = vodDetailsCache.toMap()
     val matchingGames =
         remember(query, scope, liveMatches) {
             if (query.isBlank() || (scope != "All" && scope != "Sports")) emptyList()
@@ -136,6 +135,7 @@ fun Main.Finder(close: () -> Unit) {
                                 val base = searchLibrary(query, list, guide, catalog, now, scope)
                                 val extra =
                                     if (scope == "All" || scope == "Movies" || scope == "TV Shows") {
+                                        val detailsSnapshot = vodDetailsCache.toMap()
                                         catalog
                                             .filter { item ->
                                                 (scope != "Movies" || item.show.isBlank()) &&
@@ -311,11 +311,13 @@ fun Main.Surf(close: () -> Unit) {
     var mode by remember { mutableStateOf("Recent") }
     val liveGames = remember(liveMatches) { liveMatches.filter { it.live } }
     val rows =
-        when (mode) {
-            "Favorites" -> channels.filter { p.flag("star" + it.id) }
-            "Recent" -> recentChannels(p.text("recentChannels"), channels)
-            "All" -> channels
-            else -> emptyList()
+        remember(mode, channels, p.revision) {
+            when (mode) {
+                "Favorites" -> channels.filter { p.flag("star" + it.id) }
+                "Recent" -> recentChannels(p.text("recentChannels"), channels)
+                "All" -> channels
+                else -> emptyList()
+            }
         }
     GlassCard(
         Modifier.fillMaxWidth().padding(8.dp),

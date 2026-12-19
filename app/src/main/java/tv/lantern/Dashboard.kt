@@ -219,7 +219,7 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
         TeamDetailDialog(lg, tName, tLogo) { teamDetail = null }
     }
     val sorted =
-        remember(matches, mode, hidden, selected) {
+        remember(matches, mode, hidden, selected, p.revision) {
             matches
                 .filter { m ->
                     when (mode) {
@@ -442,15 +442,19 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                                     m.sides.take(2).forEach { s ->
                                         Row(
                                             Modifier.fillMaxWidth()
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable {
-                                                    if (m.league in leagues) {
-                                                        teamDetail = Triple(m.league, s.name, s.logo)
-                                                    } else if (hidden) {
-                                                        revealed[scoreKey] = revealed[scoreKey] != true
-                                                    }
-                                                }
-                                                .padding(vertical = 1.dp),
+                                                .cinemaFocusable(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    onClick = {
+                                                        if (scoresHidden) {
+                                                            revealed[scoreKey] = true
+                                                        } else if (m.league in leagues) {
+                                                            teamDetail = Triple(m.league, s.name, s.logo)
+                                                        } else if (hidden) {
+                                                            revealed[scoreKey] = false
+                                                        }
+                                                    },
+                                                )
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
@@ -578,12 +582,14 @@ fun Main.EventRow(label: String, entries: List<Airing>) {
                                         (a.program.stop - a.program.start).coerceAtLeast(1L))
                                     .coerceIn(0f, 1f)
                             )
+                        val reminded = !live && GameReminderManager.isReminded(p, a.program.label, a.program.start)
                         T(
                             if (live) "▶  Watch Live"
+                            else if (reminded) localTime(a.program.start) + "  ·  ✓ Reminded"
                             else localTime(a.program.start) + "  ·  Remind me",
                             14,
                             true,
-                            if (live) amber else textSecondary,
+                            if (live) amber else if (reminded) amberHighlight else textSecondary,
                         )
                     }
                 }

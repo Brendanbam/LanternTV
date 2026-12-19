@@ -163,7 +163,7 @@ object MetadataEnricher {
             }.orEmpty()
         val runtime = obj.optInt("runtime", 0)
         val rating = obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
-            ?.let { String.format("%.1f", it) }.orEmpty()
+            ?.let { String.format(java.util.Locale.US, "%.1f", it) }.orEmpty()
         val trailerKey =
             obj.optJSONObject("videos")?.optJSONArray("results")?.let { vids ->
                 (0 until vids.length()).mapNotNull { vids.optJSONObject(it) }

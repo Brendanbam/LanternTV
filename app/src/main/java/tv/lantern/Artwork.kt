@@ -97,6 +97,7 @@ internal object ArtworkCache {
             fresh.complete(image)
             image
         } finally {
+            if (!fresh.isCompleted) fresh.complete(null)
             inFlight.remove(key, fresh)
         }
     }

@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 
 const val EXTRA_REMIND_TITLE = "lantern_remind_title"
 const val EXTRA_REMIND_NETWORK = "lantern_remind_network"
+const val EXTRA_REMIND_KEY = "lantern_remind_key"
 private const val REMIND_CHANNEL_ID = "lantern_games"
 
 object GameReminderManager {
@@ -50,6 +51,7 @@ object GameReminderManager {
             Intent(ctx, GameReminderReceiver::class.java)
                 .putExtra(EXTRA_REMIND_TITLE, name)
                 .putExtra(EXTRA_REMIND_NETWORK, network)
+                .putExtra(EXTRA_REMIND_KEY, key)
         val reqCode = key.hashCode()
         val pi =
             PendingIntent.getBroadcast(
@@ -85,6 +87,10 @@ class GameReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val title = intent.getStringExtra(EXTRA_REMIND_TITLE).orEmpty().ifBlank { "Game Starting Soon" }
         val network = intent.getStringExtra(EXTRA_REMIND_NETWORK).orEmpty()
+        val key = intent.getStringExtra(EXTRA_REMIND_KEY).orEmpty()
+        if (key.isNotBlank()) {
+            context.getSharedPreferences("lantern", 0).edit().remove(key).apply()
+        }
         GameReminderManager.ensureChannel(context)
         val tapIntent =
             Intent(context, Main::class.java)

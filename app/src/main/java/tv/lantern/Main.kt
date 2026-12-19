@@ -44,6 +44,7 @@ class Main : ComponentActivity() {
     var heroAccent by mutableStateOf(amber)
     var searchOpen by mutableStateOf(false)
     var searchInitialQuery by mutableStateOf("")
+    var pendingReminder by mutableStateOf<Pair<String, String>?>(null)
     var detail by mutableStateOf<Item?>(null)
     var show by mutableStateOf("Harbor Patrol")
     var season by mutableIntStateOf(2)
@@ -109,7 +110,7 @@ class Main : ComponentActivity() {
                 runCatching {
                     withContext(Dispatchers.IO) {
                         AppUpdater.downloadApk(applicationContext, release) { progress ->
-                            updateProgress = progress
+                            lifecycleScope.launch(Dispatchers.Main) { updateProgress = progress }
                         }
                     }
                 }
@@ -246,14 +247,21 @@ class Main : ComponentActivity() {
         val net = intent?.getStringExtra(EXTRA_REMIND_NETWORK).orEmpty()
         val title = intent?.getStringExtra(EXTRA_REMIND_TITLE).orEmpty()
         if (title.isBlank() && net.isBlank()) return
+        pendingReminder = title to net
+    }
+
+    private fun processPendingReminder() {
+        val (title, net) = pendingReminder ?: return
+        if (!initialized) return
+        pendingReminder = null
         val matchCh =
             channels.firstOrNull { ch ->
                 ch.live && (net.isNotBlank() && ch.title.contains(net.substringBefore(" /").trim(), true))
             }
         if (matchCh != null) tune(matchCh)
         else {
-            page = 3
-            p.save("page", "3")
+            page = SPORTS_PAGE
+            p.save("page", SPORTS_PAGE.toString())
             p.notice = "Game starting soon: $title"
         }
     }
@@ -572,15 +580,10 @@ class Main : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            delay(4000)
-            if (!android.os.Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
-                checkUpdates(manual = false)
-            }
-        }
-        lifecycleScope.launch {
             while (isActive) {
                 if (p.foreground) {
                     if (initialized) {
+                        processPendingReminder()
                         p.tick()
                         if (p.failed && p.status.startsWith("Check")) {
                             if (p.current.live) page = 0 else full = true

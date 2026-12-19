@@ -53,7 +53,7 @@ fun buildSmartRows(
 
     val classics =
         movies
-            .filter { (it.year?.toIntOrNull() ?: 0) in 1975..2004 }
+            .filter { it.releaseYear in 1975..2004 }
             .take(24)
     if (classics.size >= 3) rows += "90s & Classic Hits" to classics
 

@@ -287,6 +287,8 @@ https://example.invalid/abc
         )
         val stats = gameStats(root)
         assertTrue(stats.teamSummaries.isNotEmpty())
+        assertEquals("away", if (stats.teamSummaries[0].abbrev == "TOR") "away" else "home")
+        assertEquals("home", if (stats.teamSummaries[1].abbrev == "GS") "home" else "away")
         assertEquals(1, stats.playerGroups.size)
         val curry = stats.playerGroups.first().second.first()
         assertEquals("Stephen Curry", curry.name)

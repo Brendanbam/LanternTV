@@ -151,8 +151,10 @@ fun gameStats(root: JSONObject): GameStats {
             teams += values
         }
     }
+    val orderedCompetitors =
+        competitors.sortedBy { if (it.optString("homeAway") == "home") 1 else 0 }
     val teamSummaries =
-        competitors.map { c ->
+        orderedCompetitors.map { c ->
             val t = c.optJSONObject("team") ?: JSONObject()
             val tid = t.optString("id")
             val logo =
@@ -319,11 +321,12 @@ fun Main.StatsPanel(
     embedded: Boolean = false,
     close: () -> Unit = { statsOpen = false },
 ) {
-    var league by remember { mutableStateOf(match?.league ?: p.text("league", "NFL")) }
+    var league by remember(match?.league) { mutableStateOf(match?.league ?: p.text("league", "NFL")) }
     var game by
-        remember(p.current.id) {
+        remember(p.current.id, match?.eventId) {
             mutableStateOf<Game?>(match?.let { Game(it.eventId, it.name, it.detail, it.live) })
         }
+    val hideScores = p.flag("hideScores") || p.flag("spoilerFree")
     var options by remember(league) { mutableStateOf(emptyList<Game>()) }
     var data by remember(league, game) { mutableStateOf<GameStats?>(null) }
     var tab by remember { mutableIntStateOf(0) } // 0 = Team, 1 = Players, 2 = Shot Chart
@@ -374,7 +377,7 @@ fun Main.StatsPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val summaries = data?.teamSummaries.orEmpty()
-                if (game != null && summaries.size == 2 && !p.flag("hideScores")) {
+                if (game != null && summaries.size == 2 && !hideScores) {
                     val away = summaries[0]
                     val home = summaries[1]
                     Row(
@@ -409,7 +412,7 @@ fun Main.StatsPanel(
                     ) {
                         if (game?.live == true) LivePulseDot(8.dp)
                         T(
-                            if (p.flag("hideScores")) game?.name ?: "Game stats"
+                            if (hideScores) game?.name ?: "Game stats"
                             else data?.score ?: "Game stats",
                             19,
                             true,
@@ -504,11 +507,7 @@ fun Main.StatsPanel(
                                 } else {
                                     BasketballCourtChart(visibleShots)
                                 }
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
+                                H {
                                     ShotLegendDot(amber, true, "$awayName Made/Goal")
                                     ShotLegendDot(amber, false, "$awayName Miss")
                                     ShotLegendDot(Color(0xFF38BDF8), true, "$homeName Made/Goal")
@@ -551,7 +550,7 @@ fun Main.StatsPanel(
                         val summaries = data?.teamSummaries.orEmpty()
                         val awayLabel = summaries.getOrNull(0)?.abbrev ?: "AWAY"
                         val homeLabel = summaries.getOrNull(1)?.abbrev ?: "HOME"
-                        if (wp.size >= 2) {
+                        if (!hideScores && wp.size >= 2) {
                             item(key = "win-prob") {
                                 WinProbabilityChart(wp, awayLabel, homeLabel)
                             }
@@ -590,7 +589,7 @@ fun Main.StatsPanel(
                                             if (play.scoringPlay) amberHighlight else textMuted,
                                             lines = 1,
                                         )
-                                        if (play.awayScore > 0 || play.homeScore > 0) {
+                                        if (!hideScores && (play.awayScore > 0 || play.homeScore > 0)) {
                                             T(
                                                 "${play.awayScore}-${play.homeScore}",
                                                 12,
@@ -615,11 +614,11 @@ fun Main.StatsPanel(
                         val groups = data?.playerGroups.orEmpty()
                         if (groups.isEmpty() && !busy && !failed)
                             item { T("Player stats aren’t available for this game yet.", 15, false, textSecondary) }
-                        groups.forEach { (groupTitle, list) ->
-                            item(key = "hdr-$groupTitle") {
+                        groups.forEachIndexed { gIdx, (groupTitle, list) ->
+                            item(key = "hdr-$gIdx-$groupTitle") {
                                 T(groupTitle, 16, true, amberHighlight, Modifier.padding(top = 6.dp))
                             }
-                            itemsIndexed(list, key = { i, pl -> "$groupTitle-$i-${pl.name}" }) { _, pl ->
+                            itemsIndexed(list, key = { i, pl -> "$gIdx-$groupTitle-$i-${pl.name}" }) { _, pl ->
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .clip(round)

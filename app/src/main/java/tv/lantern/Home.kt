@@ -285,6 +285,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             if (spot != null) {
                 val chScrub = scrubbedChannel(spot.channel)
                 val (_, nextProg) = schedule(spot.channel)
+                LaunchedEffect(spot.channel.id) { heroAccent = amber }
                 Box(
                     Modifier.fillMaxWidth()
                         .heightIn(min = if (wide) 380.dp else 320.dp)
@@ -455,15 +456,25 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         heroSlides.forEachIndexed { idx, _ ->
+                                            val active = idx == heroSlideIdx
                                             Box(
-                                                Modifier.size(if (idx == heroSlideIdx) 20.dp else 8.dp, 8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (idx == heroSlideIdx) amber
-                                                        else Color.White.copy(alpha = 0.28f)
-                                                    )
-                                                    .clickable { heroSlideIdx = idx }
-                                            )
+                                                Modifier.size(28.dp)
+                                                    .cinemaFocusable(
+                                                        shape = CircleShape,
+                                                        selected = active,
+                                                        onClick = { heroSlideIdx = idx },
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Box(
+                                                    Modifier.size(if (active) 18.dp else 8.dp, 8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (active) amber
+                                                            else Color.White.copy(alpha = 0.28f)
+                                                        )
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -507,7 +518,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                 T("SIMPLE MODE", 11, true, amberHighlight)
                                 T("Favorite Channels, Tonight’s Games & Continue Watching", 15, true, cream)
                             }
-                            B("Live TV") { go(0) }
+                            H {
+                                B("Live TV") { go(0) }
+                                B("Exit Simple Mode") { p.save("dadMode", false) }
+                            }
                         }
                     }
                 }
@@ -746,7 +760,16 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                             T("▶ Go to Channel", 13, true, obsidian, lines = 1)
                                         }
                                         if (!isLiveNow) {
-                                            Chip("Remind me") {
+                                            val evReminded =
+                                                GameReminderManager.isReminded(
+                                                    p,
+                                                    a.program.label,
+                                                    a.program.start,
+                                                )
+                                            Chip(
+                                                if (evReminded) "✓ Reminded" else "Remind me",
+                                                evReminded,
+                                            ) {
                                                 remind(
                                                     a.program.label,
                                                     a.channel.title,

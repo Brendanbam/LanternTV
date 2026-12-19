@@ -4,6 +4,7 @@ package tv.lantern
 
 import android.util.TypedValue
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,6 +12,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
@@ -89,7 +91,7 @@ fun Main.Video(expanded: Boolean) {
             }
     ) {
         if (!local || ex == null || p.status != "") Art(m, Modifier.matchParentSize())
-        if (ex != null) {
+        if (ex != null && !multiViewOpen) {
             val size = p.text("size", "Large")
             val aspectMode = p.text("aspectMode", "Fit")
             AndroidView(
@@ -127,8 +129,10 @@ fun Main.Video(expanded: Boolean) {
             )
         }
         Box(
-            Modifier.matchParentSize().clickable {
-                if (surf) surf = false else controls = !controls
+            Modifier.matchParentSize().pointerInput(surf, controls) {
+                detectTapGestures {
+                    if (surf) surf = false else controls = !controls
+                }
             }
         )
         if (!inPipMode && surf) Box(Modifier.align(Alignment.BottomCenter)) { Surf { surf = false } }
@@ -290,6 +294,7 @@ fun Main.Video(expanded: Boolean) {
                             }
                         }
                         B("Full Screen", true) {
+                            statsOpen = false
                             full = true
                             p.save("full", true)
                         }
@@ -297,7 +302,7 @@ fun Main.Video(expanded: Boolean) {
                 }
             }
         }
-        if (expanded && p.flag("ticker") && !p.flag("hideScores")) {
+        if (expanded && !inPipMode && p.flag("ticker") && !p.flag("hideScores") && !p.flag("spoilerFree")) {
             val games = scoreFeed().filter { it.live }
             if (!controls && games.isNotEmpty()) {
                 val g = games[((clock / 15000) % games.size).toInt()]
@@ -350,7 +355,13 @@ fun Main.Video(expanded: Boolean) {
             }
         }
         if (expanded && !inPipMode)
-            Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
+            Box(
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(
+                        end = 20.dp,
+                        bottom = if (controls || !p.playing || !local) 156.dp else 20.dp,
+                    )
+            ) {
                 Column(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
