@@ -295,7 +295,7 @@ fun Main.Lantern() {
                     }
                 val hasActiveSeries =
                     remember(p.catalog, show) {
-                        show != "" && p.catalog.any { it.show == show && it.seriesId.isEmpty() }
+                        show != "" && p.catalog.any { it.seriesKey == show && it.seriesId.isEmpty() }
                     }
                 val isFullBleedPage =
                     page == HOME_PAGE ||
@@ -1355,7 +1355,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         remember(p.catalog, series) {
             p.catalog
                 .filter { it.show.isNotBlank() == series }
-                .let { if (series) it.distinctBy { m -> m.show } else it }
+                .let { if (series) it.distinctBy { m -> m.seriesKey } else it }
         }
     var sort by androidx.compose.runtime.saveable.rememberSaveable(series) { mutableIntStateOf(0) }
     val alphabetical = sort == 1
@@ -1587,7 +1587,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
 @Composable
 fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val m = upNext() ?: return
-    val episodes = remember(p.catalog, show) { p.catalog.filter { it.show == show } }
+    val episodes = remember(p.catalog, show) { p.catalog.filter { it.seriesKey == show } }
     val seasons = remember(episodes) { episodes.map { it.season }.distinct().sorted() }
     val selected = if (season in seasons) season else m.season
     val n = if (wide) 3 else 2

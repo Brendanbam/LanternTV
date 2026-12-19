@@ -32,7 +32,7 @@ class Account(val base: String, val user: String, val password: String) {
             val uri = URI(if ("://" in host) host else "https://$host")
             val scheme = uri.scheme.lowercase()
             require(
-                scheme in setOf("http", "https") &&
+                scheme == "https" &&
                     uri.host != null &&
                     uri.userInfo == null &&
                     uri.query == null &&
@@ -110,10 +110,14 @@ class Rejected : Exception()
 class ProviderHttp(val status: Int) : java.io.IOException()
 
 private fun request(address: String): String {
+    val handle = currentRead.get()
+    handle?.checkActive()
     val action = address.substringAfter("&action=", "").substringBefore('&')
     val onDemandListing = action == "get_vod_streams" || action == "get_series"
     val conn = URL(address).openConnection() as HttpURLConnection
     try {
+        handle?.connection = conn
+        handle?.checkActive()
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 10000
         conn.readTimeout = if (onDemandListing) 65000 else 25000
@@ -124,6 +128,7 @@ private fun request(address: String): String {
             val buf = CharArray(16384)
             buildString {
                 while (true) {
+                    handle?.checkActive()
                     val n = reader.read(buf)
                     if (n < 0) break
                     require(length + n <= 48 * 1024 * 1024)
@@ -132,6 +137,7 @@ private fun request(address: String): String {
             }
         }
     } finally {
+        handle?.connection = null
         conn.disconnect()
     }
 }
@@ -219,6 +225,7 @@ class Xtream(
     }
 
     private fun array(action: String): JSONArray {
+        currentRead.get()?.checkActive()
         val response = JSONTokener(fetch(account.api(action)).removePrefix("\uFEFF")).nextValue()
         if (response is JSONArray) return response
         if (response is JSONObject) {
@@ -287,10 +294,11 @@ class Xtream(
         fun fetchCategories() {
             val start = System.nanoTime()
             var succeeded = 0
-            val limit = if (live) 80 else if (englishCatalog) 2 else 8
-            for ((id, name) in eligible.take(limit)) {
-                if (succeeded > 0 && System.nanoTime() - start >= 25_000_000_000L) break
-                if (System.nanoTime() - start >= 75_000_000_000L) break
+            for ((id, name) in eligible) {
+                currentRead.get()?.checkActive()
+                // Preserve partial results on slow servers without a category count cutoff.
+                val elapsed = System.nanoTime() - start
+                if (entries.isNotEmpty() && elapsed > (if (live) 40_000_000_000L else 85_000_000_000L)) break
                 try {
                     array("$action&category_id=$id").objects().forEach { entries.add(it to name) }
                     hadResponse = true
@@ -314,7 +322,7 @@ class Xtream(
             }
         } else if ((categoryFirst || englishCatalog) && eligible.isNotEmpty()) {
             fetchCategories()
-            if (entries.isEmpty() && !englishCatalog) fetchBulk()
+            if (entries.isEmpty() && failure !is Rejected) fetchBulk()
         } else {
             fetchBulk()
             if (live && entries.isEmpty() && failure is java.io.IOException) {
@@ -336,6 +344,7 @@ class Xtream(
             entries
                 .asSequence()
                 .mapNotNull { (j, requestedGroup) ->
+                    currentRead.get()?.checkActive()
                     val id = j.field(if (series) "series_id" else "stream_id")
                     val title = j.field("name").ifBlank { j.field("title") }
                     if (!id.numeric() || title.isBlank() || title.contains("://"))

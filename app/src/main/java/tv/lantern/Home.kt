@@ -33,7 +33,7 @@ fun Main.openLibraryItem(item: Item) {
         return
     }
     go(2)
-    val match = p.catalog.firstOrNull { it.show == item.show }
+    val match = p.catalog.firstOrNull { it.seriesKey == item.seriesKey }
     val source =
         match
             ?: if (item.seriesId.isEmpty() && item.parentSeriesId.isNotBlank())
@@ -62,7 +62,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
     val movies = remember(latest) { latest.asSequence().filter { it.show.isBlank() }.take(14).toList() }
     val shows =
         remember(latest) {
-            latest.asSequence().filter { it.show.isNotBlank() }.distinctBy { it.show }.take(14).toList()
+            latest.asSequence().filter { it.show.isNotBlank() }.distinctBy { it.seriesKey }.take(14).toList()
         }
     val favorites =
         remember(channels, p.revision) {
@@ -95,7 +95,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
     val smartRows =
         remember(catalog) {
             val allMovies = catalog.filter { it.show.isBlank() && !it.live }
-            val allShows = catalog.filter { it.show.isNotBlank() }.distinctBy { it.show }
+            val allShows = catalog.filter { it.show.isNotBlank() }.distinctBy { it.seriesKey }
             buildSmartRows(allMovies, allShows)
         }
     var openCollection by remember { mutableStateOf<Pair<String, List<Item>>?>(null) }

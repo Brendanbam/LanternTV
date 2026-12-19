@@ -223,18 +223,8 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
     }
 
     override fun poll() {
-        val net = activeNetworkReceiver
-        if (net != null) {
-            activeNetworkReceiver = null
-            pb.scope.launch(Dispatchers.IO) {
-                when (net.protocol) {
-                    CastProtocol.DLNA -> DlnaController.stop(net)
-                    CastProtocol.ROKU -> RokuController.stop(net)
-                }
-            }
-            finish(false)
-            return
-        }
+        // LAN receivers have no Google Cast status client. Polling must never send commands.
+        if (activeNetworkReceiver != null) return
         val r = client ?: return
         if (!loaded || returning) return
         pb.playing = r.isPlaying

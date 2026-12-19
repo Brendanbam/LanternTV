@@ -97,7 +97,7 @@ fun searchLibrary(
                     it.show.isBlank() == (kind == "Movies") &&
                         matches(if (it.show.isBlank()) it.displayTitle else it.displayShow)
                 }
-                .distinctBy { it.show.ifBlank { it.id } }
+                .distinctBy { it.seriesKey.ifBlank { it.id } }
                 .take(50)
                 .map { Hit(it) }
     }

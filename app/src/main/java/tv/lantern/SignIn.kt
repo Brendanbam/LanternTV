@@ -58,14 +58,14 @@ fun Main.refreshCatalog(kind: String, category: VodCategory? = selectedVodCatego
             val refreshed =
                 if (kind == "series") {
                     val loadedEpisodes =
-                        previous.filter { it.seriesId.isEmpty() }.groupBy { it.show }
-                    load.items.flatMap { loadedEpisodes[it.show] ?: listOf(it) }
+                        previous.filter { it.seriesId.isEmpty() }.groupBy { it.seriesKey }
+                    load.items.flatMap { loadedEpisodes[it.seriesKey] ?: listOf(it) }
                 } else load.items
             p.catalog =
                 other +
                     if (load.partial)
                         (refreshed + previous).distinctBy {
-                            if (kind == "series" && it.seriesId.isNotEmpty()) it.show else it.id
+                            if (kind == "series" && it.seriesId.isNotEmpty()) it.seriesKey else it.id
                         }
                     else refreshed
             selectedVodCategories =
@@ -264,7 +264,7 @@ fun Main.disconnect() {
 
 fun Main.openSeries(m: Item) {
     fun display() {
-        show = m.show
+        show = m.seriesKey
         season = upNext()?.season ?: m.season
         p.save("show", show)
         p.save("season", season.toString())
@@ -278,9 +278,9 @@ fun Main.openSeries(m: Item) {
     loadingEpisodes = true
     lifecycleScope.launch {
         try {
-            val items = withContext(Dispatchers.IO) { api.episodes(m) }
+            val items = boundedRead(30000) { api.episodes(m) }
             if (provider === api) {
-                p.catalog = p.catalog.filterNot { it.show == m.show } + items
+                p.catalog = p.catalog.filterNot { it.seriesKey == m.seriesKey } + items
                 if (page == 2 && !full) display()
             }
         } catch (e: Exception) {
@@ -302,7 +302,7 @@ fun Main.Login() {
         val a = runCatching { Account.parse(host, port, name, pass) }.getOrNull()
         if (a == null) {
             loginStatus =
-                "Enter an HTTP or HTTPS server address, optional port (1–65535), username and password."
+                "Enter an HTTPS server address, optional port (1–65535), username and password."
             return
         }
         connect(a, persist, test)
@@ -314,7 +314,7 @@ fun Main.Login() {
         B("Sign out and forget login") { disconnect() }
     }
     T(
-        "Use the full server address from your subscription. Include http:// if your provider uses HTTP.",
+        "Use your provider’s HTTPS server address and secure port. HTTP logins are blocked.",
         15,
         false,
         muted,

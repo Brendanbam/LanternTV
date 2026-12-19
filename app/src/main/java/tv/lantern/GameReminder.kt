@@ -61,7 +61,7 @@ object GameReminderManager {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         if (currentlySet) {
-            alarmMgr?.cancel(pi)
+            checkNotNull(alarmMgr).cancel(pi)
             p.save(key, false)
             return false
         }
@@ -70,9 +70,10 @@ object GameReminderManager {
         val triggerAt =
             if (startMs - 5 * 60_000L > now + 5_000L) startMs - 5 * 60_000L
             else now + 5_000L
-        runCatching {
-            alarmMgr?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-        }
+        val notifications = checkNotNull(ctx.getSystemService(NotificationManager::class.java))
+        check(hasNotificationPermission(ctx) && notifications.areNotificationsEnabled())
+        check(checkNotNull(notifications.getNotificationChannel(REMIND_CHANNEL_ID)).importance != NotificationManager.IMPORTANCE_NONE)
+        checkNotNull(alarmMgr).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
         p.save(key, true)
         return true
     }
@@ -91,6 +92,7 @@ class GameReminderReceiver : BroadcastReceiver() {
         if (key.isNotBlank()) {
             context.getSharedPreferences("lantern", 0).edit().remove(key).apply()
         }
+        if (!GameReminderManager.hasNotificationPermission(context)) return
         GameReminderManager.ensureChannel(context)
         val tapIntent =
             Intent(context, Main::class.java)

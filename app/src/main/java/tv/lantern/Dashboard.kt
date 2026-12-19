@@ -48,12 +48,19 @@ fun Main.tune(channel: Item) {
 }
 
 fun Main.remind(name: String, network: String, start: Long, end: Long) {
-    val added = GameReminderManager.toggle(applicationContext, p, name, network, start)
-    if (added) {
-        requestNotificationsIfNeeded()
-        p.notice = "Reminder set for 5 min before $name"
-    } else {
-        p.notice = "Reminder removed for $name"
+    if (!GameReminderManager.isReminded(p, name, start) &&
+        !GameReminderManager.hasNotificationPermission(this)) {
+        requestReminderPermission { remind(name, network, start, end) }
+        return
+    }
+    val removing = GameReminderManager.isReminded(p, name, start)
+    p.notice = runCatching {
+        if (GameReminderManager.toggle(applicationContext, p, name, network, start))
+            "Reminder set for $name"
+        else "Reminder removed for $name"
+    }.getOrElse {
+        if (removing) "Couldn’t remove the reminder. Try again."
+        else "Reminder not set. Check game notifications in Android settings."
     }
 }
 

@@ -202,13 +202,22 @@ class Main : ComponentActivity() {
             voiceCallback = null
         }
 
+    private var onNotificationGrant: (() -> Unit)? = null
     private val notifPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
-
-    fun requestNotificationsIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33 && !GameReminderManager.hasNotificationPermission(this)) {
-            runCatching { notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val action = onNotificationGrant
+            onNotificationGrant = null
+            if (granted) action?.invoke() else p.notice = "Reminder not set. Enable notifications in Android settings."
         }
+
+    fun requestReminderPermission(action: () -> Unit) {
+        if (onNotificationGrant != null) return
+        onNotificationGrant = action
+        runCatching { notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+            .onFailure {
+                onNotificationGrant = null
+                p.notice = "Couldn’t request notifications. Check Android settings."
+            }
     }
 
     fun launchVoiceSearch(onResult: (String) -> Unit) {
@@ -253,6 +262,7 @@ class Main : ComponentActivity() {
     private fun processPendingReminder() {
         val (title, net) = pendingReminder ?: return
         if (!initialized) return
+        if (connecting || "live" in sectionsLoading) return
         pendingReminder = null
         val matchCh =
             channels.firstOrNull { ch ->
@@ -539,9 +549,9 @@ class Main : ComponentActivity() {
     fun upNext(): Item? {
         val all =
             p.catalog
-                .filter { it.show == show }
+                .filter { it.seriesKey == show }
                 .sortedWith(compareBy({ it.season }, { it.episode }))
-        val last = all.find { it.id == p.text("episode" + show) }
+        val last = all.find { it.id == p.text("episode" + show, p.text("episode" + it.show)) }
         return if (last != null && !p.flag("done" + last.id)) last
         else
             last?.let { p.next(it) }

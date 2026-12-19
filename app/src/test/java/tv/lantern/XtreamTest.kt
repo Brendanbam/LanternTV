@@ -38,19 +38,7 @@ class XtreamTest {
             "https://example.invalid",
             Account.parse("https://example.invalid/", "", "u", "p").base,
         )
-        val http = Account.parse("http://example.invalid", "8080", "u", "p")
-        assertEquals("http://example.invalid:8080", http.base)
-        assertTrue(http.api().startsWith("http://example.invalid:8080/player_api.php"))
-        assertTrue(http.guide.startsWith("http://example.invalid:8080/xmltv.php"))
-        assertEquals(
-            "http://example.invalid:8080/live/u/p/42.m3u8",
-            http.media("live", "42", "m3u8"),
-        )
-        assertEquals(
-            "http://example.invalid",
-            Account.parse("http://example.invalid:80", "", "u", "p").base,
-        )
-        assertTrue(isWebAddress(http.guide))
+        assertTrue(runCatching { Account.parse("http://example.invalid", "8080", "u", "p") }.isFailure)
         assertFalse(isWebAddress("file:///sdcard/guide.xml"))
         assertTrue(
             runCatching { Account.parse("example.invalid:8443", "8080", "u", "p") }.isFailure
@@ -94,7 +82,7 @@ class XtreamTest {
                     }
                 }
             Thread(worker, "xtream-http-fixture").apply { isDaemon = true }.start()
-            val account = Account.parse("http://127.0.0.1", server.localPort.toString(), "u", "p")
+            val account = Account("http://127.0.0.1:${server.localPort}", "u", "p")
             Xtream(account).authenticate()
             val context = org.robolectric.RuntimeEnvironment.getApplication()
             GuideSync.activate(context, account, remember = false, restore = false)
@@ -222,9 +210,9 @@ class XtreamTest {
                 }
             }
         val movies = api.loadCatalog("vod")
-        assertEquals(listOf("Apple movie", "UK movie"), movies.items.map { it.title })
+        assertEquals(listOf("Apple movie", "UK movie", "New movie"), movies.items.map { it.title })
         assertEquals(listOf("1", "3", "4"), movies.categories.map { it.id })
-        assertTrue(movies.partial)
+        assertFalse(movies.partial)
         val chosen = api.loadCatalog("vod", category = movies.categories.last())
         assertEquals(listOf("New movie"), chosen.items.map { it.title })
         assertEquals(1, calls.count { it == "get_vod_categories" })

@@ -51,6 +51,13 @@ data class Item(
     val duration: String = "",
     val rating: String = "",
 ) {
+    // Provider series and their episodes share an account-scoped identity.
+    val seriesKey: String
+        get() {
+            val parent = seriesId.ifBlank { parentSeriesId }
+            return if (parent.isBlank()) show else "xtream:${version.substringBefore(':')}:$parent"
+        }
+
     val releaseYear
         get() =
             year.take(4).toIntOrNull()

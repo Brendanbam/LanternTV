@@ -80,7 +80,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         if (m.show.isEmpty()) null
         else
             catalog
-                .filter { it.show == m.show }
+                .filter { it.seriesKey == m.seriesKey }
                 .sortedWith(compareBy({ it.season }, { it.episode }))
                 .zipWithNext()
                 .find { it.first.id == m.id }
@@ -199,7 +199,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
             if (text("channel") != chosen.id) save("previous", text("channel"))
             save("recentChannels", recordChannel(text("recentChannels"), chosen.id))
             save("channel", chosen.id)
-        } else save(if (chosen.show.isEmpty()) "movie" else "episode" + chosen.show, chosen.id)
+        } else save(if (chosen.show.isEmpty()) "movie" else "episode" + chosen.seriesKey, chosen.id)
         save("current", chosen.id)
         onStarted(chosen)
         prepare()
