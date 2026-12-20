@@ -383,14 +383,14 @@ fun Main.StatsPanel(
                     Row(
                         Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (game?.live == true) LivePulseDot(8.dp)
+                        if (game?.live == true) LiveBroadcastBadge()
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Logo(away.logo, 28)
+                            TeamBadge(away.logo, away.abbrev, away.name, size = 30.dp)
                             T(away.abbrev, 17, true, amberHighlight, lines = 1)
                             T(away.score, 22, true, cream, lines = 1)
                         }
@@ -401,7 +401,7 @@ fun Main.StatsPanel(
                         ) {
                             T(home.score, 22, true, cream, lines = 1)
                             T(home.abbrev, 17, true, Color(0xFF38BDF8), lines = 1)
-                            Logo(home.logo, 28)
+                            TeamBadge(home.logo, home.abbrev, home.name, size = 30.dp)
                         }
                     }
                 } else {
@@ -410,7 +410,7 @@ fun Main.StatsPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (game?.live == true) LivePulseDot(8.dp)
+                        if (game?.live == true) LiveBroadcastBadge()
                         T(
                             if (hideScores) game?.name ?: "Game stats"
                             else data?.score ?: "Game stats",
