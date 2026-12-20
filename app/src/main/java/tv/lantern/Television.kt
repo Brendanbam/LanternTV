@@ -127,6 +127,11 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
                 "m3u8" -> "application/vnd.apple.mpegurl"
                 "mpd" -> "application/dash+xml"
                 "ts" -> "video/mp2t"
+                "mkv" -> "video/x-matroska"
+                "avi" -> "video/x-msvideo"
+                "mov" -> "video/quicktime"
+                "webm" -> "video/webm"
+                "mp4", "m4v" -> "video/mp4"
                 else -> if (m.live) "video/mp2t" else "video/mp4"
             }
 
@@ -148,7 +153,16 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
                     when (receiver.protocol) {
                         CastProtocol.DLNA -> {
                             val streamUrl = proxy?.start(m.url, mime, m.live, receiver.host) ?: m.url
-                            error = DlnaController.startReceiver(receiver, streamUrl, m.label, mime, live = m.live) {
+                            val dlnaMime = proxy?.effectiveMime ?: mime
+                            val sizeBytes = proxy?.cachedContentLength ?: -1L
+                            error = DlnaController.startReceiver(
+                                receiver,
+                                streamUrl,
+                                m.label,
+                                dlnaMime,
+                                live = m.live,
+                                sizeBytes = sizeBytes,
+                            ) {
                                 networkAttempt == attempt
                             }
                             error == null

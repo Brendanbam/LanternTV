@@ -15,8 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Lightweight local LAN HTTP/1.1 relay for DLNA TVs (such as Samsung Tizen).
  * Answers Samsung's HTTP HEAD probes immediately with DLNA streaming headers
- * (since IPTV servers often reject HEAD with 404/405 -> UPnP 716) and relays
- * GET streams (following 3xx redirects and rewriting relative HLS playlists).
+ * and VOD Content-Length, and relays GET/Range streams cleanly.
  */
 class LanStreamProxy {
     private var serverSocket: ServerSocket? = null
@@ -27,6 +26,9 @@ class LanStreamProxy {
     @Volatile private var targetUrl: String = ""
     @Volatile private var targetMime: String = "video/mp2t"
     @Volatile private var targetLive: Boolean = true
+    @Volatile var resolvedTargetUrl: String = ""
+    @Volatile var cachedContentLength: Long = -1L
+    @Volatile var effectiveMime: String = "video/mp2t"
 
     fun start(
         upstreamUrl: String,
@@ -37,8 +39,16 @@ class LanStreamProxy {
         stop()
         val lanIp = findLanIpv4(receiverHost) ?: return null
         targetUrl = upstreamUrl
-        targetMime = mime.ifBlank { if (live) "video/mp2t" else "video/mp4" }
         targetLive = live
+        targetMime = mime.ifBlank { if (live) "video/mp2t" else "video/mp4" }
+        effectiveMime = targetMime
+        resolvedTargetUrl = upstreamUrl
+        cachedContentLength = -1L
+
+        if (!live) {
+            probeVodMetadata(upstreamUrl)
+        }
+
         val server = runCatching { ServerSocket(0) }.getOrNull() ?: return null
         serverSocket = server
         running.set(true)
@@ -61,12 +71,7 @@ class LanStreamProxy {
                 isDaemon = true
                 start()
             }
-        val ext =
-            when {
-                targetMime.contains("mpegurl", true) -> "m3u8"
-                targetMime.contains("mp2t", true) -> "ts"
-                else -> "mp4"
-            }
+        val ext = extensionForMime(effectiveMime, resolvedTargetUrl)
         return "http://$lanIp:${server.localPort}/stream.$ext"
     }
 
@@ -77,6 +82,53 @@ class LanStreamProxy {
         activeSockets.forEach { runCatching { it.close() } }
         activeSockets.clear()
         acceptThread = null
+    }
+
+    private fun probeVodMetadata(rawUrl: String) {
+        val opened = openUpstreamGet(rawUrl, "bytes=0-0", forceRange = true) ?: return
+        val (conn, finalUrl) = opened
+        try {
+            resolvedTargetUrl = finalUrl
+            val contentRange = conn.getHeaderField("Content-Range")?.trim().orEmpty()
+            val totalFromRange =
+                contentRange.substringAfterLast('/', "").toLongOrNull()?.takeIf { it > 0 }
+            val lenHeader = conn.getHeaderField("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it > 0 }
+            cachedContentLength = totalFromRange ?: if (conn.responseCode == 200) lenHeader ?: -1L else -1L
+
+            val ct = conn.contentType?.substringBefore(';')?.trim().orEmpty()
+            effectiveMime =
+                when {
+                    finalUrl.substringBefore('?').endsWith(".mkv", true) || ct.contains("matroska", true) ->
+                        "video/x-matroska"
+                    finalUrl.substringBefore('?').endsWith(".avi", true) || ct.contains("msvideo", true) ->
+                        "video/x-msvideo"
+                    finalUrl.substringBefore('?').endsWith(".mov", true) || ct.contains("quicktime", true) ->
+                        "video/quicktime"
+                    finalUrl.substringBefore('?').endsWith(".webm", true) || ct.contains("webm", true) ->
+                        "video/webm"
+                    finalUrl.substringBefore('?').endsWith(".m3u8", true) || ct.contains("mpegurl", true) ->
+                        "application/vnd.apple.mpegurl"
+                    ct.startsWith("video/", true) && !ct.contains("octet-stream", true) -> ct
+                    else -> targetMime
+                }
+        } catch (_: Exception) {
+            // Keep defaults if probe fails
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun extensionForMime(mime: String, url: String): String {
+        val path = url.substringBefore('?').lowercase()
+        return when {
+            mime.contains("mpegurl", true) || path.endsWith(".m3u8") -> "m3u8"
+            mime.contains("matroska", true) || path.endsWith(".mkv") -> "mkv"
+            mime.contains("msvideo", true) || path.endsWith(".avi") -> "avi"
+            mime.contains("quicktime", true) || path.endsWith(".mov") -> "mov"
+            mime.contains("webm", true) || path.endsWith(".webm") -> "webm"
+            mime.contains("mp2t", true) || path.endsWith(".ts") -> "ts"
+            else -> "mp4"
+        }
     }
 
     private fun handleClient(client: Socket) {
@@ -96,13 +148,16 @@ class LanStreamProxy {
                     ?.trim()
 
             val dlnaFlags =
-                "DLNA.ORG_OP=${if (targetLive) "00" else "01"};DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+                "DLNA.ORG_OP=${if (targetLive) "00" else "01"};DLNA.ORG_FLAGS=01700000000000000000000000000000"
 
             if (method == "HEAD") {
                 val headers =
                     buildString {
                         append("HTTP/1.1 200 OK\r\n")
-                        append("Content-Type: $targetMime\r\n")
+                        append("Content-Type: $effectiveMime\r\n")
+                        if (!targetLive && cachedContentLength > 0L) {
+                            append("Content-Length: $cachedContentLength\r\n")
+                        }
                         append("transferMode.dlna.org: Streaming\r\n")
                         append("contentFeatures.dlna.org: $dlnaFlags\r\n")
                         append("Accept-Ranges: ${if (targetLive) "none" else "bytes"}\r\n")
@@ -119,7 +174,7 @@ class LanStreamProxy {
                 return
             }
 
-            val (conn, finalUrl) = openUpstreamGet(targetUrl, rangeHeader) ?: run {
+            val (conn, finalUrl) = openUpstreamGet(resolvedTargetUrl.ifBlank { targetUrl }, rangeHeader) ?: run {
                 out.write("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
                 out.flush()
                 return
@@ -127,7 +182,10 @@ class LanStreamProxy {
             try {
                 val code = conn.responseCode
                 val statusText = if (code == 206) "206 Partial Content" else "200 OK"
-                val contentType = conn.contentType?.takeIf { it.isNotBlank() } ?: targetMime
+                val rawCt = conn.contentType?.substringBefore(';')?.trim().orEmpty()
+                val contentType =
+                    if (rawCt.isNotBlank() && !rawCt.equals("application/octet-stream", true)) rawCt
+                    else effectiveMime
                 val isHls =
                     contentType.contains("mpegurl", ignoreCase = true) ||
                         finalUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
@@ -210,16 +268,20 @@ class LanStreamProxy {
         return lines
     }
 
-    private fun openUpstreamGet(rawUrl: String, rangeHeader: String?): Pair<HttpURLConnection, String>? {
+    private fun openUpstreamGet(
+        rawUrl: String,
+        rangeHeader: String?,
+        forceRange: Boolean = false,
+    ): Pair<HttpURLConnection, String>? {
         var current = rawUrl
         repeat(6) {
             val conn = runCatching { URL(current).openConnection() as HttpURLConnection }.getOrNull() ?: return null
             conn.requestMethod = "GET"
             conn.instanceFollowRedirects = false
-            conn.connectTimeout = 8_000
-            conn.readTimeout = 20_000
+            conn.connectTimeout = if (forceRange) 4_000 else 8_000
+            conn.readTimeout = if (forceRange) 4_000 else 20_000
             conn.setRequestProperty("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
-            if (!rangeHeader.isNullOrBlank() && !targetLive) {
+            if (!rangeHeader.isNullOrBlank() && (forceRange || !targetLive)) {
                 conn.setRequestProperty("Range", rangeHeader)
             }
             val code =

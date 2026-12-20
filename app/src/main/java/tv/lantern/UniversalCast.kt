@@ -49,14 +49,21 @@ fun xmlEscape(value: String): String =
         .replace("\"", "&quot;")
         .replace("'", "&apos;")
 
-fun buildDidlLite(title: String, url: String, mime: String, live: Boolean = false): String {
+fun buildDidlLite(
+    title: String,
+    url: String,
+    mime: String,
+    live: Boolean = false,
+    sizeBytes: Long = -1L,
+): String {
     val safeTitle = xmlEscape(title.ifBlank { "Lantern TV" })
     val safeUrl = xmlEscape(url)
     val safeMime = xmlEscape(mime.ifBlank { if (live) "video/mp2t" else "video/mp4" })
     val op = if (live) "00" else "01"
     val flags = "DLNA.ORG_OP=$op;DLNA.ORG_FLAGS=01700000000000000000000000000000"
     val upnpClass = if (live) "object.item.videoItem.videoBroadcast" else "object.item.videoItem"
-    return """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>$safeTitle</dc:title><upnp:class>$upnpClass</upnp:class><res protocolInfo="http-get:*:$safeMime:$flags">$safeUrl</res></item></DIDL-Lite>"""
+    val sizeAttr = if (sizeBytes > 0L) """ size="$sizeBytes"""" else ""
+    return """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>$safeTitle</dc:title><upnp:class>$upnpClass</upnp:class><res$sizeAttr protocolInfo="http-get:*:$safeMime:$flags">$safeUrl</res></item></DIDL-Lite>"""
 }
 
 private fun parseXmlRoot(xml: String): Element? =
@@ -299,6 +306,7 @@ internal fun receiverPlayback(
     mime: String,
     wait: (Long) -> Unit,
     live: Boolean = false,
+    sizeBytes: Long = -1L,
     send: (String, String) -> TvReply,
 ): String? {
     fun command(action: String, fields: String = ""): TvReply =
@@ -318,9 +326,9 @@ internal fun receiverPlayback(
             else -> "$label failed at $step ($code). Try screen mirroring."
         }
     }
-    var response = set(buildDidlLite(title, url, mime, live = live))
+    var response = set(buildDidlLite(title, url, mime, live = live, sizeBytes = sizeBytes))
     if (response.fault == "714" && mime != "video/mp2t") {
-        response = set(buildDidlLite(title, url, "video/mp2t", live = live))
+        response = set(buildDidlLite(title, url, "video/mp2t", live = live, sizeBytes = sizeBytes))
     }
     // Some renderers accept just the URI without descriptive metadata or time out probing DIDL.
     if ((response.code in listOf(400, 500) && response.fault != "606") ||
@@ -389,10 +397,11 @@ object DlnaController {
         title: String,
         mime: String,
         live: Boolean = false,
+        sizeBytes: Long = -1L,
         active: () -> Boolean,
     ): String? {
         runCatching { stop(receiver) }
-        return receiverPlayback(receiver.castLabel(), title, url, mime, { Thread.sleep(it) }, live = live) { action, body ->
+        return receiverPlayback(receiver.castLabel(), title, url, mime, { Thread.sleep(it) }, live = live, sizeBytes = sizeBytes) { action, body ->
             if (active()) request(receiver.controlUrl, action, body, true) else TvReply(0)
         }
     }
