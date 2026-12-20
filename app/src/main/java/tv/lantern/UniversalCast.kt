@@ -365,8 +365,7 @@ object DlnaController {
         live: Boolean = false,
         active: () -> Boolean,
     ): String? {
-        val resolvedUrl = resolveFinalStreamUrl(url)
-        return receiverPlayback(receiver.castLabel(), title, resolvedUrl, mime, { Thread.sleep(it) }, live = live) { action, body ->
+        return receiverPlayback(receiver.castLabel(), title, url, mime, { Thread.sleep(it) }, live = live) { action, body ->
             if (active()) request(receiver.controlUrl, action, body, true) else TvReply(0)
         }
     }

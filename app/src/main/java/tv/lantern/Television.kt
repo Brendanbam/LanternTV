@@ -39,6 +39,7 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
     var networkReceivers by mutableStateOf<List<NetworkReceiver>>(emptyList())
     var scanningNetwork by mutableStateOf(false)
     var activeNetworkReceiver: NetworkReceiver? = null
+    private var lanProxy: LanStreamProxy? = null
     private var pendingPlayer: androidx.media3.exoplayer.ExoPlayer? = null
     private var resumeLocal = false
     @Volatile private var networkAttempt = 0L
@@ -121,18 +122,17 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
         activeNetworkReceiver = receiver
         pb.destination = "Connecting to ${receiver.name}"
         val attempt = ++networkAttempt
-        if (receiver.protocol == CastProtocol.DLNA && pb.player != null) {
-            pendingPlayer = pb.player
-            resumeLocal = pb.player?.playWhenReady == true
-            pendingPlayer?.pause()
-        } else pb.handOff()
+        pb.handOff()
+        lanProxy?.stop()
+        val proxy = if (receiver.protocol == CastProtocol.DLNA) LanStreamProxy().also { lanProxy = it } else null
         pb.scope.launch {
             var error: String? = null
             val ok =
                 withContext(Dispatchers.IO) {
                     when (receiver.protocol) {
                         CastProtocol.DLNA -> {
-                            error = DlnaController.startReceiver(receiver, m.url, m.label, mime, live = m.live) {
+                            val streamUrl = proxy?.start(m.url, mime, m.live, receiver.host) ?: m.url
+                            error = DlnaController.startReceiver(receiver, streamUrl, m.label, mime, live = m.live) {
                                 networkAttempt == attempt
                             }
                             error == null
@@ -140,7 +140,10 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
                         CastProtocol.ROKU -> RokuController.castStream(receiver, m.url, m.label, mime)
                     }
                 }
-            if (networkAttempt != attempt || activeNetworkReceiver?.id != receiver.id || returning) return@launch
+            if (networkAttempt != attempt || activeNetworkReceiver?.id != receiver.id || returning) {
+                proxy?.stop()
+                return@launch
+            }
             if (ok) {
                 pending = false
                 loaded = true
@@ -152,6 +155,8 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
                 pb.save("tv", receiver.name)
                 pb.playing = true
             } else {
+                lanProxy?.stop()
+                lanProxy = null
                 activeNetworkReceiver = null
                 if (error == null) fail() else {
                     pb.notice = error.orEmpty()
@@ -290,6 +295,8 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
         val net = activeNetworkReceiver
         if (net != null) {
             activeNetworkReceiver = null
+            lanProxy?.stop()
+            lanProxy = null
             pb.scope.launch(Dispatchers.IO) {
                 when (net.protocol) {
                     CastProtocol.DLNA -> DlnaController.stop(net)
@@ -323,6 +330,8 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
         loaded = false
         client = null
         activeNetworkReceiver = null
+        lanProxy?.stop()
+        lanProxy = null
         networkScanJob?.cancel()
         pb.destination = ""
         manager?.endCurrentSession(true)
@@ -336,6 +345,8 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
 
     fun close() {
         networkAttempt++
+        lanProxy?.stop()
+        lanProxy = null
         scan(false)
         manager?.removeSessionManagerListener(this, CastSession::class.java)
         if (pb.destination.isNotEmpty()) manager?.endCurrentSession(true)
