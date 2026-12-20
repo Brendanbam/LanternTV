@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -176,13 +175,21 @@ private fun Main.WeeklyScheduleSection(demo: Boolean, selectedLeague: String) {
             }
         } else {
             val wideCard = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+            val uniqueFiltered = remember(filtered) {
+                filtered.distinctBy { "${it.league}|${it.eventId}|${it.name}|${it.start}" }
+            }
+            val prefsSnapshot = remember(p.revision) { p.prefs.all }
             LazyRow(
                 contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                itemsIndexed(filtered, key = { i, m -> "$i-${m.league}-${m.name}-${m.start}" }) { _, m ->
+                items(
+                    uniqueFiltered,
+                    key = { m -> "${m.league}|${m.eventId}|${m.name}|${m.start}" },
+                    contentType = { "scheduleCard" },
+                ) { m ->
                     val net = m.networks.joinToString(" / ")
-                    val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
+                    val isFavTeam = m.sides.any { (prefsSnapshot["team:" + it.name] as? Boolean) == true }
                     Column(
                         modifier =
                             Modifier.width(if (wideCard) 360.dp else 304.dp)
@@ -403,11 +410,19 @@ private fun Main.SportsLiveSection(
                 )
             }
         } else {
+            val uniqueSorted = remember(sorted) {
+                sorted.distinctBy { "${it.league}|${it.eventId}|${it.name}|${it.start}" }
+            }
+            val prefsSnapshot = remember(p.revision) { p.prefs.all }
             LazyRow(
                 contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                itemsIndexed(sorted, key = { i, m -> "$i-${m.league}|${m.eventId}|${m.name}" }) { _, m ->
+                items(
+                    uniqueSorted,
+                    key = { m -> "${m.league}|${m.eventId}|${m.name}|${m.start}" },
+                    contentType = { "sportsMatchCard" },
+                ) { m ->
                     val net = m.networks.joinToString(" / ")
                     val exact =
                         remember(m, now) {
@@ -431,7 +446,7 @@ private fun Main.SportsLiveSection(
                         else if (m.eventId != "" && m.league in leagues) onOpenStats(m)
                         else teamPicker = m
                     }
-                    val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
+                    val isFavTeam = m.sides.any { (prefsSnapshot["team:" + it.name] as? Boolean) == true }
                     val scoreKey = "${m.league}|${m.eventId}|${m.name}"
                     val scoresHidden = hidden && revealed[scoreKey] != true
                     val sideScores = m.sides.map { it.points.toIntOrNull() }
@@ -698,7 +713,7 @@ fun Main.OpenSports(wide: Boolean) {
         verticalArrangement = Arrangement.spacedBy(22.dp),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
-        item {
+        item(key = "sports-filters", contentType = "filterBar") {
             if (wide) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -734,7 +749,7 @@ fun Main.OpenSports(wide: Boolean) {
         }
 
         // First-Party Live Scores & Instant Tune
-        item {
+        item(key = "sports-live", contentType = "liveSection") {
             SportsLiveSection(board, now, selectedLeague, wide) { match ->
                 statsMatch = match
                 showStatsDialog = true
@@ -742,18 +757,23 @@ fun Main.OpenSports(wide: Boolean) {
         }
 
         // 7-Day Weekly Schedule (Tomorrow through +6 days, synced with top league bar)
-        item { WeeklyScheduleSection(demo, selectedLeague) }
+        item(key = "sports-weekly", contentType = "weeklySection") { WeeklyScheduleSection(demo, selectedLeague) }
 
         // Live Sports Channels On Now
         if (sportsChannels.isNotEmpty()) {
-            item {
+            item(key = "sports-channels", contentType = "channelShelf") {
+                val uniqueSportsChannels = remember(sportsChannels) { sportsChannels.distinctBy { it.id } }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     T("Sports Channels", 20, true, cream)
                     LazyRow(
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(sportsChannels, key = { i, ch -> "$i-${ch.id}" }) { _, ch ->
+                        items(
+                            uniqueSportsChannels,
+                            key = { ch -> ch.id },
+                            contentType = { "sportsChannelCard" },
+                        ) { ch ->
                             val chScrub = scrubbedChannel(ch)
                             val (nowProg, _) = schedule(ch)
                             GlassCard(

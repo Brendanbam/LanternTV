@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -38,6 +37,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
@@ -122,9 +122,21 @@ fun AmbientLanternBackdrop(
     )
 }
 
+private val cinemaFocusRingBrush =
+    Brush.linearGradient(colors = listOf(amberHighlight, amber, amberHighlight))
+private val cinemaSelectedBorderBrush = SolidColor(Color(0x47FFFFFF))
+private val cinemaIdleBorderBrush = SolidColor(glassBorder)
+private val cinemaFocusGlowOuter = amber.copy(alpha = 0.16f)
+private val cinemaFocusGlowInner = amberHighlight.copy(alpha = 0.24f)
+private val cinemaFocusScaleSpec =
+    spring<Float>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow,
+    )
+
 /**
  * 10-foot living-room focus modifier: scales to 1.06x with snappy spring physics
- * and renders a warm golden-amber 2.5.dp glow ring + soft amber elevation halo on focus.
+ * and renders a warm golden-amber 2.5.dp glow ring + GPU-friendly ambient border glow on focus.
  */
 fun Modifier.cinemaFocusable(
     shape: Shape = round,
@@ -138,26 +150,9 @@ fun Modifier.cinemaFocusable(
     val scale by
         animateFloatAsState(
             targetValue = if (focused) 1.06f else 1f,
-            animationSpec =
-                spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+            animationSpec = cinemaFocusScaleSpec,
             label = "CinemaFocusScale",
         )
-    val focusBrush =
-        remember {
-            Brush.linearGradient(colors = listOf(amberHighlight, amber, amberHighlight))
-        }
-    val idleBorderBrush =
-        remember(selected, showIdleBorder) {
-            when {
-                selected -> SolidColor(Color(0x47FFFFFF))
-                showIdleBorder -> SolidColor(glassBorder)
-                else -> null
-            }
-        }
-    val borderWidth = if (focused) 2.5.dp else if (selected || showIdleBorder) 1.dp else 0.dp
 
     this.zIndex(if (focused) 1f else 0f)
         .then(
@@ -170,20 +165,28 @@ fun Modifier.cinemaFocusable(
         )
         .then(
             if (focused) {
-                Modifier.shadow(
-                    elevation = 22.dp,
-                    shape = shape,
-                    ambientColor = amberHighlight,
-                    spotColor = amber,
-                )
+                Modifier.drawBehind {
+                    val outline = shape.createOutline(size, layoutDirection, this)
+                    drawOutline(
+                        outline = outline,
+                        color = cinemaFocusGlowOuter,
+                        style = Stroke(width = 10.dp.toPx()),
+                    )
+                    drawOutline(
+                        outline = outline,
+                        color = cinemaFocusGlowInner,
+                        style = Stroke(width = 5.dp.toPx()),
+                    )
+                }
             } else Modifier
         )
         .clip(shape)
         .then(if (backgroundColor != Color.Unspecified) Modifier.background(backgroundColor, shape) else Modifier)
         .then(
             when {
-                focused -> Modifier.border(borderWidth, focusBrush, shape)
-                idleBorderBrush != null -> Modifier.border(borderWidth, idleBorderBrush, shape)
+                focused -> Modifier.border(2.5.dp, cinemaFocusRingBrush, shape)
+                selected -> Modifier.border(1.dp, cinemaSelectedBorderBrush, shape)
+                showIdleBorder -> Modifier.border(1.dp, cinemaIdleBorderBrush, shape)
                 else -> Modifier
             }
         )
@@ -194,7 +197,7 @@ fun Modifier.cinemaFocusable(
         .then(
             if (onClick != null) {
                 Modifier.clickable(
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = null,
                     indication = null,
                     onClick = onClick,
                 )

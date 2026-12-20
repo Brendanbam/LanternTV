@@ -5,7 +5,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +23,8 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -207,7 +208,7 @@ private fun Main.TopNavigationBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(tabs, key = { it.page }) { tab ->
+                items(tabs, key = { it.page }, contentType = { "navTab" }) { tab ->
                     val active = page == tab.page
                     Box(
                         Modifier.heightIn(min = 44.dp)
@@ -927,7 +928,7 @@ fun Main.Live(wide: Boolean) {
                     Modifier.fillMaxWidth().heightIn(max = 540.dp).padding(18.dp),
                     verticalArrangement = gap,
                 ) {
-                    item {
+                    item(key = "live-cat-header", contentType = "header") {
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -944,7 +945,7 @@ fun Main.Live(wide: Boolean) {
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    item {
+                    item(key = "live-cat-all", contentType = "action") {
                         B(
                             "All Channels (${channels.size})",
                             filter == "All" && providerCategory.isEmpty(),
@@ -956,7 +957,8 @@ fun Main.Live(wide: Boolean) {
                         }
                     }
                     if (genreChoices.isNotEmpty()) {
-                        item {
+                        val uniqueGenres = genreChoices.distinctBy { it.first }
+                        item(key = "live-cat-genre-hdr", contentType = "sectionHeader") {
                             T(
                                 "BROWSE BY GENRE",
                                 12,
@@ -965,7 +967,11 @@ fun Main.Live(wide: Boolean) {
                                 Modifier.padding(top = 6.dp),
                             )
                         }
-                        itemsIndexed(genreChoices, key = { i, (cat, _) -> "genre-$i-$cat" }) { _, (cat, count) ->
+                        items(
+                            uniqueGenres,
+                            key = { (cat, _) -> "genre-$cat" },
+                            contentType = { "category" },
+                        ) { (cat, count) ->
                             B(
                                 "$cat ($count)",
                                 filter == cat && providerCategory.isEmpty(),
@@ -978,7 +984,8 @@ fun Main.Live(wide: Boolean) {
                         }
                     }
                     if (providerChoices.isNotEmpty()) {
-                        item {
+                        val uniqueProviders = providerChoices.distinctBy { it.first }
+                        item(key = "live-cat-prov-hdr", contentType = "sectionHeader") {
                             T(
                                 "PROVIDER CATEGORIES",
                                 12,
@@ -987,7 +994,11 @@ fun Main.Live(wide: Boolean) {
                                 Modifier.padding(top = 6.dp),
                             )
                         }
-                        itemsIndexed(providerChoices, key = { i, (cat, _) -> "prov-$i-$cat" }) { _, (cat, count) ->
+                        items(
+                            uniqueProviders,
+                            key = { (cat, _) -> "prov-$cat" },
+                            contentType = { "category" },
+                        ) { (cat, count) ->
                             val label = scrubTitle(cat, cleanOn).title.ifBlank { cat }
                             B("$label ($count)", providerCategory == cat, Modifier.fillMaxWidth()) {
                                 providerCategory = cat
@@ -1206,18 +1217,19 @@ fun Main.Live(wide: Boolean) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 val category = providerCategory.ifBlank { filter.takeUnless { it == "All" }.orEmpty() }
+                val prefsSnapshot = remember(p.revision) { p.prefs.all }
                 val rows =
-                    remember(channels, fav, channelSearch, filter, providerCategory, p.revision) {
+                    remember(channels, fav, channelSearch, filter, providerCategory, prefsSnapshot) {
                         val q = channelSearch.trim()
                         channels.filter {
-                            (!fav || p.flag("star" + it.id)) &&
+                            (!fav || (prefsSnapshot["star" + it.id] as? Boolean) == true) &&
                                 (q.isEmpty() ||
                                     it.title.contains(q, true) ||
                                     it.genre.contains(q, true) ||
                                     it.now.contains(q, true)) &&
                                 (if (providerCategory.isNotEmpty()) it.genre.equals(providerCategory, true)
                                 else matchesLiveCategory(it, filter))
-                        }
+                        }.distinctBy { it.id }
                     }
 
                 Row(
@@ -1348,7 +1360,7 @@ fun Main.Live(wide: Boolean) {
                         contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(rows, key = { i, m -> "$i-${m.id}" }) { _, m ->
+                        items(rows, key = { it.id }, contentType = { "channelRow" }) { m ->
                             val active = current.id == m.id
                             val (now, next) = remember(m.id, programs, clock / 60000) { schedule(m) }
                             val running =
@@ -1361,7 +1373,7 @@ fun Main.Live(wide: Boolean) {
                                         (it.stop - it.start).coerceAtLeast(1L).toFloat())
                                         .coerceIn(0f, 1f)
                                 }
-                            val star = p.flag("star" + m.id)
+                            val star = (prefsSnapshot["star" + m.id] as? Boolean) == true
                             val chScrub = remember(m.id, cleanOn) { scrubbedChannel(m) }
                             Row(
                                 Modifier.fillMaxWidth()
@@ -1884,6 +1896,39 @@ private fun AboutAndCastSection(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+internal fun filterAndSortLibraryItems(
+    list: List<Item>,
+    query: String,
+    genre: String,
+    sort: Int,
+    series: Boolean,
+): List<Item> {
+    val qTrimmed = query.trim()
+    val matches =
+        if (qTrimmed.isEmpty() && genre == "All") list
+        else {
+            list.filter {
+                (genre == "All" || it.genre == genre) &&
+                    (qTrimmed.isEmpty() ||
+                        (if (series) it.displayShow else it.displayTitle).contains(qTrimmed, true))
+            }
+        }
+    val sorted =
+        when (sort) {
+            2 -> matches.sortedByDescending { it.releaseYear }
+            3 -> matches.sortedByDescending { it.addedAt }
+            1 ->
+                matches.sortedBy {
+                    (if (series) it.displayShow else it.displayTitle).lowercase(
+                        java.util.Locale.ROOT
+                    )
+                }
+            else -> matches
+        }
+    return sorted.distinctBy { it.id }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val kind = if (series) "series" else "vod"
@@ -1909,12 +1954,18 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         }
     if (pickingCategory)
         Dialog(onDismissRequest = { pickingCategory = false }) {
+            val filteredCats =
+                remember(visibleCategories, categorySearch) {
+                    visibleCategories
+                        .filter { it.name.contains(categorySearch, true) }
+                        .distinctBy { it.id }
+                }
             GlassCard(shape = roundLg, backgroundColor = surfaceElevated, hairline = true) {
                 LazyColumn(
                     Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(18.dp),
                     verticalArrangement = gap,
                 ) {
-                    item {
+                    item(key = "vod-cat-header", contentType = "header") {
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1937,16 +1988,17 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    item {
+                    item(key = "vod-cat-featured", contentType = "action") {
                         B("Featured categories", activeCategory == null, Modifier.fillMaxWidth()) {
                             pickingCategory = false
                             refreshCatalog(kind, null)
                         }
                     }
-                    itemsIndexed(
-                        visibleCategories.filter { it.name.contains(categorySearch, true) },
-                        key = { i, entry -> "$i-${entry.id}" },
-                    ) { _, entry ->
+                    items(
+                        filteredCats,
+                        key = { entry -> entry.id },
+                        contentType = { "category" },
+                    ) { entry ->
                         B(entry.name, entry == activeCategory, Modifier.fillMaxWidth()) {
                             pickingCategory = false
                             refreshCatalog(kind, entry)
@@ -1965,26 +2017,31 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             p.catalog
                 .filter { it.show.isNotBlank() == series }
                 .let { if (series) it.distinctBy { m -> m.seriesKey } else it }
+                .distinctBy { it.id }
         }
     var sort by androidx.compose.runtime.saveable.rememberSaveable(series) { mutableIntStateOf(3) }
-    val alphabetical = sort == 1
-    val matches =
-        remember(list, q, genre, series) {
-            list.filter {
-                (if (series) it.displayShow else it.displayTitle).contains(q.trim(), true) &&
-                    (genre == "All" || it.genre == genre)
+    val syncVisible =
+        remember(list, q, genre, sort, series) {
+            if (list.size <= 200) filterAndSortLibraryItems(list, q, genre, sort, series)
+            else null
+        }
+    val asyncVisible by
+        produceState(
+            initialValue = emptyList<Item>(),
+            list,
+            q,
+            genre,
+            sort,
+            series,
+        ) {
+            if (list.size > 200) {
+                value =
+                    withContext(Dispatchers.Default) {
+                        filterAndSortLibraryItems(list, q, genre, sort, series)
+                    }
             }
         }
-    val visible =
-        remember(matches, sort, series) {
-            if (sort == 2) matches.sortedByDescending { it.releaseYear }
-            else if (sort == 3) matches.sortedByDescending { it.addedAt }
-            else if (alphabetical)
-                matches.sortedBy {
-                    (if (series) it.displayShow else it.displayTitle).lowercase(java.util.Locale.ROOT)
-                }
-            else matches
-        }
+    val visible = syncVisible ?: asyncVisible
     val selected = detail
     val movieInfo = if (selected != null && !series) titleDetails(selected, false) else null
     val columns = if (wide && LocalConfiguration.current.screenWidthDp >= 1160) 6 else if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
@@ -1999,7 +2056,36 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         lastFilter = filter
     }
     val visibleChunks = remember(visible, columns) { visible.chunked(columns) }
-    val cleanOn = p.flag("cleanTitles", true)
+    val chunkIndexByKey =
+        remember(visibleChunks) {
+            visibleChunks.withIndex().associate { (idx, chunk) -> chunk.first().id to idx }
+        }
+    LaunchedEffect(browseScroll, visibleChunks, selected) {
+        if (selected != null || visibleChunks.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+                browseScroll.layoutInfo.visibleItemsInfo
+                    .mapNotNull { info -> chunkIndexByKey[info.key] }
+                    .maxOrNull() ?: -1
+            }
+            .distinctUntilChanged()
+            .collect { lastVisibleRow ->
+                val startRow = if (lastVisibleRow >= 0) lastVisibleRow + 1 else 0
+                val endRow = (startRow + 2).coerceAtMost(visibleChunks.size)
+                var prefetched = 0
+                for (rowIdx in startRow until endRow) {
+                    for (item in visibleChunks[rowIdx]) {
+                        if (prefetched >= 10) break
+                        val url = item.artworkUrl
+                        if (!url.isNullOrBlank() && ArtworkCache.peek(url, 360) == null) {
+                            prefetched++
+                            launch { ArtworkCache.load(url, 360) }
+                        }
+                    }
+                }
+            }
+    }
+    val prefsSnapshot = remember(p.revision) { p.prefs.all }
+    val cleanOn = (prefsSnapshot["cleanTitles"] as? Boolean) ?: true
     LazyColumn(
         state = scroll,
         contentPadding =
@@ -2008,12 +2094,12 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (list.isEmpty() && (kind in sectionsLoading || connecting || refreshingCatalog == kind))
-            item { Skeleton() }
+            item(key = "lib-skeleton", contentType = "skeleton") { Skeleton() }
         if (selected != null && !series) {
-            item {
+            item(key = "lib-detail-hero", contentType = "hero") {
                 Hero(selected, details = true, overlayTopInset = overlayTopInset, vodDetails = movieInfo)
             }
-            item {
+            item(key = "lib-detail-about", contentType = "about") {
                 AboutAndCastSection(
                     withCatalogCast(movieInfo, selected),
                     selected.description,
@@ -2027,7 +2113,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         }
         else {
             if (q.isBlank() && genre == "All" && activeCategory == null && visible.isNotEmpty()) {
-                item {
+                item(key = "lib-browse-hero", contentType = "hero") {
                     val featured = remember(visible, series, p.revision) {
                         val last = p.text("movie")
                         visible.firstOrNull { it.id == last && p.progress(it) > 0 } ?: visible.first()
@@ -2035,7 +2121,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     Hero(featured, previewSeries = series)
                 }
             }
-            stickyHeader {
+            stickyHeader(key = "lib-sticky-controls", contentType = "controls") {
                 Column(
                     Modifier.fillMaxWidth().background(obsidian.copy(alpha = 0.96f)).padding(top = 2.dp, bottom = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -2101,13 +2187,19 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     }
                     if (genres.isNotEmpty()) {
                         androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = gap) {
-                            item { LibraryPill(if (series) "All Shows" else "All Movies", genre == "All") { genre = "All" } }
-                            items(genres) { g -> LibraryPill(g, genre == g) { genre = g } }
+                            item(key = "genre-all", contentType = "genrePill") {
+                                LibraryPill(if (series) "All Shows" else "All Movies", genre == "All") { genre = "All" }
+                            }
+                            items(
+                                genres,
+                                key = { g -> "genre-$g" },
+                                contentType = { "genrePill" },
+                            ) { g -> LibraryPill(g, genre == g) { genre = g } }
                         }
                     }
                 }
             }
-            item {
+            item(key = "lib-heading", contentType = "heading") {
                 val heading =
                     if (list.isEmpty()) {
                         val load = vodLoads[kind]
@@ -2141,7 +2233,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             }
             val account = provider?.account
             if (vodLoads[kind]?.partial == true && list.isNotEmpty())
-                item {
+                item(key = "lib-partial", contentType = "notice") {
                     T("Showing titles from the categories Lantern could load.", 16, false, muted)
                 }
             if (
@@ -2151,7 +2243,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     !connecting &&
                     refreshingCatalog == null
             )
-                item {
+                item(key = "lib-empty", contentType = "empty") {
                     val load = vodLoads[if (series) "series" else "vod"]
                     if (load != null && load.hiddenByRegion > 0) {
                         T(
@@ -2172,10 +2264,11 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     catalogErrors[kind]?.let { T(it, 16, false, muted) }
                     B("Refresh library") { refreshCatalog(kind) }
                 }
-            itemsIndexed(
+            items(
                 visibleChunks,
-                key = { i, chunk -> "$i-${chunk.joinToString("|") { it.id }}" },
-            ) { _, chunk ->
+                key = { chunk -> chunk.first().id },
+                contentType = { "libraryRow" },
+            ) { chunk ->
                 Row(
                     Modifier.padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -2194,8 +2287,16 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                                     ).joinToString(" · ")
                                 primary.ifBlank { m.genre }
                             }
-                        val isWatched = !series && p.flag("done" + m.id)
-                        val progressRatio = if (!series && p.progress(m) > 0L) p.ratio(m) else 0f
+                        val isWatched = !series && (prefsSnapshot["done" + m.id] as? Boolean) == true
+                        val progressRatio =
+                            if (series || isWatched) 0f
+                            else {
+                                val prog = (prefsSnapshot["p" + m.id] as? Long) ?: 0L
+                                if (prog > 0L) {
+                                    val dur = ((prefsSnapshot["d" + m.id] as? Long) ?: 48000L).coerceAtLeast(1L)
+                                    (prog.toFloat() / dur).coerceIn(0f, 1f)
+                                } else 0f
+                            }
                         Column(
                             Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2272,16 +2373,16 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
             verticalArrangement = gap,
             contentPadding = PaddingValues(bottom = 28.dp),
         ) {
-            item { Hero(m, series = true, previewSeries = true, overlayTopInset = overlayTopInset, vodDetails = seriesDetails) }
-            item { T("Loading episodes…", 16, true, amber, Modifier.padding(horizontal = hPad)) }
-            item {
+            item(key = "series-pending-hero", contentType = "hero") { Hero(m, series = true, previewSeries = true, overlayTopInset = overlayTopInset, vodDetails = seriesDetails) }
+            item(key = "series-pending-loading", contentType = "loading") { T("Loading episodes…", 16, true, amber, Modifier.padding(horizontal = hPad)) }
+            item(key = "series-pending-about", contentType = "about") {
                 AboutAndCastSection(withCatalogCast(seriesDetails, m), m.description, hPad,
                     onActorClick = { searchInitialQuery = it; searchOpen = true })
             }
         }
         return
     }
-    val episodes = remember(p.catalog, show) { p.catalog.filter { it.seriesKey == show } }
+    val episodes = remember(p.catalog, show) { p.catalog.filter { it.seriesKey == show }.distinctBy { it.id } }
     val seasons = remember(episodes) { episodes.map { it.season }.distinct().sorted() }
     val selected = if (season in seasons) season else m.season
     val n = if (wide) 3 else 2
@@ -2289,12 +2390,13 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
         remember(episodes, selected, n) {
             episodes.filter { it.season == selected }.chunked(n)
         }
+    val prefsSnapshot = remember(p.revision) { p.prefs.all }
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
-        item { Hero(m, series = true, overlayTopInset = overlayTopInset, vodDetails = seriesDetails) }
-        item {
+        item(key = "series-hero", contentType = "hero") { Hero(m, series = true, overlayTopInset = overlayTopInset, vodDetails = seriesDetails) }
+        item(key = "series-about", contentType = "about") {
             AboutAndCastSection(
                 withCatalogCast(seriesDetails, m),
                 m.description,
@@ -2305,7 +2407,7 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
                 },
             )
         }
-        item {
+        item(key = "series-controls", contentType = "controls") {
             val seasonEpisodes = remember(episodes, selected) { episodes.filter { it.season == selected } }
             val allWatched = seasonEpisodes.isNotEmpty() && seasonEpisodes.all { p.flag("done" + it.id) }
             if (wide) {
@@ -2381,18 +2483,27 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
                 }
             }
         }
-        itemsIndexed(
+        items(
             episodeChunks,
-            key = { i, row -> "$i-${row.joinToString("|") { it.id }}" },
-        ) { _, row ->
+            key = { row -> row.first().id },
+            contentType = { "episodeRow" },
+        ) { row ->
             Row(
                 Modifier.padding(horizontal = hPad),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 row.forEach { e ->
                     val epClean = scrubbedEpisode(e)
-                    val epWatched = p.flag("done" + e.id)
-                    val epRatio = p.ratio(e)
+                    val epWatched = (prefsSnapshot["done" + e.id] as? Boolean) == true
+                    val epRatio =
+                        if (epWatched) 1f
+                        else {
+                            val prog = (prefsSnapshot["p" + e.id] as? Long) ?: 0L
+                            if (prog > 0L) {
+                                val dur = ((prefsSnapshot["d" + e.id] as? Long) ?: 48000L).coerceAtLeast(1L)
+                                (prog.toFloat() / dur).coerceIn(0f, 1f)
+                            } else 0f
+                        }
                     GlassCard(
                         Modifier.weight(1f),
                         shape = roundLg,

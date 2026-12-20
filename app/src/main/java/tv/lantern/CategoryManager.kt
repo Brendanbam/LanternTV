@@ -4,7 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,11 +96,16 @@ fun Main.CategoryManagerDialog(
                 if (manageable.isEmpty()) {
                     T("No custom categories available yet.", 14, false, textSecondary)
                 } else {
+                    val uniqueManageable = remember(manageable) { manageable.distinct() }
                     LazyColumn(
                         Modifier.heightIn(max = 380.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(manageable, key = { i, c -> "$i-$c" }) { _, cat ->
+                        items(
+                            uniqueManageable,
+                            key = { it },
+                            contentType = { "manageCategory" },
+                        ) { cat ->
                             val isHidden = cat in hidden
                             val isPinned = cat in pinned
                             Row(

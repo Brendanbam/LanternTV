@@ -264,12 +264,17 @@ fun Main.PickChannel(
                         }
                     }
                 } else {
+                    val uniqueFiltered = remember(filtered) { filtered.distinctBy { it.id } }
                     LazyColumn(
                         Modifier.heightIn(max = 380.dp),
                         contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(filtered, key = { i, ch -> "$i-${ch.id}" }) { _, ch ->
+                        items(
+                            uniqueFiltered,
+                            key = { ch -> ch.id },
+                            contentType = { "channelOption" },
+                        ) { ch ->
                             val chScrub = scrubbedChannel(ch)
                             val info = schedule(ch)
                             GlassCard(
@@ -468,11 +473,19 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                     textSecondary,
                 )
         }
+        val uniqueSorted = remember(sorted) {
+            sorted.distinctBy { "${it.league}|${it.eventId}|${it.name}|${it.start}" }
+        }
+        val prefsSnapshot = remember(p.revision) { p.prefs.all }
         LazyRow(
             contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            itemsIndexed(sorted, key = { i, m -> "$i-${m.league}|${m.eventId}|${m.name}" }) { _, m ->
+            items(
+                uniqueSorted,
+                key = { m -> "${m.league}|${m.eventId}|${m.name}|${m.start}" },
+                contentType = { "scoreCard" },
+            ) { m ->
                 val net = m.networks.joinToString(" / ")
                 val exact =
                     remember(m, now) {
@@ -495,7 +508,7 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                     } else if (m.state == "pre") remind(m.name, net, m.start, m.start + 10800000)
                     else if (m.eventId != "" && m.league in leagues) box = m else selected = m
                 }
-                val isFavTeam = m.sides.any { p.flag("team:" + it.name) }
+                val isFavTeam = m.sides.any { (prefsSnapshot["team:" + it.name] as? Boolean) == true }
                 val scoreKey = "${m.league}|${m.eventId}|${m.name}"
                 val scoresHidden = hidden && revealed[scoreKey] != true
                 val isReminded = m.state == "pre" && GameReminderManager.isReminded(p, m.name, m.start)
@@ -714,10 +727,11 @@ fun Main.EventRow(label: String, entries: List<Airing>) {
             contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            itemsIndexed(
+            items(
                 distinctEntries,
-                key = { i, a -> "$i-${a.channel.id}|${a.program.start}|${a.program.label}" },
-            ) { _, a ->
+                key = { a -> "${a.channel.id}|${a.program.start}|${a.program.label}" },
+                contentType = { "eventCard" },
+            ) { a ->
                 val live = a.program.start <= clock
                 val chScrub = scrubbedChannel(a.channel)
                 GlassCard(
