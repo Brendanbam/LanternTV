@@ -6,6 +6,7 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.provider.Settings
 import java.io.StringReader
+import java.net.ConnectException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
@@ -48,11 +49,13 @@ fun xmlEscape(value: String): String =
         .replace("\"", "&quot;")
         .replace("'", "&apos;")
 
-fun buildDidlLite(title: String, url: String, mime: String): String {
+fun buildDidlLite(title: String, url: String, mime: String, live: Boolean = false): String {
     val safeTitle = xmlEscape(title.ifBlank { "Lantern TV" })
     val safeUrl = xmlEscape(url)
-    val safeMime = xmlEscape(mime.ifBlank { "video/mp4" })
-    return """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>$safeTitle</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:$safeMime:*">$safeUrl</res></item></DIDL-Lite>"""
+    val safeMime = xmlEscape(mime.ifBlank { if (live) "video/mp2t" else "video/mp4" })
+    val op = if (live) "00" else "01"
+    val flags = "DLNA.ORG_OP=$op;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+    return """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>$safeTitle</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:$safeMime:$flags">$safeUrl</res></item></DIDL-Lite>"""
 }
 
 private fun parseXmlRoot(xml: String): Element? =
@@ -246,7 +249,12 @@ internal val NetworkReceiver.samsung: Boolean
     get() = protocol == CastProtocol.DLNA &&
         (manufacturer.contains("Samsung", true) || name.contains("Samsung", true))
 
-internal data class TvReply(val code: Int, val state: String = "", val fault: String = "") {
+internal data class TvReply(
+    val code: Int,
+    val state: String = "",
+    val fault: String = "",
+    val detail: String = "",
+) {
     val ok get() = code in 200..299
 }
 
@@ -258,8 +266,15 @@ internal fun NetworkReceiver.castLabel(): String = when {
     else -> "DLNA receiver"
 }
 
-internal fun receiverPlayback(label: String, title: String, url: String, mime: String,
-    wait: (Long) -> Unit, send: (String, String) -> TvReply): String? {
+internal fun receiverPlayback(
+    label: String,
+    title: String,
+    url: String,
+    mime: String,
+    wait: (Long) -> Unit,
+    live: Boolean = false,
+    send: (String, String) -> TvReply,
+): String? {
     fun command(action: String, fields: String = ""): TvReply =
         send(action, """<u:$action xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID>$fields</u:$action>""")
     fun set(meta: String) = command("SetAVTransportURI",
@@ -267,26 +282,42 @@ internal fun receiverPlayback(label: String, title: String, url: String, mime: S
     fun failure(step: String, result: TvReply): String {
         val code = result.fault.ifBlank { result.code.toString() }
         return when (code) {
-            "0" -> "$label did not respond. Check Wi-Fi and TV permissions."
+            "0" -> when (result.detail) {
+                "timeout" -> "$label timed out. If a popup appeared on the TV, press Allow and try again."
+                "refused" -> "$label refused the connection. Check TV Device Connection Manager settings."
+                else -> "$label did not respond. Check Wi-Fi and TV permissions."
+            }
             "401", "403", "606" -> "$label denied control ($code). Check TV permissions."
             "714", "716", "704" -> "$label could not open this video ($code). Try screen mirroring."
             else -> "$label failed at $step ($code). Try screen mirroring."
         }
     }
-    var response = set(buildDidlLite(title, url, mime))
-    // Some renderers accept just the URI, without descriptive metadata.
-    if (response.code in listOf(400, 500) && response.fault != "606") response = set("")
+    var response = set(buildDidlLite(title, url, mime, live = live))
+    if (response.fault == "714" && mime != "video/mp2t") {
+        response = set(buildDidlLite(title, url, "video/mp2t", live = live))
+    }
+    // Some renderers accept just the URI without descriptive metadata or time out probing DIDL.
+    if ((response.code in listOf(400, 500) && response.fault != "606") ||
+        (response.code == 0 && response.detail == "timeout")
+    ) {
+        response = set("")
+    }
     if (!response.ok) return failure("opening video", response)
     var accepted = false
     var state = ""
-    repeat(12) { index ->
+    var consecutiveZeroPolls = 0
+    repeat(14) { index ->
         wait(if (index == 0) 300L else if (index < 4) 650L else 1500L)
         val status = command("GetTransportInfo")
+        if (status.code == 0) {
+            consecutiveZeroPolls++
+            if (consecutiveZeroPolls >= 3 && index > 1) return failure("checking playback", status)
+            return@repeat
+        }
+        consecutiveZeroPolls = 0
         state = status.state
         if (state == "PLAYING") return null
-        if (status.code == 0 && !accepted && index > 0) return failure("checking playback", status)
         if (accepted && (status.fault == "401" || status.code in listOf(404, 405, 501) || (status.ok && state.isBlank()))) return null
-        if (accepted && status.code == 0) return failure("checking playback", status)
         if ((state != "TRANSITIONING" || index == 2) && !accepted) {
             if (index >= 4 && !response.ok) return failure("play", response)
             response = command("Play", "<Speed>1</Speed>")
@@ -300,10 +331,45 @@ internal fun receiverPlayback(label: String, title: String, url: String, mime: S
 }
 
 object DlnaController {
-    internal fun startReceiver(receiver: NetworkReceiver, url: String, title: String, mime: String, active: () -> Boolean): String? =
-        receiverPlayback(receiver.castLabel(), title, url, mime, { Thread.sleep(it) }) { action, body ->
+    internal fun resolveFinalStreamUrl(rawUrl: String): String {
+        var current = rawUrl
+        repeat(5) {
+            val conn = runCatching { URL(current).openConnection() as HttpURLConnection }.getOrNull() ?: return current
+            try {
+                conn.requestMethod = "HEAD"
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                val code = conn.responseCode
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    val next = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (next.isBlank()) return current
+                    current = URL(URL(current), next).toString()
+                } else {
+                    return current
+                }
+            } catch (_: Exception) {
+                return current
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return current
+    }
+
+    internal fun startReceiver(
+        receiver: NetworkReceiver,
+        url: String,
+        title: String,
+        mime: String,
+        live: Boolean = false,
+        active: () -> Boolean,
+    ): String? {
+        val resolvedUrl = resolveFinalStreamUrl(url)
+        return receiverPlayback(receiver.castLabel(), title, resolvedUrl, mime, { Thread.sleep(it) }, live = live) { action, body ->
             if (active()) request(receiver.controlUrl, action, body, true) else TvReply(0)
         }
+    }
 
     private fun soapAction(controlUrl: String, action: String, bodyXml: String): Boolean =
         request(controlUrl, action, bodyXml, false).ok
@@ -326,8 +392,20 @@ object DlnaController {
             conn.instanceFollowRedirects = false
             conn.setFixedLengthStreamingMode(bytes.size)
             if (readStatus) {
-                conn.connectTimeout = 2500
-                conn.readTimeout = 3500
+                when (action) {
+                    "SetAVTransportURI" -> {
+                        conn.connectTimeout = 5000
+                        conn.readTimeout = 20_000
+                    }
+                    "Play" -> {
+                        conn.connectTimeout = 5000
+                        conn.readTimeout = 10_000
+                    }
+                    else -> {
+                        conn.connectTimeout = 3500
+                        conn.readTimeout = 5000
+                    }
+                }
                 conn.setRequestProperty("Connection", "close")
             }
             conn.outputStream.use { it.write(bytes) }
@@ -340,6 +418,10 @@ object DlnaController {
                 TvReply(code, root?.firstText("CurrentTransportState").orEmpty(),
                     root?.firstText("errorCode")?.takeIf { it.matches(Regex("[0-9]{3}")) }.orEmpty())
             }
+        } catch (_: SocketTimeoutException) {
+            TvReply(0, detail = "timeout")
+        } catch (_: ConnectException) {
+            TvReply(0, detail = "refused")
         } catch (_: Exception) {
             TvReply(0)
         } finally {

@@ -110,7 +110,7 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
                 "m3u8" -> "application/x-mpegURL"
                 "mpd" -> "application/dash+xml"
                 "ts" -> "video/mp2t"
-                else -> "video/mp4"
+                else -> if (m.live) "video/mp2t" else "video/mp4"
             }
 
     fun chooseNetwork(receiver: NetworkReceiver) {
@@ -121,7 +121,7 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
         activeNetworkReceiver = receiver
         pb.destination = "Connecting to ${receiver.name}"
         val attempt = ++networkAttempt
-        if (receiver.protocol == CastProtocol.DLNA && !m.live && pb.player != null) {
+        if (receiver.protocol == CastProtocol.DLNA && pb.player != null) {
             pendingPlayer = pb.player
             resumeLocal = pb.player?.playWhenReady == true
             pendingPlayer?.pause()
@@ -132,7 +132,7 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
                 withContext(Dispatchers.IO) {
                     when (receiver.protocol) {
                         CastProtocol.DLNA -> {
-                            error = DlnaController.startReceiver(receiver, m.url, m.label, mime) {
+                            error = DlnaController.startReceiver(receiver, m.url, m.label, mime, live = m.live) {
                                 networkAttempt == attempt
                             }
                             error == null

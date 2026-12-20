@@ -85,4 +85,45 @@ class SamsungTest {
         assertEquals(1, count)
         assertTrue(result.orEmpty().contains("403"))
     }
+
+    @Test fun toleratesTransientGetTransportInfoTimeoutsWhileBuffering() {
+        var polls = 0
+        val result = receiverPlayback("Samsung TV", "NFL Live", "https://example.org/live", "video/mp2t", {}, live = true) { action, _ ->
+            when (action) {
+                "SetAVTransportURI" -> TvReply(200)
+                "Play" -> TvReply(200)
+                else -> {
+                    polls++
+                    when {
+                        polls <= 2 -> TvReply(0, detail = "timeout")
+                        polls == 3 -> TvReply(200, "TRANSITIONING")
+                        else -> TvReply(200, "PLAYING")
+                    }
+                }
+            }
+        }
+        assertNull(result)
+    }
+
+    @Test fun retriesMime714WithMpegTsAndReportsPopupTimeoutHint() {
+        val mimes = mutableListOf<String>()
+        val ok = receiverPlayback("Samsung TV", "NFL Live", "https://example.org/live", "video/mp4", {}, live = true) { action, body ->
+            when (action) {
+                "SetAVTransportURI" -> {
+                    mimes += body
+                    if (mimes.size == 1) TvReply(500, fault = "714") else TvReply(200)
+                }
+                "Play" -> TvReply(200)
+                else -> TvReply(200, "PLAYING")
+            }
+        }
+        assertNull(ok)
+        assertEquals(2, mimes.size)
+        assertTrue(mimes[1].contains("video/mp2t"))
+
+        val timeoutErr = receiverPlayback("Samsung TV", "NFL Live", "https://example.org/live", "video/mp2t", {}, live = true) { _, _ ->
+            TvReply(0, detail = "timeout")
+        }
+        assertTrue(timeoutErr.orEmpty().contains("Allow"))
+    }
 }
