@@ -49,6 +49,10 @@ class Main : ComponentActivity() {
     var programs by mutableStateOf<Map<String, List<Program>>>(emptyMap())
     var page by mutableIntStateOf(0)
     internal var sportsReader: (String, String?) -> org.json.JSONObject = SportsFeed::read
+    internal var xtreamFactory: (Account, Boolean) -> Xtream = { account, includeUntagged ->
+        Xtream(account, includeUntagged)
+    }
+    internal var restoreAuthJob: Job? = null
     var statsOpen by mutableStateOf(false)
     var full by mutableStateOf(false)
     var inPipMode by mutableStateOf(false)
@@ -448,46 +452,70 @@ class Main : ComponentActivity() {
 
     fun restore(demo: Boolean = false) {
         lifecycleScope.launch {
+            val skipLive = demo || p.flag("demoLive")
+            val skipVod = demo || p.flag("demoVod")
             val (live, vod) =
                 withContext(Dispatchers.IO) {
                     val live =
-                        if (demo || p.flag("demoLive")) null
-                        else runCatching { playlist(file("playlist").inputStream()) }.getOrNull()
+                        if (skipLive) null
+                        else {
+                            val playlistFile = file("playlist")
+                            if (playlistFile.exists()) {
+                                runCatching { playlist(playlistFile.inputStream()) }.getOrNull()
+                            } else null
+                        }
                     val vod =
-                        if (demo || p.flag("demoVod")) null
-                        else runCatching { FileCatalog(file("catalog")).titles() }.getOrNull()
+                        if (skipVod) null
+                        else {
+                            val catalogFile = file("catalog")
+                            if (catalogFile.exists()) {
+                                runCatching { FileCatalog(catalogFile).titles() }.getOrNull()
+                            } else null
+                        }
                     live to vod
                 }
             channels = live ?: Demo.channels
             p.catalog = vod ?: Demo.titles()
             if (vod == null && !p.flag("seed")) {
                 p.save("p" + p.catalog.first().id, 18000L)
-                Demo.titles()
+                p.catalog
                     .filter { it.season == 1 || (it.season == 2 && it.episode < 3) }
                     .forEach { p.save("done" + it.id, true) }
                 p.save("seed", true)
             }
-            val m = (channels + p.catalog).find { it.id == p.text("current") } ?: channels.first()
+            val currentId = p.text("current")
+            val m =
+                channels.firstOrNull { it.id == currentId }
+                    ?: p.catalog.firstOrNull { it.id == currentId }
+                    ?: channels.first()
+            val preferred = if (demo) null else preferredStart()
             page =
                 if (demo) HOME_PAGE
-                else preferredStart() ?:
-                    p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
-                        it in 0..SPORTS_PAGE
-                    } ?: HOME_PAGE
+                else
+                    preferred
+                        ?: p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
+                            it in 0..SPORTS_PAGE
+                        }
+                        ?: HOME_PAGE
             show =
-                if (preferredStart() != null) "" else if (vod == null) p.text("show", "Harbor Patrol")
+                if (preferred != null) ""
+                else if (vod == null) p.text("show", "Harbor Patrol")
                 else p.text("show").takeIf { s -> vod.any { it.show == s } } ?: ""
             season = p.text("season", "2").toIntOrNull() ?: 2
-            full = !demo && preferredStart() == null && !m.live && p.flag("full")
+            full = !demo && preferred == null && !m.live && p.flag("full")
             initialized = true
             if (page == 0 && !full) liveChannel() else if (full) p.start(m) else p.current = m
             if (p.text("guideUri").isNotBlank()) {
-                GuideSync.schedule(applicationContext)
-                programs =
+                val cachedGuide =
                     withContext(Dispatchers.IO) {
-                        runCatching { file("guide").inputStream().use { guide(it, clock) } }
-                            .getOrDefault(emptyMap())
+                        GuideSync.schedule(applicationContext)
+                        val guideFile = file("guide")
+                        if (guideFile.exists()) {
+                            runCatching { guideFile.inputStream().use { guide(it, clock) } }
+                                .getOrDefault(emptyMap())
+                        } else emptyMap()
                     }
+                programs = cachedGuide
                 lastGuide = p.prefs.getLong("guideOK", 0)
                 sync()
             }
@@ -602,7 +630,7 @@ class Main : ComponentActivity() {
         else {
             if (p.text("guideUri") == XGUIDE) {
                 p.prefs.edit().remove("guideUri").remove("guideOK").remove("guideTry").apply()
-                file("guide").delete()
+                lifecycleScope.launch(Dispatchers.IO) { file("guide").delete() }
             }
             restore()
         }
