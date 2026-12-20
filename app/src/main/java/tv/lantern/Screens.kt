@@ -2012,32 +2012,46 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         androidx.compose.runtime.saveable.rememberSaveable(series, activeCategory) {
             mutableStateOf("All")
         }
+    val indexReady = indexedCatalog === p.catalog
     val list =
-        remember(p.catalog, series) {
-            p.catalog
-                .filter { it.show.isNotBlank() == series }
-                .let { if (series) it.distinctBy { m -> m.seriesKey } else it }
-                .distinctBy { it.id }
+        remember(p.catalog, catalogIndex, indexReady, series) {
+            if (indexReady) {
+                if (series) catalogIndex.shows else catalogIndex.movies
+            } else {
+                p.catalog
+                    .filter { it.show.isNotBlank() == series }
+                    .let { if (series) it.distinctBy { m -> m.seriesKey } else it }
+                    .distinctBy { it.id }
+            }
         }
     var sort by androidx.compose.runtime.saveable.rememberSaveable(series) { mutableIntStateOf(3) }
+    val genreSource =
+        remember(list, catalogIndex, indexReady, genre, series) {
+            if (genre == "All") list
+            else if (indexReady) {
+                if (series) catalogIndex.showsForGenre(genre) else catalogIndex.moviesForGenre(genre)
+            } else {
+                list.filter { it.genre == genre }
+            }
+        }
     val syncVisible =
-        remember(list, q, genre, sort, series) {
-            if (list.size <= 200) filterAndSortLibraryItems(list, q, genre, sort, series)
+        remember(genreSource, q, genre, sort, series) {
+            if (genreSource.size <= 200) filterAndSortLibraryItems(genreSource, q, genre, sort, series)
             else null
         }
     val asyncVisible by
         produceState(
             initialValue = emptyList<Item>(),
-            list,
+            genreSource,
             q,
             genre,
             sort,
             series,
         ) {
-            if (list.size > 200) {
+            if (genreSource.size > 200) {
                 value =
                     withContext(Dispatchers.Default) {
-                        filterAndSortLibraryItems(list, q, genre, sort, series)
+                        filterAndSortLibraryItems(genreSource, q, genre, sort, series)
                     }
             }
         }
@@ -2071,16 +2085,9 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             .collect { lastVisibleRow ->
                 val startRow = if (lastVisibleRow >= 0) lastVisibleRow + 1 else 0
                 val endRow = (startRow + 2).coerceAtMost(visibleChunks.size)
-                var prefetched = 0
-                for (rowIdx in startRow until endRow) {
-                    for (item in visibleChunks[rowIdx]) {
-                        if (prefetched >= 10) break
-                        val url = item.artworkUrl
-                        if (!url.isNullOrBlank() && ArtworkCache.peek(url, 360) == null) {
-                            prefetched++
-                            launch { ArtworkCache.load(url, 360) }
-                        }
-                    }
+                if (startRow < endRow) {
+                    val lookahead = visibleChunks.subList(startRow, endRow).flatten().take(10)
+                    ArtworkCache.prefetch(lookahead, maxDim = 360, scope = this)
                 }
             }
     }
@@ -2182,9 +2189,14 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                             MicroBadge(activeCategory.name, accent = true)
                         }
                     }
-                    val genres = remember(list) {
-                        list.asSequence().map { it.genre }.filter { it.isNotBlank() }.distinct().sorted().toList()
-                    }
+                    val genres =
+                        remember(list, catalogIndex, indexReady, series) {
+                            if (indexReady) {
+                                if (series) catalogIndex.showGenres else catalogIndex.movieGenres
+                            } else {
+                                list.asSequence().map { it.genre }.filter { it.isNotBlank() }.distinct().sorted().toList()
+                            }
+                        }
                     if (genres.isNotEmpty()) {
                         androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = gap) {
                             item(key = "genre-all", contentType = "genrePill") {

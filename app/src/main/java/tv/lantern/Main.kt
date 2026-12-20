@@ -46,6 +46,11 @@ class Main : ComponentActivity() {
     }
     var tv: Television? = null
     var channels by mutableStateOf(Demo.channels)
+    var catalogIndex by mutableStateOf(CatalogIndex.EMPTY)
+    internal var indexedChannels: List<Item> = emptyList()
+        private set
+    internal var indexedCatalog: List<Item> = emptyList()
+        private set
     var programs by mutableStateOf<Map<String, List<Program>>>(emptyMap())
     var page by mutableIntStateOf(0)
     internal var sportsReader: (String, String?) -> org.json.JSONObject = SportsFeed::read
@@ -524,7 +529,10 @@ class Main : ComponentActivity() {
 
     fun liveChannel() {
         if (channels.isEmpty()) return
-        val m = channels.find { it.id == p.text("channel") } ?: channels.first()
+        val targetId = p.text("channel")
+        val m =
+            (if (indexedChannels === channels) catalogIndex.channelById(targetId)
+            else channels.find { it.id == targetId }) ?: channels.first()
         if (p.destination.isNotEmpty()) return
         if (p.current != m || p.player == null) p.start(m)
         else if (!p.pauseRequested) p.player?.play()
@@ -605,13 +613,19 @@ class Main : ComponentActivity() {
 
     fun upNext(): Item? {
         val all =
-            p.catalog
-                .filter { it.seriesKey == show }
-                .sortedWith(compareBy({ it.season }, { it.episode }))
+            if (show.isBlank()) emptyList()
+            else if (indexedCatalog === p.catalog) catalogIndex.episodesFor(show)
+            else
+                p.catalog
+                    .filter { it.seriesKey == show }
+                    .sortedWith(compareBy({ it.season }, { it.episode }))
         val last = all.find { it.id == p.text("episode" + show, p.text("episode" + it.show)) }
         return if (last != null && !p.flag("done" + last.id)) last
         else
-            last?.let { p.next(it) }
+            last?.let { item ->
+                if (item.show.isEmpty()) null
+                else all.zipWithNext().find { it.first.id == item.id }?.second
+            }
                 ?: all.firstOrNull { !p.flag("done" + it.id) }
                 ?: all.firstOrNull()
     }
@@ -619,13 +633,26 @@ class Main : ComponentActivity() {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        LanternHttp.init(applicationContext)
+        ArtworkCache.init(applicationContext)
+        ArtworkCache.networkBytesFetcher = LanternHttp::fetchPosterBytes
         kind = state?.getString("kind").orEmpty()
         p = Playback(this, lifecycleScope)
         p.channelsProvider = { channels }
         libraryState = LibraryState(p)
         p.onStarted = { m -> libraryState.started(m, provider?.account) }
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
-        setContent { Lantern() }
+        setContent {
+            val snapshotChannels = channels
+            val snapshotCatalog = p.catalog
+            LaunchedEffect(snapshotChannels, snapshotCatalog) {
+                val built = CatalogIndex.buildAsync(snapshotChannels, snapshotCatalog)
+                indexedChannels = snapshotChannels
+                indexedCatalog = snapshotCatalog
+                catalogIndex = built
+            }
+            Lantern()
+        }
         if (Vault.saved(this)) connect(null, true, restoreLogin = true)
         else {
             if (p.text("guideUri") == XGUIDE) {

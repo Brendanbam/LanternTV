@@ -1050,11 +1050,12 @@ private fun Main.HomeShelf(
             .collect { lastVisible ->
                 val start = if (lastVisible >= 0) lastVisible + 1 else 0
                 val end = (start + 8).coerceAtMost(uniqueEntries.size)
-                for (idx in start until end) {
-                    val url = uniqueEntries[idx].artworkUrl
-                    if (!url.isNullOrBlank() && ArtworkCache.peek(url, 360) == null) {
-                        launch { ArtworkCache.load(url, 360) }
-                    }
+                if (start < end) {
+                    ArtworkCache.prefetch(
+                        uniqueEntries.subList(start, end),
+                        maxDim = 360,
+                        scope = this,
+                    )
                 }
             }
     }
