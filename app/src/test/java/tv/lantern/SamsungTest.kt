@@ -4,9 +4,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SamsungTest {
+    @Test fun fireTvUsesTheSamePlaybackChecksWithoutSamsungMessages() {
+        val stick = NetworkReceiver("stick", "Fire TV Stick", CastProtocol.DLNA, "http://example.org/control", "example.org")
+        val result = receiverPlayback(stick.castLabel(), "Film", "https://example.org/movie", "video/mp4", {}) { _, _ ->
+            TvReply(403)
+        }
+        assertTrue(result.orEmpty().contains("Fire TV"))
+        assertFalse(result.orEmpty().contains("Samsung"))
+    }
+
+    @Test fun receiverWithoutStatusSupportCanAcceptPlayback() {
+        val calls = mutableListOf<String>()
+        val result = receiverPlayback("DLNA receiver", "Film", "https://example.org/movie", "video/mp4", {}) { action, _ ->
+            calls += action
+            if (action == "GetTransportInfo") TvReply(500, fault = "401") else TvReply(200)
+        }
+        assertNull(result)
+        assertEquals(1, calls.count { it == "Play" })
+    }
+
     @Test fun alreadyPlayingDoesNotReceiveAnotherPlay() {
         val actions = mutableListOf<String>()
-        val result = samsungPlayback("Film", "https://example.org/movie.mp4", "video/mp4", {}) { action, _ ->
+        val result = receiverPlayback("Samsung TV", "Film", "https://example.org/movie.mp4", "video/mp4", {}) { action, _ ->
             actions += action
             TvReply(200, "PLAYING")
         }
@@ -17,7 +36,7 @@ class SamsungTest {
     @Test fun retriesRejectedMetadataAndWaitsForTv() {
         var sets = 0
         var plays = 0
-        val result = samsungPlayback("Film", "https://example.org/movie?a=1&b=2", "video/mp4", {}) { action, body ->
+        val result = receiverPlayback("Samsung TV", "Film", "https://example.org/movie?a=1&b=2", "video/mp4", {}) { action, body ->
             when (action) {
                 "SetAVTransportURI" -> {
                     assertTrue(body.contains("movie?a=1&amp;b=2"))
@@ -38,7 +57,7 @@ class SamsungTest {
     @Test fun waitsForSlowTvWithoutRepeatingPlay() {
         var elapsed = 0L
         var plays = 0
-        val result = samsungPlayback("Film", "https://example.org/movie", "video/mp4", { elapsed += it }) { action, _ ->
+        val result = receiverPlayback("Samsung TV", "Film", "https://example.org/movie", "video/mp4", { elapsed += it }) { action, _ ->
             if (action == "Play") plays++
             TvReply(200, when {
                 elapsed > 8000 -> "PLAYING"
@@ -51,7 +70,7 @@ class SamsungTest {
     }
 
     @Test fun stoppedTvIsNotReportedAsPlaying() {
-        val result = samsungPlayback("Film", "https://example.org/movie", "video/mp4", {}) { _, _ ->
+        val result = receiverPlayback("Samsung TV", "Film", "https://example.org/movie", "video/mp4", {}) { _, _ ->
             TvReply(200, "STOPPED")
         }
         assertNotNull(result)
@@ -59,7 +78,7 @@ class SamsungTest {
 
     @Test fun deniedTvIsNotRetried() {
         var count = 0
-        val result = samsungPlayback("Film", "https://example.org/movie", "video/mp4", {}) { _, _ ->
+        val result = receiverPlayback("Samsung TV", "Film", "https://example.org/movie", "video/mp4", {}) { _, _ ->
             count++
             TvReply(403)
         }

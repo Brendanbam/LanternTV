@@ -250,7 +250,15 @@ internal data class TvReply(val code: Int, val state: String = "", val fault: St
     val ok get() = code in 200..299
 }
 
-internal fun samsungPlayback(title: String, url: String, mime: String,
+internal fun NetworkReceiver.castLabel(): String = when {
+    samsung -> "Samsung TV"
+    listOf("fire tv", "fire stick", "firestick", "firetv", "amazon").any {
+        name.contains(it, true) || manufacturer.contains(it, true)
+    } -> "Fire TV"
+    else -> "DLNA receiver"
+}
+
+internal fun receiverPlayback(label: String, title: String, url: String, mime: String,
     wait: (Long) -> Unit, send: (String, String) -> TvReply): String? {
     fun command(action: String, fields: String = ""): TvReply =
         send(action, """<u:$action xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID>$fields</u:$action>""")
@@ -259,10 +267,10 @@ internal fun samsungPlayback(title: String, url: String, mime: String,
     fun failure(step: String, result: TvReply): String {
         val code = result.fault.ifBlank { result.code.toString() }
         return when (code) {
-            "0" -> "Samsung TV did not respond. Check Wi-Fi and TV permissions."
-            "401", "403", "606" -> "Samsung TV denied control ($code). Check TV permissions."
-            "714", "716", "704" -> "Samsung TV could not open this video ($code). Try screen mirroring."
-            else -> "Samsung TV failed at $step ($code). Try screen mirroring."
+            "0" -> "$label did not respond. Check Wi-Fi and TV permissions."
+            "401", "403", "606" -> "$label denied control ($code). Check TV permissions."
+            "714", "716", "704" -> "$label could not open this video ($code). Try screen mirroring."
+            else -> "$label failed at $step ($code). Try screen mirroring."
         }
     }
     var response = set(buildDidlLite(title, url, mime))
@@ -277,7 +285,8 @@ internal fun samsungPlayback(title: String, url: String, mime: String,
         state = status.state
         if (state == "PLAYING") return null
         if (status.code == 0 && !accepted && index > 0) return failure("checking playback", status)
-        if (accepted && (!status.ok || state.isBlank())) return null
+        if (accepted && (status.fault == "401" || status.code in listOf(404, 405, 501) || (status.ok && state.isBlank()))) return null
+        if (accepted && status.code == 0) return failure("checking playback", status)
         if ((state != "TRANSITIONING" || index == 2) && !accepted) {
             if (index >= 4 && !response.ok) return failure("play", response)
             response = command("Play", "<Speed>1</Speed>")
@@ -287,19 +296,19 @@ internal fun samsungPlayback(title: String, url: String, mime: String,
     }
     if (accepted && state == "TRANSITIONING") command("Stop")
     return if (!accepted && !response.ok) failure("play", response)
-        else "Samsung TV did not start the video. Try screen mirroring."
+        else "$label did not start the video. Try screen mirroring."
 }
 
 object DlnaController {
-    internal fun startSamsung(receiver: NetworkReceiver, url: String, title: String, mime: String, active: () -> Boolean): String? =
-        samsungPlayback(title, url, mime, { Thread.sleep(it) }) { action, body ->
+    internal fun startReceiver(receiver: NetworkReceiver, url: String, title: String, mime: String, active: () -> Boolean): String? =
+        receiverPlayback(receiver.castLabel(), title, url, mime, { Thread.sleep(it) }) { action, body ->
             if (active()) request(receiver.controlUrl, action, body, true) else TvReply(0)
         }
 
     private fun soapAction(controlUrl: String, action: String, bodyXml: String): Boolean =
         request(controlUrl, action, bodyXml, false).ok
 
-    private fun request(controlUrl: String, action: String, bodyXml: String, samsung: Boolean): TvReply {
+    private fun request(controlUrl: String, action: String, bodyXml: String, readStatus: Boolean): TvReply {
         val envelope =
             """<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>$bodyXml</s:Body></s:Envelope>"""
         val conn = runCatching { URL(controlUrl).openConnection() as HttpURLConnection }.getOrNull() ?: return TvReply(0)
@@ -316,14 +325,14 @@ object DlnaController {
             val bytes = envelope.toByteArray(StandardCharsets.UTF_8)
             conn.instanceFollowRedirects = false
             conn.setFixedLengthStreamingMode(bytes.size)
-            if (samsung) {
+            if (readStatus) {
                 conn.connectTimeout = 2500
                 conn.readTimeout = 3500
                 conn.setRequestProperty("Connection", "close")
             }
             conn.outputStream.use { it.write(bytes) }
             val code = conn.responseCode
-            if (!samsung || (code in 200..299 && action != "GetTransportInfo")) TvReply(code)
+            if (!readStatus || (code in 200..299 && action != "GetTransportInfo")) TvReply(code)
             else {
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val xml = runCatching { stream?.bufferedReader()?.use { it.readText() } }.getOrNull()

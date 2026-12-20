@@ -121,7 +121,7 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
         activeNetworkReceiver = receiver
         pb.destination = "Connecting to ${receiver.name}"
         val attempt = ++networkAttempt
-        if (receiver.samsung && !m.live && pb.player != null) {
+        if (receiver.protocol == CastProtocol.DLNA && !m.live && pb.player != null) {
             pendingPlayer = pb.player
             resumeLocal = pb.player?.playWhenReady == true
             pendingPlayer?.pause()
@@ -131,12 +131,12 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
             val ok =
                 withContext(Dispatchers.IO) {
                     when (receiver.protocol) {
-                        CastProtocol.DLNA -> if (receiver.samsung) {
-                            error = DlnaController.startSamsung(receiver, m.url, m.label, mime) {
+                        CastProtocol.DLNA -> {
+                            error = DlnaController.startReceiver(receiver, m.url, m.label, mime) {
                                 networkAttempt == attempt
                             }
                             error == null
-                        } else DlnaController.castStream(receiver, m.url, m.label, mime)
+                        }
                         CastProtocol.ROKU -> RokuController.castStream(receiver, m.url, m.label, mime)
                     }
                 }
@@ -168,7 +168,7 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
         timeout =
             pb.scope.launch {
                 delay(18000)
-                if (!loaded) fail()
+                if (!loaded) fail("Cast timed out. Open the receiver app on your TV and rescan.")
             }
         runCatching { route.select() }.onFailure { fail() }
     }
@@ -189,7 +189,11 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
                     "ts" -> "video/mp2t"
                     else -> "video/mp4"
                 }
-        pb.handOff()
+        if (!m.live && pb.player != null) {
+            pendingPlayer = pb.player
+            resumeLocal = pb.player?.playWhenReady == true
+            pendingPlayer?.pause()
+        } else pb.handOff()
         client = remote
         runCatching {
                 val media =
@@ -202,11 +206,15 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
                         .build()
                 remote.load(media, true, if (m.live) 0 else pb.position).setResultCallback { r ->
                     if (client === remote && !returning) {
-                        if (!r.status.isSuccess) fail()
+                        if (!r.status.isSuccess) fail("Cast receiver rejected playback (${r.status.statusCode}). Try the DLNA entry.")
                         else {
                             pending = false
                             loaded = true
                             timeout?.cancel()
+                            if (pendingPlayer != null) {
+                                pendingPlayer = null
+                                pb.handOff()
+                            }
                             pb.destination = s.castDevice?.friendlyName ?: "TV"
                             pb.save("tv", pb.destination)
                         }
@@ -266,9 +274,9 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
             }
     }
 
-    fun fail() {
+    fun fail(message: String = "TV connection failed. Returning to the tablet.") {
         if (activeNetworkReceiver != null || returning || pb.destination.isEmpty()) return
-        pb.notice = "TV connection failed. Returning to the tablet."
+        pb.notice = message
         back()
     }
 

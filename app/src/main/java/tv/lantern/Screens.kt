@@ -2095,13 +2095,13 @@ fun Main.Sheet() {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        T("Firestick, Roku & Smart TVs", 19, true, amber)
+                        T("Fire TV, Roku & DLNA", 19, true, amber)
                         Chip(if (route.scanningNetwork) "Scanning…" else "Rescan Wi-Fi") {
                             if (!route.scanningNetwork) route.rescanNetwork()
                         }
                     }
                     T(
-                        "Discovers Roku, Smart TVs (DLNA), and Firestick (with AirScreen, AirReceiver, or Kodi).",
+                        "On Fire TV, open a receiver app such as AirScreen and enable DLNA. Keep it open, tap Rescan Wi-Fi, then choose its [DLNA] entry.",
                         14,
                         false,
                         textSecondary,
@@ -2109,7 +2109,7 @@ fun Main.Sheet() {
                     if (!local || favorite) {
                         if (route.networkReceivers.isEmpty()) {
                             T(
-                                if (route.scanningNetwork) "Scanning Wi-Fi for Firestick, Roku & DLNA TVs…"
+                                if (route.scanningNetwork) "Scanning Wi-Fi for Fire TV, Roku & DLNA TVs…"
                                 else "No DLNA/Roku receivers found on this Wi-Fi.",
                                 15,
                                 false,
@@ -2130,7 +2130,7 @@ fun Main.Sheet() {
                     HorizontalDivider(color = glassBorder)
                     T("Screen mirroring & cast apps", 19, true, amber)
                     T(
-                        "If direct playback fails, try Smart View from Samsung Quick Settings or use a compatible wireless display.",
+                        "For Fire TV, go to Settings → Display & Sounds → Enable Display Mirroring if available. On a Galaxy tablet, open Smart View in Quick Settings and choose the Fire TV.",
                         14,
                         false,
                         textSecondary,
