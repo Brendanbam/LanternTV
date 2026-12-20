@@ -77,6 +77,24 @@ fun Main.refreshCatalog(kind: String, category: VodCategory? = selectedVodCatego
             if (category == null) vodCategories = vodCategories + (kind to load.categories)
             vodLoads = vodLoads + (kind to load)
             catalogErrors = catalogErrors - kind
+            if (
+                category == null &&
+                    !load.partial &&
+                    Vault.saved(applicationContext) &&
+                    (load.items.isNotEmpty() || load.categories.isNotEmpty())
+            ) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        CatalogCache.save(
+                            applicationContext,
+                            api.account,
+                            kind,
+                            load.items,
+                            load.categories,
+                        )
+                    }
+                }
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -97,6 +115,14 @@ fun Main.refreshCatalog(kind: String, category: VodCategory? = selectedVodCatego
     }
 }
 
+private data class RestoreCache(
+    val account: Account,
+    val live: List<Item>,
+    val vod: Pair<List<Item>, List<VodCategory>>?,
+    val series: Pair<List<Item>, List<VodCategory>>?,
+    val guide: Map<String, List<Program>>,
+)
+
 fun Main.connect(
     account: Account?,
     persist: Boolean,
@@ -109,15 +135,175 @@ fun Main.connect(
         loginStatus = "Wait for the current update to finish, then try again."
         return
     }
+    restoreAuthJob?.cancel()
+    restoreAuthJob = null
     connecting = true
     loginStatus = if (onlyTest) "Testing connection…" else "Checking account…"
+    if (restoreLogin && !onlyTest) {
+        val job =
+            lifecycleScope.launch {
+                var activeApi: Xtream? = null
+                var hasCache = false
+                try {
+                    val loaded =
+                        withContext(Dispatchers.IO) {
+                            val savedAccount = account ?: Vault.read(applicationContext)
+                            GuideSync.activate(applicationContext, savedAccount, persist, true)
+                            if (persist) runCatching { GuideSync.schedule(applicationContext) }
+                            val guideFile = file("guide")
+                            coroutineScope {
+                                val liveDef = async {
+                                    runCatching { LiveCache.read(applicationContext, savedAccount) }
+                                        .getOrDefault(emptyList())
+                                }
+                                val vodDef = async {
+                                    runCatching {
+                                            CatalogCache.readKind(
+                                                applicationContext,
+                                                savedAccount,
+                                                "vod",
+                                            )
+                                        }
+                                        .getOrNull()
+                                }
+                                val seriesDef = async {
+                                    runCatching {
+                                            CatalogCache.readKind(
+                                                applicationContext,
+                                                savedAccount,
+                                                "series",
+                                            )
+                                        }
+                                        .getOrNull()
+                                }
+                                val guideDef = async {
+                                    if (guideFile.exists()) {
+                                        runCatching { guideFile.inputStream().use { guide(it, clock) } }
+                                            .getOrDefault(emptyMap())
+                                    } else emptyMap()
+                                }
+                                RestoreCache(
+                                    savedAccount,
+                                    liveDef.await(),
+                                    vodDef.await(),
+                                    seriesDef.await(),
+                                    guideDef.await(),
+                                )
+                            }
+                        }
+
+                    val api = xtreamFactory(loaded.account, includeUntaggedVod)
+                    activeApi = api
+                    val cachedVod = loaded.vod?.first.orEmpty()
+                    val cachedSeries = loaded.series?.first.orEmpty()
+                    val cachedCatalog =
+                        when {
+                            cachedVod.isEmpty() -> cachedSeries
+                            cachedSeries.isEmpty() -> cachedVod
+                            else ->
+                                ArrayList<Item>(cachedVod.size + cachedSeries.size).apply {
+                                    addAll(cachedVod)
+                                    addAll(cachedSeries)
+                                }
+                        }
+                    val cachedCategories = buildMap {
+                        loaded.vod?.second?.takeIf { it.isNotEmpty() }?.let { put("vod", it) }
+                        loaded.series?.second?.takeIf { it.isNotEmpty() }?.let { put("series", it) }
+                    }
+                    hasCache = loaded.live.isNotEmpty() || cachedCatalog.isNotEmpty()
+
+                    val startPage = preferredStart()
+                    val prior = if (startPage == null) p.text("show") else ""
+                    val lastId = p.text("current")
+                    val reopen = startPage == null && p.flag("full")
+
+                    p.checkpoint()
+                    p.release()
+                    clearTitleDetails()
+                    provider = api
+                    actorLibrary = emptyMap()
+                    sectionsLoading = if (hasCache) emptySet() else setOf("live", "vod", "series")
+                    vodLoads = emptyMap()
+                    vodCategories = cachedCategories
+                    selectedVodCategories = emptyMap()
+                    catalogErrors = emptyMap()
+                    p.save("includeUntaggedVod", includeUntaggedVod)
+                    channels = loaded.live
+                    p.catalog = cachedCatalog
+                    editing = null
+                    detail = null
+                    show = ""
+                    season = p.text("season", "1").toIntOrNull() ?: 1
+                    p.length = 0
+                    p.position = 0
+                    p.failed = false
+                    p.finished = false
+                    p.status = ""
+                    p.current =
+                        channels.firstOrNull { it.id == p.text("channel") }
+                            ?: channels.firstOrNull()
+                            ?: Demo.channels.first().copy(url = "")
+                    page =
+                        startPage
+                            ?: p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
+                                it in 0..SPORTS_PAGE
+                            }
+                            ?: HOME_PAGE
+                    full = false
+                    programs = loaded.guide
+                    lastGuide = if (loaded.guide.isNotEmpty()) p.prefs.getLong("guideOK", 0) else 0L
+                    initialized = true
+                    p.save("page", page.toString())
+                    p.save("full", false)
+                    sheet = ""
+                    loginStatus = ""
+                    connecting = false
+
+                    if (page == 0 && !full && p.foreground && p.player == null && channels.isNotEmpty()) {
+                        liveChannel()
+                    }
+
+                    boundedRead(18000) { api.authenticate() }
+                    if (provider !== api) return@launch
+                    if (!hasCache) sectionsLoading = emptySet()
+
+                    loadSection(api, "live")
+                    if (selectedVodCategories["vod"] == null && refreshingCatalog != "vod") {
+                        loadSection(api, "vod", lastId, prior, reopen, prioritizeLive = true)
+                    }
+                    if (selectedVodCategories["series"] == null && refreshingCatalog != "series") {
+                        loadSection(api, "series", lastId, prior, reopen, prioritizeLive = true)
+                    }
+                    lifecycleScope.launch {
+                        awaitLiveHeadStart(api)
+                        if (provider === api) sync()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (activeApi != null && provider !== activeApi) return@launch
+                    if (activeApi != null && !hasCache) sectionsLoading = emptySet()
+                    loginStatus = problem(e)
+                    if (initialized && sheet.isBlank()) p.notice = loginStatus
+                    if (e is Rejected || !hasCache) {
+                        initialized = true
+                        page = 3
+                        sheet = LOGIN
+                    }
+                } finally {
+                    connecting = false
+                    if (restoreAuthJob === coroutineContext[Job]) restoreAuthJob = null
+                }
+            }
+        restoreAuthJob = job
+        return
+    }
     lifecycleScope.launch {
         try {
             val api =
                 boundedRead(18000) {
-                    Xtream(account ?: Vault.read(applicationContext), includeUntaggedVod).apply {
-                        authenticate()
-                    }
+                    val resolved = account ?: Vault.read(applicationContext)
+                    xtreamFactory(resolved, includeUntaggedVod).apply { authenticate() }
                 }
             if (onlyTest) {
                 loginStatus = "Connection successful. Tap Sign in to load your library."
@@ -127,17 +313,17 @@ fun Main.connect(
                 provider?.account?.let {
                     it.key == api.account.key && it.password == api.account.password
                 } == true
-            val resumeView = restoreLogin || sameAccount
-            val startPage = if (restoreLogin) preferredStart() else null
-            val prior = if (startPage == null) p.text("show") else ""
+            val resumeView = sameAccount
+            val prior = p.text("show")
             val lastId = p.text("current")
-            val reopen = startPage == null && resumeView && p.flag("full")
+            val reopen = resumeView && p.flag("full")
             withContext(Dispatchers.IO) {
                 if (!sameAccount) {
-                    GuideSync.activate(applicationContext, api.account, persist, restoreLogin)
+                    GuideSync.activate(applicationContext, api.account, persist, false)
                 } else if (persist != Vault.saved(applicationContext)) {
                     Vault.write(applicationContext, api.account.takeIf { persist })
                 }
+                if (persist) runCatching { GuideSync.schedule(applicationContext) }
             }
             p.checkpoint()
             p.release()
@@ -146,7 +332,7 @@ fun Main.connect(
             actorLibrary = emptyMap()
             sectionsLoading = emptySet()
             vodLoads = emptyMap()
-            vodCategories = emptyMap()
+            if (!sameAccount) vodCategories = emptyMap()
             selectedVodCategories = emptyMap()
             catalogErrors = emptyMap()
             p.save("includeUntaggedVod", includeUntaggedVod)
@@ -163,9 +349,12 @@ fun Main.connect(
             p.failed = false
             p.finished = false
             p.status = ""
-            p.current = channels.firstOrNull() ?: Demo.channels.first().copy(url = "")
+            p.current =
+                channels.firstOrNull { it.id == p.text("channel") }
+                    ?: channels.firstOrNull()
+                    ?: Demo.channels.first().copy(url = "")
             page =
-                if (startPage != null) startPage else if (resumeView)
+                if (resumeView)
                     p.text("page", HOME_PAGE.toString()).toIntOrNull()?.takeIf {
                         it in 0..SPORTS_PAGE
                     } ?: HOME_PAGE
@@ -180,41 +369,11 @@ fun Main.connect(
             loadSection(api, "live")
             loadSection(api, "vod", lastId, prior, reopen, prioritizeLive = true)
             loadSection(api, "series", lastId, prior, reopen, prioritizeLive = true)
-            if (restoreLogin && channels.isEmpty()) {
-                lifecycleScope.launch {
-                    val cached =
-                        withContext(Dispatchers.IO) {
-                            runCatching { LiveCache.read(applicationContext, api.account) }
-                                .getOrDefault(emptyList())
-                        }
-                    if (
-                        provider === api &&
-                            channels.isEmpty() &&
-                            cached.isNotEmpty() &&
-                            ("live" in sectionsLoading || "live" in catalogErrors)
-                    ) {
-                        channels = cached
-                        if (page == 0 && !full && p.foreground) liveChannel()
-                    }
-                }
-            }
             if (!sameAccount) {
                 lastGuide = 0
                 programs = emptyMap()
             }
-            if (persist) runCatching { GuideSync.schedule(applicationContext) }
             lifecycleScope.launch {
-                if (restoreLogin && file("guide").exists()) {
-                    val cachedGuide =
-                        withContext(Dispatchers.IO) {
-                            runCatching { file("guide").inputStream().use { guide(it, clock) } }
-                                .getOrDefault(emptyMap())
-                        }
-                    if (provider === api) {
-                        programs = cachedGuide
-                        lastGuide = p.prefs.getLong("guideOK", 0)
-                    }
-                }
                 awaitLiveHeadStart(api)
                 if (provider === api) sync()
             }
@@ -223,11 +382,6 @@ fun Main.connect(
         } catch (e: Exception) {
             loginStatus = problem(e)
             if (initialized && sheet.isBlank()) p.notice = loginStatus
-            if (restoreLogin) {
-                initialized = true
-                page = 3
-                sheet = LOGIN
-            }
         } finally {
             connecting = false
         }
@@ -236,14 +390,32 @@ fun Main.connect(
 
 fun Main.disconnect() {
     if (connecting || p.destination != "") return
+    restoreAuthJob?.cancel()
+    restoreAuthJob = null
     connecting = true
     lifecycleScope.launch {
         try {
+            val activeAccount = provider?.account
             withContext(Dispatchers.IO) {
-                provider?.account?.let { LiveCache.clear(applicationContext, it) }
+                val resolved =
+                    activeAccount
+                        ?: runCatching {
+                                if (Vault.saved(applicationContext)) Vault.read(applicationContext)
+                                else null
+                            }
+                            .getOrNull()
+                resolved?.let {
+                    LiveCache.clear(applicationContext, it)
+                    CatalogCache.clear(applicationContext, it)
+                }
                 GuideSync.disconnect(applicationContext)
             }
             sectionsLoading = emptySet()
+            vodLoads = emptyMap()
+            vodCategories = emptyMap()
+            selectedVodCategories = emptyMap()
+            catalogErrors = emptyMap()
+            refreshingCatalog = null
             p.release()
             clearTitleDetails()
             provider = null

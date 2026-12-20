@@ -93,7 +93,32 @@ fun Main.loadSection(
                 val restore =
                     if (series && prior.isNotBlank()) entries.find { it.seriesKey == prior }
                         ?: entries.singleOrNull { it.show == prior } else null
-                p.catalog = p.catalog.filterNot { it.show.isNotBlank() == series } + entries
+                val other = p.catalog.filterNot { it.show.isNotBlank() == series }
+                val updatedSection =
+                    if (load.partial) {
+                        val previous = p.catalog.filter { it.show.isNotBlank() == series }
+                        (entries + previous).distinctBy {
+                            if (series && it.seriesId.isNotEmpty()) it.seriesKey else it.id
+                        }
+                    } else entries
+                p.catalog = if (other.isEmpty()) updatedSection else other + updatedSection
+                if (
+                    Vault.saved(applicationContext) &&
+                        !load.partial &&
+                        (entries.isNotEmpty() || load.categories.isNotEmpty())
+                ) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            CatalogCache.save(
+                                applicationContext,
+                                api.account,
+                                kind,
+                                entries,
+                                load.categories,
+                            )
+                        }
+                    }
+                }
                 val episodes =
                     if (restore != null && (page == 2 || resume))
                         try {
@@ -132,7 +157,7 @@ fun Main.loadSection(
         } catch (e: Exception) {
             if (provider === api) {
                 catalogErrors = catalogErrors + (kind to catalogProblem(e))
-                if (e is CatalogRequestException)
+                if (e is CatalogRequestException && e.categories.isNotEmpty())
                     vodCategories = vodCategories + (kind to e.categories)
                 if (kind == "live" && channels.isNotEmpty())
                     p.notice = "Using saved channels. Live TV refresh failed."
@@ -213,5 +238,171 @@ internal object LiveCache {
                 artworkUrl = r.getString(6).takeIf { it.isNotBlank() },
             )
         }
+    }
+}
+
+internal data class CachedCatalog(
+    val vod: List<Item> = emptyList(),
+    val series: List<Item> = emptyList(),
+    val categories: Map<String, List<VodCategory>> = emptyMap(),
+)
+
+internal object CatalogCache {
+    private val kinds = listOf("vod", "series")
+
+    private fun file(c: android.content.Context, a: Account, kind: String) =
+        java.io.File(c.cacheDir, "catalog-$kind-${a.key}")
+
+    fun clear(c: android.content.Context, a: Account) {
+        for (kind in kinds) file(c, a, kind).delete()
+    }
+
+    fun save(
+        c: android.content.Context,
+        a: Account,
+        kind: String,
+        entries: List<Item>,
+        categories: List<VodCategory>,
+    ) {
+        require(kind in kinds) { "Unsupported catalog cache kind: $kind" }
+        if (entries.isEmpty() && categories.isEmpty()) {
+            file(c, a, kind).delete()
+            return
+        }
+        val cats = org.json.JSONArray()
+        for (cat in categories) {
+            cats.put(org.json.JSONArray().put(cat.id).put(cat.name))
+        }
+        val items = org.json.JSONArray()
+        val series = kind == "series"
+        for (m in entries) {
+            val parts = m.version.split(':', limit = 5)
+            val expectedUrl =
+                if (parts.size == 5 && parts[0] == a.key && parts[1] == kind) {
+                    if (series) "" else a.media("movie", parts[2], parts[3])
+                } else null
+            val storedUrl = if (expectedUrl != null && m.url == expectedUrl) "" else m.url
+            items.put(
+                org.json
+                    .JSONArray()
+                    .put(m.title)
+                    .put(m.genre)
+                    .put(m.show)
+                    .put(m.seriesId)
+                    .put(m.englishVod)
+                    .put(m.artworkUrl.orEmpty())
+                    .put(m.description)
+                    .put(m.addedAt)
+                    .put(m.year)
+                    .put(m.duration)
+                    .put(m.rating)
+                    .put(org.json.JSONArray(m.castNames))
+                    .put(m.channel)
+                    .put(m.season)
+                    .put(m.episode)
+                    .put(m.parentSeriesId)
+                    .put(m.version)
+                    .put(storedUrl)
+            )
+        }
+        val payload =
+            org.json
+                .JSONObject()
+                .put("categories", cats)
+                .put("items", items)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, Vault.key())
+        cipher.updateAAD("$kind:${a.key}".toByteArray(Charsets.UTF_8))
+        val bytes = cipher.doFinal(payload)
+        val dest = android.util.AtomicFile(file(c, a, kind))
+        val out = dest.startWrite()
+        try {
+            out.write(cipher.iv)
+            out.write(bytes)
+            dest.finishWrite(out)
+        } catch (e: Exception) {
+            dest.failWrite(out)
+            throw e
+        }
+    }
+
+    fun readKind(
+        c: android.content.Context,
+        a: Account,
+        kind: String,
+    ): Pair<List<Item>, List<VodCategory>> {
+        require(kind in kinds) { "Unsupported catalog cache kind: $kind" }
+        val f = file(c, a, kind)
+        if (!f.exists()) return emptyList<Item>() to emptyList()
+        val bytes = android.util.AtomicFile(f).readFully()
+        if (bytes.size <= 12) return emptyList<Item>() to emptyList()
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.DECRYPT_MODE,
+            Vault.key(),
+            javax.crypto.spec.GCMParameterSpec(128, bytes, 0, 12),
+        )
+        cipher.updateAAD("$kind:${a.key}".toByteArray(Charsets.UTF_8))
+        val obj =
+            org.json.JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+        val catsArr = obj.optJSONArray("categories") ?: org.json.JSONArray()
+        val categories =
+            List(catsArr.length()) { index ->
+                val row = catsArr.getJSONArray(index)
+                VodCategory(row.getString(0), row.getString(1))
+            }
+        val itemsArr = obj.optJSONArray("items") ?: org.json.JSONArray()
+        val series = kind == "series"
+        val items =
+            List(itemsArr.length()) { index ->
+                val r = itemsArr.getJSONArray(index)
+                val show = r.getString(2)
+                val castArr = r.getJSONArray(11)
+                val castNames = List(castArr.length()) { i -> castArr.getString(i) }
+                val version = r.getString(16)
+                val storedUrl = r.getString(17)
+                val url =
+                    if (storedUrl.isNotEmpty() || series) storedUrl
+                    else {
+                        val parts = version.split(':', limit = 5)
+                        if (parts.size == 5 && parts[0] == a.key) a.media("movie", parts[2], parts[3])
+                        else ""
+                    }
+                Item(
+                    title = r.getString(0),
+                    url = url,
+                    art = if (show.isNotBlank()) R.drawable.harbor else R.drawable.ridge,
+                    live = false,
+                    channel = r.getString(12),
+                    genre = r.getString(1),
+                    show = show,
+                    season = r.getInt(13),
+                    episode = r.getInt(14),
+                    version = version,
+                    description = r.getString(6),
+                    seriesId = r.getString(3),
+                    englishVod = r.getBoolean(4),
+                    parentSeriesId = r.getString(15),
+                    artworkUrl = r.getString(5).takeIf { it.isNotBlank() },
+                    addedAt = r.getLong(7),
+                    year = r.getString(8),
+                    duration = r.getString(9),
+                    rating = r.getString(10),
+                    castNames = castNames,
+                )
+            }
+        return items to categories
+    }
+
+    fun read(c: android.content.Context, a: Account): CachedCatalog {
+        val (vod, vodCats) = readKind(c, a, "vod")
+        val (series, seriesCats) = readKind(c, a, "series")
+        val categories = buildMap {
+            if (vodCats.isNotEmpty()) put("vod", vodCats)
+            if (seriesCats.isNotEmpty()) put("series", seriesCats)
+        }
+        return CachedCatalog(vod = vod, series = series, categories = categories)
     }
 }
