@@ -271,14 +271,15 @@ internal fun samsungPlayback(title: String, url: String, mime: String,
     if (!response.ok) return failure("opening video", response)
     var accepted = false
     var state = ""
-    repeat(5) { index ->
-        wait(if (index == 0) 300L else 650L)
+    repeat(12) { index ->
+        wait(if (index == 0) 300L else if (index < 4) 650L else 1500L)
         val status = command("GetTransportInfo")
         state = status.state
         if (state == "PLAYING") return null
+        if (status.code == 0 && !accepted && index > 0) return failure("checking playback", status)
         if (accepted && (!status.ok || state.isBlank())) return null
-        if (!status.ok && status.code == 0 && index > 0) return failure("checking playback", status)
         if ((state != "TRANSITIONING" || index == 2) && !accepted) {
+            if (index >= 4 && !response.ok) return failure("play", response)
             response = command("Play", "<Speed>1</Speed>")
             accepted = response.ok
             if (!accepted && response.fault != "701" && response.code != 500) return failure("play", response)

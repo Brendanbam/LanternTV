@@ -35,6 +35,21 @@ class SamsungTest {
         assertEquals(2, plays)
     }
 
+    @Test fun waitsForSlowTvWithoutRepeatingPlay() {
+        var elapsed = 0L
+        var plays = 0
+        val result = samsungPlayback("Film", "https://example.org/movie", "video/mp4", { elapsed += it }) { action, _ ->
+            if (action == "Play") plays++
+            TvReply(200, when {
+                elapsed > 8000 -> "PLAYING"
+                plays > 0 -> "TRANSITIONING"
+                else -> "STOPPED"
+            })
+        }
+        assertNull(result)
+        assertEquals(1, plays)
+    }
+
     @Test fun stoppedTvIsNotReportedAsPlaying() {
         val result = samsungPlayback("Film", "https://example.org/movie", "video/mp4", {}) { _, _ ->
             TvReply(200, "STOPPED")
