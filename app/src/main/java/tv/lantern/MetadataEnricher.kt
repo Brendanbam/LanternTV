@@ -1,9 +1,6 @@
 package tv.lantern
 
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -11,18 +8,12 @@ import org.json.JSONObject
  * synopsis, and cast using TMDB (if API key configured) or zero-key iTunes/TVmaze.
  */
 object MetadataEnricher {
-    internal fun fetchString(address: String): String {
-        val conn = URL(address).openConnection() as HttpURLConnection
-        conn.connectTimeout = 4500
-        conn.readTimeout = 6500
-        conn.setRequestProperty("User-Agent", "LanternTV-Android/2.30")
-        try {
-            if (conn.responseCode != 200) throw java.io.IOException("HTTP ${conn.responseCode}")
-            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
-    }
+    internal fun fetchString(address: String): String =
+        LanternHttp.fetchTextDeduped(
+            url = address,
+            ttlMs = 300_000L,
+            userAgent = "LanternTV-Android/2.30",
+        )
 
     private fun enc(v: String) = URLEncoder.encode(v, "UTF-8").replace("+", "%20")
 

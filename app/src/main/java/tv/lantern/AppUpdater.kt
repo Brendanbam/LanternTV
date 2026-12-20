@@ -6,11 +6,10 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import javax.net.ssl.HttpsURLConnection
+import okhttp3.CacheControl
+import okhttp3.Request
 import org.json.JSONObject
 
 data class AppRelease(
@@ -75,19 +74,15 @@ object AppUpdater {
         "https://api.github.com/repos/Brendanbam/LanternTV/releases/latest"
 
     fun checkForUpdate(currentVersion: String): AppRelease? {
-        val conn = URL(LATEST_RELEASE_URL).openConnection() as HttpsURLConnection
-        try {
-            conn.connectTimeout = 8000
-            conn.readTimeout = 10000
-            conn.useCaches = false
-            conn.setRequestProperty("Accept", "application/vnd.github+json")
-            conn.setRequestProperty("User-Agent", "LanternTV/$currentVersion")
-            require(conn.responseCode == 200)
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            return parseLatestRelease(JSONObject(body), currentVersion)
-        } finally {
-            conn.disconnect()
-        }
+        val body =
+            LanternHttp.fetchTextDeduped(
+                url = LATEST_RELEASE_URL,
+                headers = mapOf("Accept" to "application/vnd.github+json"),
+                ttlMs = 0L,
+                userAgent = "LanternTV/$currentVersion",
+                bypassHttpCache = true,
+            )
+        return parseLatestRelease(JSONObject(body), currentVersion)
     }
 
     fun downloadApk(
@@ -95,6 +90,7 @@ object AppUpdater {
         release: AppRelease,
         onProgress: (Float) -> Unit,
     ): File {
+        LanternHttp.init(ctx)
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
         val safeName = release.apkName.replace(Regex("""[^A-Za-z0-9._-]"""), "_")
         val target = File(dir, safeName)
@@ -103,23 +99,26 @@ object AppUpdater {
         var redirects = 0
         while (true) {
             require(currentUrl.startsWith("https://"))
-            val conn = URL(currentUrl).openConnection() as HttpURLConnection
-            conn.instanceFollowRedirects = false
-            conn.connectTimeout = 10000
-            conn.readTimeout = 20000
-            conn.useCaches = false
+            val request =
+                Request.Builder()
+                    .url(currentUrl)
+                    .cacheControl(CacheControl.FORCE_NETWORK)
+                    .get()
+                    .build()
+            val response = LanternHttp.downloadClient.newCall(request).execute()
             try {
-                val code = conn.responseCode
+                val code = response.code
                 if (code in 300..399) {
-                    val location = conn.getHeaderField("Location").orEmpty()
+                    val location = response.header("Location").orEmpty()
                     require(location.startsWith("https://") && redirects++ < 5)
                     currentUrl = location
                     continue
                 }
                 require(code == 200)
-                val total = conn.contentLengthLong
+                val body = requireNotNull(response.body)
+                val total = body.contentLength()
                 val maxBytes = 100L * 1024L * 1024L
-                conn.inputStream.use { input ->
+                body.byteStream().use { input ->
                     temp.outputStream().use { out ->
                         val buf = ByteArray(32768)
                         var copied = 0L
@@ -137,7 +136,7 @@ object AppUpdater {
                 onProgress(1f)
                 return target
             } finally {
-                conn.disconnect()
+                response.close()
             }
         }
     }

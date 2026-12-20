@@ -21,10 +21,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import java.net.URL
 import java.text.DateFormat
 import java.util.Date
-import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.*
 import org.json.*
 
@@ -282,35 +280,35 @@ fun gameStats(root: JSONObject): GameStats {
 object SportsFeed {
     private fun pathFor(league: String): String = leagues.getValue(league)
 
-    private fun fetchJson(url: String): JSONObject {
-        val conn = URL(url).openConnection() as HttpsURLConnection
-        try {
-            conn.connectTimeout = 8000
-            conn.readTimeout = 12000
-            conn.useCaches = false
-            require(conn.responseCode == 200)
-            return conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-        } finally {
-            conn.disconnect()
-        }
+    private fun fetchJson(url: String, ttlMs: Long): JSONObject {
+        val body =
+            LanternHttp.fetchTextDeduped(
+                url = url,
+                ttlMs = ttlMs,
+                bypassHttpCache = true,
+            )
+        return JSONObject(body)
     }
 
     fun read(league: String, id: String?): JSONObject {
         val path = pathFor(league)
         require(id == null || id.matches(Regex("[0-9]+")))
         val route = if (id == null) "scoreboard" else "summary?event=$id"
-        return fetchJson("https://site.api.espn.com/apis/site/v2/sports/$path/$route")
+        return fetchJson("https://site.api.espn.com/apis/site/v2/sports/$path/$route", 15_000L)
     }
 
     fun readDate(league: String, ymd: String): JSONObject {
         val path = pathFor(league)
         require(ymd.matches(Regex("[0-9]{8}")))
-        return fetchJson("https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$ymd")
+        return fetchJson(
+            "https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$ymd",
+            60_000L,
+        )
     }
 
     fun readStandings(league: String): JSONObject {
         val path = pathFor(league)
-        return fetchJson("https://site.api.espn.com/apis/v2/sports/$path/standings")
+        return fetchJson("https://site.api.espn.com/apis/v2/sports/$path/standings", 120_000L)
     }
 }
 

@@ -36,8 +36,15 @@ private fun JSONArray?.rows() = sequence {
     for (i in 0 until a.length()) a.optJSONObject(i)?.let { yield(it) }
 }
 
+private fun fetchCreditsJson(url: String): String =
+    LanternHttp.fetchTextDeduped(
+        url = url,
+        ttlMs = 300_000L,
+        userAgent = "LanternTV-Android/2.30",
+    )
+
 internal fun lookupCredits(
-    actor: String, key: String, read: (String) -> String = MetadataEnricher::fetchString,
+    actor: String, key: String, read: (String) -> String = ::fetchCreditsJson,
 ): Credits {
     val name = canonical(actor)
     if (name.length < 2) return Credits(emptySet())

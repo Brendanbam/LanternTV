@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -78,13 +79,17 @@ fun Main.StandingsDialog(
     var groups by remember(league) { mutableStateOf<List<StandingGroup>>(emptyList()) }
     var loading by remember(league) { mutableStateOf(true) }
     var error by remember(league) { mutableStateOf(false) }
+    val appCtx = LocalContext.current.applicationContext
 
     LaunchedEffect(league) {
         loading = true
         error = false
         val res =
             runCatching {
-                withContext(Dispatchers.IO) { parseStandings(SportsFeed.readStandings(league)) }
+                withContext(Dispatchers.IO) {
+                    LanternHttp.init(appCtx)
+                    parseStandings(SportsFeed.readStandings(league))
+                }
             }
         loading = false
         res.onSuccess { groups = it }.onFailure { error = true }
@@ -194,12 +199,14 @@ fun Main.TeamDetailDialog(
     var loading by remember(league, teamName) { mutableStateOf(true) }
     val favKey = "team:$teamName"
     val followed = p.flag(favKey)
+    val appCtx = LocalContext.current.applicationContext
 
     LaunchedEffect(league, teamName) {
         if (league in leagues) {
             val res =
                 runCatching {
                     withContext(Dispatchers.IO) {
+                        LanternHttp.init(appCtx)
                         parseStandings(SportsFeed.readStandings(league))
                             .flatMap { it.teams }
                             .firstOrNull {
