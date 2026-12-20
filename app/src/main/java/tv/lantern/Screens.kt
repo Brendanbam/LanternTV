@@ -744,6 +744,7 @@ fun Main.Live(wide: Boolean) {
     var channelSearch by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val current = p.current
     val cleanOn = p.flag("cleanTitles", true)
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val liveCategories =
         remember(channels) {
             channels
@@ -754,6 +755,64 @@ fun Main.Live(wide: Boolean) {
                 .sortedByDescending { it.value }
                 .map { it.key to it.value }
         }
+
+    fun channelMonogram(title: String): String {
+        val words =
+            title
+                .trim()
+                .split(Regex("""\s+"""))
+                .map { w -> w.filter { it.isLetterOrDigit() } }
+                .filter { it.isNotEmpty() }
+        if (words.size >= 2) {
+            return "${words[0].first()}${words[1].first()}".uppercase()
+        }
+        return (words.firstOrNull() ?: title.filter { it.isLetterOrDigit() })
+            .take(3)
+            .uppercase()
+            .ifEmpty { "TV" }
+    }
+
+    @Composable
+    fun channelTile(
+        channel: Item,
+        cleanTitle: String,
+        sizeDp: Int = 46,
+        active: Boolean = false,
+    ) {
+        val seed = kotlin.math.abs(cleanTitle.hashCode()) % 4
+        val tileBrush =
+            when {
+                active -> Brush.linearGradient(listOf(Color(0xFF34240F), Color(0xFF17130D)))
+                seed == 0 -> Brush.linearGradient(listOf(Color(0xFF241C14), Color(0xFF111521)))
+                seed == 1 -> Brush.linearGradient(listOf(Color(0xFF132438), Color(0xFF0E1420)))
+                seed == 2 -> Brush.linearGradient(listOf(Color(0xFF132822), Color(0xFF0E1420)))
+                else -> Brush.linearGradient(listOf(Color(0xFF201830), Color(0xFF0E1420)))
+            }
+        val tileShape = RoundedCornerShape(12.dp)
+        Box(
+            Modifier.size(sizeDp.dp)
+                .clip(tileShape)
+                .background(tileBrush)
+                .border(
+                    0.75.dp,
+                    if (active) amber.copy(alpha = 0.7f) else glassBorder,
+                    tileShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!channel.artworkUrl.isNullOrBlank()) {
+                Logo(channel.artworkUrl, sizeDp - 12)
+            } else {
+                T(
+                    channelMonogram(cleanTitle),
+                    if (sizeDp >= 44) 14 else 12,
+                    true,
+                    if (active) amberHighlight else cream,
+                    lines = 1,
+                )
+            }
+        }
+    }
 
     if (pickingLiveCategory) {
         val genreChoices =
@@ -854,43 +913,167 @@ fun Main.Live(wide: Boolean) {
         }
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     fun playerStage(mod: Modifier) {
         val chScrub = scrubbedChannel(current)
         val prevCh = channels.find { it.id == p.text("previous") }
-        Column(mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val (now, next) = schedule(current)
+        val running = programs[current.channel]?.firstOrNull { clock in it.start until it.stop }
+        val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+        val times = running?.let { "${time.format(java.util.Date(it.start))} – ${time.format(java.util.Date(it.stop))}" }
+        val progFrac =
+            running?.let {
+                ((clock - it.start).toFloat() / (it.stop - it.start).coerceAtLeast(1L).toFloat())
+                    .coerceIn(0f, 1f)
+            }
+
+        Column(mod, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // 16:9 Live Video Stage
             Box(
-                Modifier.fillMaxWidth()
-                    .weight(1f)
-                    .clip(roundLg)
-                    .background(Color.Black)
-                    .border(1.dp, glassBorder, roundLg)
+                Modifier.fillMaxWidth().weight(1f, fill = false),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                Video(false)
-            }
-            val (now, next) = schedule(current)
-            val running = programs[current.channel]?.firstOrNull { clock in it.start until it.stop }
-            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
-            val times = running?.let { "${time.format(java.util.Date(it.start))} – ${time.format(java.util.Date(it.stop))}" }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    T(if (now == "No guide") chScrub.title else now.trim(), if (wide) 23 else 17, true, lines = 1)
-                    if (times != null || now != "No guide")
-                        T(listOfNotNull(chScrub.title, times).joinToString("  ·  "), 14, false, textSecondary, lines = 1)
-                }
-                B(if (p.destination.isBlank()) "Watch on TV" else "Back to tablet", true) { openTv() }
-            }
-            if (wide && LocalConfiguration.current.screenHeightDp >= 580) {
-                Row(Modifier.fillMaxWidth().clip(round).background(glassLight).padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T("Up Next", 15, true, amberHighlight, lines = 1)
-                    T(if (next == "—") "Schedule unavailable" else next, 15, false, cream, Modifier.weight(1f), lines = 1)
-                    Chip("Full Guide") { showGuideGrid = true }
+                Box(
+                    Modifier.aspectRatio(16f / 9f)
+                        .clip(roundLg)
+                        .background(Color.Black)
+                        .border(1.dp, glassBorder, roundLg)
+                ) {
+                    Video(false)
                 }
             }
+
+            // Sleek Now / Next Dark-Glass Bar
+            GlassCard(
+                Modifier.fillMaxWidth(),
+                shape = roundLg,
+                backgroundColor = Color(0xFF0C111B),
+                hairline = true,
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(if (wide) 14.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        channelTile(current, chScrub.title, sizeDp = if (wide) 48 else 42, active = true)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MicroBadge("LIVE", live = true)
+                                T(chScrub.title, 14, true, amberHighlight, lines = 1)
+                                chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
+                                if (times != null) {
+                                    T("·  $times", 13, false, textSecondary, lines = 1)
+                                }
+                            }
+                            T(
+                                if (now == "No guide") chScrub.title else now.trim(),
+                                if (wide) 22 else 17,
+                                true,
+                                cream,
+                                lines = 1,
+                            )
+                            if (progFrac != null) {
+                                Box(
+                                    Modifier.fillMaxWidth()
+                                        .padding(top = 2.dp)
+                                        .height(4.dp)
+                                        .clip(pill)
+                                        .background(glassLight)
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxHeight()
+                                            .fillMaxWidth(progFrac)
+                                            .clip(pill)
+                                            .background(amber)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    @Composable
+                    fun stageActions() {
+                        B(if (p.destination.isBlank()) "Watch on TV" else "Back to tablet", true) {
+                            openTv()
+                        }
+                        B("Last") {
+                            if (prevCh == null) p.notice = "Choose a second channel first."
+                            else p.start(prevCh)
+                        }
+                        B("Full Screen") {
+                            statsOpen = false
+                            full = true
+                            p.save("full", true)
+                        }
+                        B("Full Guide") { showGuideGrid = true }
+                    }
+
+                    val nextTitle = if (next == "—") "Schedule unavailable" else next
+                    val compactActions = !wide || fontScale > 1.15f
+                    if (compactActions) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(round)
+                                .background(glassLight)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            T("UP NEXT", 12, true, amberHighlight, lines = 1)
+                            T(nextTitle, 14, false, cream, Modifier.weight(1f), lines = 1)
+                            if (prevCh != null) {
+                                val prevScrub = scrubbedChannel(prevCh)
+                                T("Prev: ${prevScrub.title}", 12, true, textSecondary, lines = 1)
+                            }
+                        }
+                        if (LocalConfiguration.current.screenWidthDp >= 560 && fontScale <= 1.2f) {
+                            FlowRow(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                stageActions()
+                            }
+                        } else {
+                            H(Modifier.fillMaxWidth()) {
+                                stageActions()
+                            }
+                        }
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                Modifier.weight(1f)
+                                    .clip(round)
+                                    .background(glassLight)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                T("UP NEXT", 12, true, amberHighlight, lines = 1)
+                                T(nextTitle, 14, false, cream, Modifier.weight(1f), lines = 1)
+                            }
+                            H {
+                                stageActions()
+                            }
+                        }
+                    }
+                }
+            }
+
             if ("live" in sectionsLoading || "live" in catalogErrors) {
-                GlassCard(Modifier.fillMaxWidth(), shape = round, hairline = true) {
+                GlassCard(Modifier.fillMaxWidth(), shape = round, backgroundColor = Color(0xFF0C111B), hairline = true) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -903,9 +1086,8 @@ fun Main.Live(wide: Boolean) {
                         ) {
                             MicroBadge("LIVE", live = true)
                             T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
-                            chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
                             if ("live" in sectionsLoading) {
-                                T("Refreshing…", 13, false, textSecondary, lines = 1)
+                                T("Refreshing channel lineup…", 13, false, textSecondary, lines = 1)
                             } else if ("live" in catalogErrors) {
                                 provider?.let { api ->
                                     B("Retry") { loadSection(api, "live") }
@@ -922,70 +1104,149 @@ fun Main.Live(wide: Boolean) {
         }
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     fun sideDrawer(mod: Modifier) {
-        GlassCard(mod, shape = roundLg) {
+        GlassCard(
+            mod,
+            shape = roundLg,
+            backgroundColor = Color(0xFF0B1019),
+            hairline = true,
+        ) {
             Column(
                 Modifier.fillMaxSize().padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    T(if (statsOpen) "Game stats" else "Channels", 20, true, cream, Modifier.weight(1f), lines = 1)
-                    Chip(if (statsOpen) "Channels" else "Stats", statsOpen) { statsOpen = !statsOpen }
+                val category = providerCategory.ifBlank { filter.takeUnless { it == "All" }.orEmpty() }
+                val rows =
+                    remember(channels, fav, channelSearch, filter, providerCategory, p.revision) {
+                        val q = channelSearch.trim()
+                        channels.filter {
+                            (!fav || p.flag("star" + it.id)) &&
+                                (q.isEmpty() ||
+                                    it.title.contains(q, true) ||
+                                    it.genre.contains(q, true) ||
+                                    it.now.contains(q, true)) &&
+                                (if (providerCategory.isNotEmpty()) it.genre.equals(providerCategory, true)
+                                else matchesLiveCategory(it, filter))
+                        }
+                    }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    T(if (statsOpen) "Game stats" else "Channels", 21, true, cream, lines = 1)
+                    if (!statsOpen) {
+                        T(
+                            "${rows.size}",
+                            12,
+                            true,
+                            textSecondary,
+                            Modifier.clip(pill)
+                                .background(glassLight)
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                            lines = 1,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Chip(if (statsOpen) "Channels" else "Stats", statsOpen, accent = true) {
+                        statsOpen = !statsOpen
+                    }
                 }
 
                 if (statsOpen) {
                     StatsPanel(Modifier.fillMaxSize(), embedded = true)
                 } else {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CinemaSearchBar(
-                            value = channelSearch,
-                            onValueChange = { channelSearch = it },
-                            placeholder = "Find a channel",
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    CinemaSearchBar(
+                        value = channelSearch,
+                        onValueChange = { channelSearch = it },
+                        placeholder = "Find a channel or show",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
                     var options by remember { mutableStateOf(false) }
-                    val category = providerCategory.ifBlank { filter.takeUnless { it == "All" }.orEmpty() }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val quickPills = setOf("Sports", "News", "Movies")
+                    @Composable
+                    fun categoryPills() {
                         Chip("All", !fav && category.isBlank(), accent = true) {
                             fav = false
                             filter = "All"
                             providerCategory = ""
                             channelSearch = ""
                         }
-                        Chip("Favorites", fav, accent = true, modifier = Modifier.weight(1f)) { fav = !fav }
+                        Chip("Favorites", fav, accent = true) { fav = !fav }
+                        Chip("Sports", filter == "Sports" && providerCategory.isEmpty(), accent = true) {
+                            providerCategory = ""
+                            filter = if (filter == "Sports") "All" else "Sports"
+                        }
+                        Chip("News", filter == "News" && providerCategory.isEmpty(), accent = true) {
+                            providerCategory = ""
+                            filter = if (filter == "News") "All" else "News"
+                        }
+                        Chip("Movies", filter == "Movies" && providerCategory.isEmpty(), accent = true) {
+                            providerCategory = ""
+                            filter = if (filter == "Movies") "All" else "Movies"
+                        }
                         Box {
-                            Chip("More", category.isNotEmpty()) { options = true }
+                            Chip("More", category.isNotBlank() && category !in quickPills, accent = true) {
+                                options = true
+                            }
                             DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
-                                DropdownMenuItem(text = { Text("Categories") }, onClick = { options = false; pickingLiveCategory = true })
-                                DropdownMenuItem(text = { Text("Full Guide") }, onClick = { options = false; showGuideGrid = true })
-                                DropdownMenuItem(text = { Text("Multi-View") }, onClick = { options = false; multiViewOpen = true })
-                                DropdownMenuItem(text = { Text("Manage categories") }, onClick = { options = false; managingLiveCats = true })
+                                DropdownMenuItem(
+                                    text = { Text("Categories") },
+                                    onClick = { options = false; pickingLiveCategory = true },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Full Guide") },
+                                    onClick = { options = false; showGuideGrid = true },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Multi-View") },
+                                    onClick = { options = false; multiViewOpen = true },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Manage categories") },
+                                    onClick = { options = false; managingLiveCats = true },
+                                )
                             }
                         }
                     }
-                    if (category.isNotBlank()) T(category, 14, true, amberHighlight, lines = 1)
-                    val rows =
-                        remember(channels, fav, channelSearch, filter, providerCategory, p.revision) {
-                            val q = channelSearch.trim()
-                            channels.filter {
-                                (!fav || p.flag("star" + it.id)) &&
-                                    (q.isEmpty() ||
-                                        it.title.contains(q, true) ||
-                                        it.genre.contains(q, true)) &&
-                                    (if (providerCategory.isNotEmpty()) it.genre.equals(providerCategory, true)
-                                    else matchesLiveCategory(it, filter))
-                            }
+                    if (wide) {
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            categoryPills()
                         }
+                    } else {
+                        H(Modifier.fillMaxWidth()) {
+                            categoryPills()
+                        }
+                    }
+
+                    if (category.isNotBlank() && category !in quickPills) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(round)
+                                .background(amber.copy(alpha = 0.12f))
+                                .border(0.75.dp, amber.copy(alpha = 0.35f), round)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            T(category, 13, true, amberHighlight, lines = 1)
+                            T("Filtered", 11, false, textSecondary, lines = 1)
+                        }
+                    }
+
                     if (rows.isEmpty()) {
                         T(
                             when {
-                                fav && channels.none { p.flag("star" + it.id) } -> "Tap All, then star a channel to add a favorite."
+                                fav && channels.none { p.flag("star" + it.id) } ->
+                                    "Tap All, then star a channel to add a favorite."
                                 else -> "No matches. Tap All to clear filters."
                             },
                             15,
@@ -993,15 +1254,25 @@ fun Main.Live(wide: Boolean) {
                             textSecondary,
                         )
                     }
-                    val cleanOn = p.flag("cleanTitles", true)
+
                     LazyColumn(
                         Modifier.weight(1f),
-                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         itemsIndexed(rows, key = { i, m -> "$i-${m.id}" }) { _, m ->
                             val active = current.id == m.id
                             val (now, next) = remember(m.id, programs, clock / 60000) { schedule(m) }
+                            val running =
+                                remember(m.id, programs, clock / 60000) {
+                                    programs[m.channel]?.firstOrNull { clock in it.start until it.stop }
+                                }
+                            val rowProgFrac =
+                                running?.let {
+                                    ((clock - it.start).toFloat() /
+                                        (it.stop - it.start).coerceAtLeast(1L).toFloat())
+                                        .coerceIn(0f, 1f)
+                                }
                             val star = p.flag("star" + m.id)
                             val chScrub = remember(m.id, cleanOn) { scrubbedChannel(m) }
                             Row(
@@ -1009,31 +1280,38 @@ fun Main.Live(wide: Boolean) {
                                     .cinemaFocusable(
                                         shape = round,
                                         selected = active,
-                                        backgroundColor = if (active) amber.copy(alpha = 0.16f) else Color.Transparent,
+                                        showIdleBorder = !active,
+                                        backgroundColor =
+                                            if (active) amber.copy(alpha = 0.14f)
+                                            else Color(0xFF101622),
                                         onClick = { if (!active) p.start(m) },
                                     )
                                     .then(
-                                        if (active) Modifier.border(1.dp, amber, round)
+                                        if (active) Modifier.border(1.25.dp, amber, round)
                                         else Modifier
                                     )
-                                    .padding(10.dp),
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Box(
-                                    Modifier.size(44.dp)
-                                    .background(surfaceElevated),
-                                    contentAlignment = Alignment.Center,
+                                channelTile(m, chScrub.title, sizeDp = 46, active = active)
+                                Column(
+                                    Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
-                                    if (m.artworkUrl != null) Logo(m.artworkUrl, 34)
-                                    else T(chScrub.title.take(3).uppercase(), 12, true, cream, lines = 1)
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
+                                        T(
+                                            chScrub.title,
+                                            16,
+                                            true,
+                                            cream,
+                                            Modifier.weight(1f, false),
+                                            lines = 1,
+                                        )
+                                        chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
                                     }
                                     if (now == "No guide") {
                                         Row(
@@ -1041,17 +1319,42 @@ fun Main.Live(wide: Boolean) {
                                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         ) {
                                             LivePulseDot(6.dp, emeraldLive)
-                                            T("Live broadcast", 13, false, textSecondary, lines = 1)
+                                            T("Live broadcast", 14, false, textSecondary, lines = 1)
                                         }
                                     } else {
-                                        T(now, 13, false, textSecondary, lines = 1)
+                                        T(
+                                            now,
+                                            14,
+                                            active,
+                                            if (active) amberHighlight else Color(0xFFD0DBE8),
+                                            lines = 1,
+                                        )
+                                    }
+                                    if (rowProgFrac != null) {
+                                        Box(
+                                            Modifier.fillMaxWidth()
+                                                .padding(vertical = 1.dp)
+                                                .height(3.dp)
+                                                .clip(pill)
+                                                .background(glassLight)
+                                        ) {
+                                            Box(
+                                                Modifier.fillMaxHeight()
+                                                    .fillMaxWidth(rowProgFrac)
+                                                    .clip(pill)
+                                                    .background(amber)
+                                            )
+                                        }
                                     }
                                     if (next != "—") {
                                         T("Next · $next", 12, false, textMuted, lines = 1)
                                     }
                                 }
                                 Box(
-                                    Modifier.size(48.dp).semantics { contentDescription = if (star) "Remove favorite" else "Add favorite" }
+                                    Modifier.size(48.dp)
+                                        .semantics {
+                                            contentDescription = if (star) "Remove favorite" else "Add favorite"
+                                        }
                                         .cinemaFocusable(shape = CircleShape, onClick = { p.save("star" + m.id, !star) })
                                         .background(Color.Transparent, CircleShape),
                                     contentAlignment = Alignment.Center,
@@ -1071,16 +1374,16 @@ fun Main.Live(wide: Boolean) {
             Modifier.fillMaxSize().padding(bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            sideDrawer(Modifier.weight(1f).fillMaxHeight())
-            playerStage(Modifier.weight(if (LocalDensity.current.fontScale > 1.2f) 2.05f else 2.42f).fillMaxHeight())
+            sideDrawer(Modifier.weight(1.06f).fillMaxHeight())
+            playerStage(Modifier.weight(if (fontScale > 1.2f) 2.05f else 2.25f).fillMaxHeight())
         }
     } else {
         Column(
             Modifier.fillMaxSize().padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            playerStage(Modifier.weight(0.85f).fillMaxWidth())
-            sideDrawer(Modifier.weight(1.15f).fillMaxWidth())
+            playerStage(Modifier.weight(0.95f).fillMaxWidth())
+            sideDrawer(Modifier.weight(1.05f).fillMaxWidth())
         }
     }
 }
