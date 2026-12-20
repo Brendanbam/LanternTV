@@ -126,4 +126,10 @@ class SamsungTest {
         }
         assertTrue(timeoutErr.orEmpty().contains("Allow"))
     }
+
+    @Test fun liveDidlUsesVideoBroadcastClassAndLiveOpFlags() {
+        val didl = buildDidlLite("NFL Live", "http://192.168.1.10:8080/stream.ts", "video/mp2t", live = true)
+        assertTrue(didl.contains("object.item.videoItem.videoBroadcast"))
+        assertTrue(didl.contains("DLNA.ORG_OP=00"))
+    }
 }

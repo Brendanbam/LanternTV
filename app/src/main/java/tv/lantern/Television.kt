@@ -105,10 +105,26 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
             }
     }
 
+    fun connectManualIp(rawIp: String, onFound: (NetworkReceiver) -> Unit) {
+        val ip = rawIp.trim()
+        if (ip.isEmpty()) return
+        scanningNetwork = true
+        pb.scope.launch {
+            val found = withContext(Dispatchers.IO) { UniversalCast.probeManualIp(ip) }
+            scanningNetwork = false
+            if (found != null) {
+                networkReceivers = (listOf(found) + networkReceivers).distinctBy { it.id }
+                onFound(found)
+            } else {
+                pb.notice = "No TV found at $ip. Check Wi-Fi and IP."
+            }
+        }
+    }
+
     private fun mimeFor(m: Item): String =
         m.mime
             ?: when (m.url.substringBefore('?').substringAfterLast('.').lowercase()) {
-                "m3u8" -> "application/x-mpegURL"
+                "m3u8" -> "application/vnd.apple.mpegurl"
                 "mpd" -> "application/dash+xml"
                 "ts" -> "video/mp2t"
                 else -> if (m.live) "video/mp2t" else "video/mp4"

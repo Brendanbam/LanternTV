@@ -2126,6 +2126,28 @@ fun Main.Sheet() {
                                 sheet = ""
                             }
                         }
+                        var manualIp by remember { mutableStateOf(p.text("manualTvIp")) }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                CinemaTextField(
+                                    value = manualIp,
+                                    onValueChange = { manualIp = it },
+                                    label = "TV IP (optional, e.g. 192.168.1.50)",
+                                )
+                            }
+                            B("Connect") {
+                                val trimmed = manualIp.trim()
+                                p.save("manualTvIp", trimmed)
+                                route.connectManualIp(trimmed) { rec ->
+                                    if (favorite) p.save("tv", rec.name) else route.chooseNetwork(rec)
+                                    sheet = ""
+                                }
+                            }
+                        }
                     }
                     HorizontalDivider(color = glassBorder)
                     T("Screen mirroring & cast apps", 19, true, amber)

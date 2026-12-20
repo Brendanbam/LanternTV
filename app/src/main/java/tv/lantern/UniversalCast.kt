@@ -54,8 +54,9 @@ fun buildDidlLite(title: String, url: String, mime: String, live: Boolean = fals
     val safeUrl = xmlEscape(url)
     val safeMime = xmlEscape(mime.ifBlank { if (live) "video/mp2t" else "video/mp4" })
     val op = if (live) "00" else "01"
-    val flags = "DLNA.ORG_OP=$op;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
-    return """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>$safeTitle</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:$safeMime:$flags">$safeUrl</res></item></DIDL-Lite>"""
+    val flags = "DLNA.ORG_OP=$op;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+    val upnpClass = if (live) "object.item.videoItem.videoBroadcast" else "object.item.videoItem"
+    return """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>$safeTitle</dc:title><upnp:class>$upnpClass</upnp:class><res protocolInfo="http-get:*:$safeMime:$flags">$safeUrl</res></item></DIDL-Lite>"""
 }
 
 private fun parseXmlRoot(xml: String): Element? =
@@ -202,6 +203,31 @@ object UniversalCast {
             }
         }
         return receivers
+    }
+
+    fun probeManualIp(rawIp: String): NetworkReceiver? {
+        val ip = rawIp.trim().replace(Regex("^https?://"), "").replace(Regex("/.*$"), "")
+        if (ip.isEmpty()) return null
+        val dlnaPaths = listOf(
+            ":9197/dmr",
+            ":7676/smp_2_",
+            ":7676/smp_15_",
+            ":7676/smp_17_",
+            ":7676/smp_18_",
+            ":9119/screen_sharing",
+            ":49152/description.xml",
+        )
+        for (p in dlnaPaths) {
+            val loc = "http://$ip$p"
+            val xml = fetchText(loc) ?: continue
+            parseDlnaDescription(loc, xml)?.let { return it }
+        }
+        val rokuLoc = "http://$ip:8060/"
+        val rokuXml = fetchText(rokuLoc)
+        if (rokuXml != null && rokuXml.contains("<roku-device", ignoreCase = true)) {
+            parseRokuDescription(rokuLoc, rokuXml)?.let { return it }
+        }
+        return null
     }
 
     private fun fetchText(url: String): String? {
@@ -365,6 +391,7 @@ object DlnaController {
         live: Boolean = false,
         active: () -> Boolean,
     ): String? {
+        runCatching { stop(receiver) }
         return receiverPlayback(receiver.castLabel(), title, url, mime, { Thread.sleep(it) }, live = live) { action, body ->
             if (active()) request(receiver.controlUrl, action, body, true) else TvReply(0)
         }
