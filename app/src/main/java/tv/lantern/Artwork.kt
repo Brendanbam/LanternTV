@@ -1,9 +1,15 @@
 package tv.lantern
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.os.SystemClock
 import android.util.LruCache
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,21 +27,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal object ArtworkCache {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private val dispatcher = Dispatchers.IO.limitedParallelism(4)
+    private val dispatcher = Dispatchers.IO.limitedParallelism(8)
     private val images =
         object :
             LruCache<String, Bitmap>(
@@ -52,9 +65,33 @@ internal object ArtworkCache {
     private val lookupLock = kotlinx.coroutines.sync.Mutex()
     private var nextLookup = 0L
 
+    private val diskLock = Any()
+    @Volatile private var diskCacheDir: File? = null
+    @Volatile private var estimatedDiskBytes: Long = -1L
+    internal var diskCacheMaxBytes: Long = 120L * 1024L * 1024L
+    internal var networkBytesFetcher: ((String) -> ByteArray?)? = null
+
+    fun init(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        val dir = File(appCtx.cacheDir, "artwork_v2")
+        if (diskCacheDir?.absolutePath != dir.absolutePath) {
+            synchronized(diskLock) {
+                if (diskCacheDir?.absolutePath != dir.absolutePath) {
+                    diskCacheDir = dir
+                    estimatedDiskBytes = -1L
+                }
+            }
+        }
+    }
+
+    internal fun clearMemoryCache() {
+        images.evictAll()
+        unavailable.evictAll()
+    }
+
     private fun cacheKey(url: String, maxDim: Int) = "$maxDim|$url"
 
-    fun peek(url: String?, maxDim: Int = 480): Bitmap? {
+    fun peek(url: String?, maxDim: Int = 360): Bitmap? {
         if (url.isNullOrBlank()) return null
         return images.get(cacheKey(url, maxDim))
     }
@@ -83,17 +120,57 @@ internal object ArtworkCache {
             }
         }
 
-    suspend fun load(url: String, maxDim: Int = 480): Bitmap? {
+    fun prefetch(items: List<Item>, maxDim: Int = 360, scope: CoroutineScope) {
+        if (items.isEmpty()) return
+        val urls =
+            items
+                .asSequence()
+                .mapNotNull { it.artworkUrl?.takeIf(::isWebAddress) }
+                .distinct()
+                .filter { url ->
+                    val key = cacheKey(url, maxDim)
+                    images.get(key) == null && !inFlight.containsKey(key)
+                }
+                .toList()
+        for (url in urls) {
+            scope.launch(dispatcher) { load(url, maxDim) }
+        }
+    }
+
+    suspend fun load(url: String, maxDim: Int = 360): Bitmap? {
+        if (!isWebAddress(url)) return null
         val key = cacheKey(url, maxDim)
         images.get(key)?.let { return it }
-        if ((unavailable.get(url) ?: 0L) > SystemClock.elapsedRealtime()) return null
         val fresh = CompletableDeferred<Bitmap?>()
         val existing = inFlight.putIfAbsent(key, fresh)
         if (existing != null) return existing.await()
         return try {
-            val image = withContext(dispatcher) { runCatching { download(url, maxDim) }.getOrNull() }
-            if (image != null) images.put(key, image)
-            else unavailable.put(url, SystemClock.elapsedRealtime() + 90_000L)
+            val image =
+                withContext(dispatcher) {
+                    images.get(key)?.let { return@withContext it }
+                    val diskKey = hash(key)
+                    readFromDisk(diskKey, maxDim)?.let { diskBmp ->
+                        images.put(key, diskBmp)
+                        return@withContext diskBmp
+                    }
+                    if ((unavailable.get(url) ?: 0L) > SystemClock.elapsedRealtime()) {
+                        return@withContext null
+                    }
+                    val fetched =
+                        runCatching {
+                                val bytes = networkBytesFetcher?.invoke(url) ?: fetchHttpBytes(url)
+                                val bmp = bytes?.let { decodeSampledBitmap(it, maxDim) }
+                                if (bmp != null) writeToDisk(diskKey, bmp)
+                                bmp
+                            }
+                            .getOrNull()
+                    if (fetched != null) {
+                        images.put(key, fetched)
+                    } else {
+                        unavailable.put(url, SystemClock.elapsedRealtime() + 90_000L)
+                    }
+                    fetched
+                }
             fresh.complete(image)
             image
         } finally {
@@ -102,38 +179,156 @@ internal object ArtworkCache {
         }
     }
 
-    private fun download(url: String, maxDim: Int): Bitmap? {
-        if (!isWebAddress(url)) return null
+    private fun fetchHttpBytes(url: String): ByteArray? {
         val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 5000
-        connection.readTimeout = 8000
-        try {
+        connection.connectTimeout = 2500
+        connection.readTimeout = 3500
+        return try {
             if (connection.responseCode != 200) return null
-            val bytes =
-                connection.inputStream.use { input ->
-                    val result = ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        if (result.size() + count > 5 * 1024 * 1024) return null
-                        result.write(buffer, 0, count)
-                    }
-                    result.toByteArray()
+            connection.inputStream.use { input ->
+                val result = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (result.size() + count > 5 * 1024 * 1024) return null
+                    result.write(buffer, 0, count)
                 }
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            if (options.outWidth <= 0 || options.outHeight <= 0) return null
-            while (
-                maxOf(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) >
-                    maxDim
-            ) {
-                options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
+                result.toByteArray()
             }
-            options.inJustDecodeBounds = false
-            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         } finally {
             connection.disconnect()
+        }
+    }
+
+    internal fun decodeSampledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {
+        if (bytes.isEmpty() || maxDim <= 0) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
+
+        var sample = 1
+        val longest = maxOf(srcW, srcH)
+        while (longest / (sample * 2) >= maxDim) {
+            sample *= 2
+        }
+
+        val decodeOpts =
+            BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
+        return normalizeBitmap(decoded, maxDim, bounds.outMimeType)
+    }
+
+    private fun normalizeBitmap(
+        decoded: Bitmap,
+        maxDim: Int,
+        mimeType: String? = null,
+    ): Bitmap {
+        val dw = decoded.width
+        val dh = decoded.height
+        if (dw <= 0 || dh <= 0) return decoded
+        val maxCurrent = maxOf(dw, dh)
+        val needsScale = maxCurrent > maxDim
+        val opaque = mimeType == "image/jpeg" || !decoded.hasAlpha()
+        val needs565 = opaque && decoded.config != Bitmap.Config.RGB_565
+        if (!needsScale && !needs565) return decoded
+
+        val targetW: Int
+        val targetH: Int
+        if (needsScale) {
+            val scale = maxDim.toFloat() / maxCurrent.toFloat()
+            targetW = (dw * scale).roundToInt().coerceAtLeast(1)
+            targetH = (dh * scale).roundToInt().coerceAtLeast(1)
+        } else {
+            targetW = dw
+            targetH = dh
+        }
+        val targetConfig = if (opaque) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        val result = Bitmap.createBitmap(targetW, targetH, targetConfig)
+        val canvas = Canvas(result)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        canvas.drawBitmap(decoded, null, Rect(0, 0, targetW, targetH), paint)
+        if (result !== decoded) decoded.recycle()
+        return result
+    }
+
+    private fun readFromDisk(diskKey: String, maxDim: Int): Bitmap? {
+        val dir = diskCacheDir ?: return null
+        val file = File(dir, diskKey)
+        if (!file.isFile || file.length() <= 0L) return null
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+        val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
+        if (bmp == null) {
+            file.delete()
+            return null
+        }
+        file.setLastModified(System.currentTimeMillis())
+        return normalizeBitmap(bmp, maxDim, opts.outMimeType)
+    }
+
+    private fun writeToDisk(diskKey: String, bitmap: Bitmap) {
+        val dir = diskCacheDir ?: return
+        if (!dir.exists() && !dir.mkdirs()) return
+        val target = File(dir, diskKey)
+        val temp = File(dir, "$diskKey.tmp.${Thread.currentThread().id}.${System.nanoTime()}")
+        val hasAlpha = bitmap.hasAlpha()
+        val format = if (hasAlpha) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+        val quality = if (hasAlpha) 100 else 88
+        val ok =
+            runCatching {
+                    FileOutputStream(temp).use { out -> bitmap.compress(format, quality, out) }
+                }
+                .getOrDefault(false)
+        if (!ok || !temp.isFile || temp.length() <= 0L) {
+            temp.delete()
+            return
+        }
+        if (!temp.renameTo(target)) {
+            target.delete()
+            if (!temp.renameTo(target)) {
+                temp.delete()
+                return
+            }
+        }
+        target.setLastModified(System.currentTimeMillis())
+        maybeTrimDiskCache(dir, target.length())
+    }
+
+    private fun maybeTrimDiskCache(dir: File, addedBytes: Long) {
+        synchronized(diskLock) {
+            val maxBytes = diskCacheMaxBytes
+            if (estimatedDiskBytes < 0L) {
+                val files = dir.listFiles() ?: return
+                var sum = 0L
+                for (f in files) {
+                    if (f.name.contains(".tmp.")) {
+                        f.delete()
+                    } else if (f.isFile) {
+                        sum += f.length()
+                    }
+                }
+                estimatedDiskBytes = sum
+            } else {
+                estimatedDiskBytes += addedBytes
+            }
+            if (estimatedDiskBytes <= maxBytes) return
+            val files = dir.listFiles()?.filter { it.isFile && !it.name.contains(".tmp.") } ?: return
+            var total = files.sumOf { it.length() }
+            if (total > maxBytes) {
+                val targetBytes = (maxBytes * 9L) / 10L
+                val sorted = files.sortedBy { it.lastModified() }
+                for (f in sorted) {
+                    if (total <= targetBytes) break
+                    val len = f.length()
+                    if (f.delete()) total -= len
+                }
+            }
+            estimatedDiskBytes = total
         }
     }
 }
@@ -142,6 +337,8 @@ private data class ArtworkFrame(val bitmap: Bitmap? = null, val match: ArtworkMa
 
 @Composable
 private fun artworkFrame(m: Item, maxDim: Int): ArtworkFrame {
+    val context = LocalContext.current
+    remember(context) { ArtworkCache.init(context.applicationContext ?: context) }
     val url = m.artworkUrl
     val query = remember(m.id) { m.artworkQuery() }
     val initial =
@@ -187,61 +384,93 @@ fun isPortraitBitmap(bitmap: Bitmap?): Boolean =
     bitmap != null && bitmap.height > bitmap.width * 1.1f
 
 @Composable
-fun artworkBitmap(m: Item, maxDim: Int = 1280): Bitmap? = artworkFrame(m, maxDim).bitmap
+fun artworkBitmap(m: Item, maxDim: Int = 960): Bitmap? = artworkFrame(m, maxDim).bitmap
 
 @Composable
-fun Art(m: Item, mod: Modifier = Modifier, alignment: Alignment = Alignment.Center) {
-    val frame = artworkFrame(m, 1280)
+fun Art(
+    m: Item,
+    mod: Modifier = Modifier,
+    alignment: Alignment = Alignment.Center,
+    maxDim: Int = 960,
+) {
+    val frame = artworkFrame(m, maxDim)
     val bitmap = frame.bitmap
-    if (bitmap != null) {
-        Image(remember(bitmap) { bitmap.asImageBitmap() }, null, mod, alignment, ContentScale.Crop)
-    } else if (m.local || m.live) {
+    val imageAlpha by
+        animateFloatAsState(
+            targetValue = if (bitmap != null) 1f else 0f,
+            animationSpec = tween(durationMillis = 180),
+            label = "ArtFade",
+        )
+    if ((m.local || m.live) && (bitmap == null || imageAlpha < 1f)) {
         Image(painterResource(m.art), null, mod, alignment, ContentScale.Crop)
+    }
+    if (bitmap != null) {
+        Image(
+            remember(bitmap) { bitmap.asImageBitmap() },
+            null,
+            mod.graphicsLayer { alpha = imageAlpha },
+            alignment,
+            ContentScale.Crop,
+        )
     }
 }
 
 @Composable
 fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
-    val frame = artworkFrame(m, 720)
+    val frame = artworkFrame(m, 360)
     val bitmap = frame.bitmap
+    val imageAlpha by
+        animateFloatAsState(
+            targetValue = if (bitmap != null) 1f else 0f,
+            animationSpec = tween(durationMillis = 180),
+            label = "PosterFade",
+        )
     Box(
         Modifier.fillMaxWidth()
             .aspectRatio(ratio)
             .clip(round)
             .border(0.75.dp, glassBorder, round)
     ) {
+        if (bitmap == null || imageAlpha < 1f) {
+            if (m.local || m.live) {
+                Image(
+                    painterResource(m.art),
+                    null,
+                    Modifier.matchParentSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                val paletteSeed = kotlin.math.abs(m.id.hashCode()) % 4
+                val gradientColors =
+                    when (paletteSeed) {
+                        0 -> listOf(Color(0xFF1F160C), surfaceElevated, obsidian)
+                        1 -> listOf(Color(0xFF0B1C2E), surfaceElevated, obsidian)
+                        2 -> listOf(Color(0xFF1A102B), surfaceElevated, obsidian)
+                        else -> listOf(Color(0xFF141B29), surfaceElevated, obsidian)
+                    }
+                Box(
+                    Modifier.matchParentSize()
+                        .background(Brush.linearGradient(gradientColors))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(glassLight, Color.Transparent, Color(0x0AFFFFFF))
+                            )
+                        )
+                        .padding(12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val label = cleanTitle.ifBlank { m.displayShow.ifBlank { m.displayTitle } }
+                    T(label.uppercase(), 16, true, cream.copy(alpha = 0.92f), lines = 3)
+                }
+            }
+        }
         if (bitmap != null) {
             Image(
                 remember(bitmap) { bitmap.asImageBitmap() },
                 null,
-                Modifier.matchParentSize(),
+                Modifier.matchParentSize().graphicsLayer { alpha = imageAlpha },
                 contentScale = ContentScale.Crop,
             )
-        } else if (m.local || m.live) {
-            Image(
-                painterResource(m.art),
-                null,
-                Modifier.matchParentSize(),
-                contentScale = ContentScale.Crop,
-            )
-        } else {
-            val paletteSeed = kotlin.math.abs(m.id.hashCode()) % 4
-            val gradientColors =
-                when (paletteSeed) {
-                    0 -> listOf(Color(0xFF451A03), Color(0xFFB45309), obsidian)
-                    1 -> listOf(Color(0xFF082F49), Color(0xFF0369A1), obsidian)
-                    2 -> listOf(Color(0xFF2E1065), Color(0xFF6D28D9), obsidian)
-                    else -> listOf(Color(0xFF1E293B), Color(0xFF475569), obsidian)
-                }
-            Box(
-                Modifier.matchParentSize()
-                    .background(Brush.linearGradient(gradientColors))
-                    .padding(12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                val label = cleanTitle.ifBlank { m.displayShow.ifBlank { m.displayTitle } }
-                T(label.uppercase(), 16, true, cream.copy(alpha = 0.92f), lines = 3)
-            }
         }
         frame.match?.let { ArtworkCredit(it, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
     }
