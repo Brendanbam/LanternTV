@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -29,6 +28,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 fun Main.openLibraryItem(item: Item) {
     if (item.show.isBlank()) {
@@ -70,8 +72,9 @@ fun Main.SaveToList(item: Item) {
 fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp) {
     val account = provider?.account
     val catalog = p.catalog
-    val continuing = remember(catalog, account, p.revision) { libraryState.continuing(catalog, account) }
-    val saved = remember(catalog, account, p.revision) { libraryState.bookmarks(catalog, account) }
+    val continuing = remember(catalog, account, p.revision) { libraryState.continuing(catalog, account).distinctBy { it.id } }
+    val saved = remember(catalog, account, p.revision) { libraryState.bookmarks(catalog, account).distinctBy { it.id } }
+    val prefsSnapshot = remember(p.revision) { p.prefs.all }
     val latest = remember(catalog) { catalog.sortedByDescending { it.addedAt } }
     val movies = remember(latest) { latest.asSequence().filter { it.show.isBlank() }.take(14).toList() }
     val shows =
@@ -132,11 +135,16 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         T("$cTitle Collection (${cItems.size})", 20, true, cream)
                         Chip("Close") { openCollection = null }
                     }
+                    val uniqueCollectionItems = remember(cItems) { cItems.distinctBy { it.id } }
                     LazyColumn(
                         Modifier.heightIn(max = 380.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(cItems, key = { i, m -> "$i-${m.id}" }) { _, m ->
+                        items(
+                            uniqueCollectionItems,
+                            key = { it.id },
+                            contentType = { "collectionItem" },
+                        ) { m ->
                             Row(
                                 Modifier.fillMaxWidth()
                                     .cinemaFocusable(
@@ -207,11 +215,17 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         remember(specials, upcomingSpecials) {
             (specials + upcomingSpecials)
                 .distinctBy { it.program.label.lowercase() to it.channel.id }
+                .distinctBy { "${it.channel.id}|${it.program.start}|${it.program.label}" }
                 .take(18)
         }
     val spot = gameSpot ?: if (feature == null) specials.firstOrNull() ?: sports.firstOrNull() else null
     val columns = if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
     val savedChunks = remember(saved, columns) { saved.chunked(columns) }
+    val picks =
+        remember(favorites, recent, channels) {
+            favorites.ifEmpty { recent.ifEmpty { channels.take(8) } }.distinctBy { it.id }
+        }
+    val uniqueCollections = remember(collections) { collections.distinctBy { it.first } }
     val hPad = if (wide) 24.dp else 16.dp
 
     LazyColumn(
@@ -220,7 +234,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
         if (savedOnly) {
-            item {
+            item(key = "mylist-header", contentType = "header") {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -234,7 +248,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 }
             }
             if (saved.isEmpty()) {
-                item {
+                item(key = "mylist-empty", contentType = "empty") {
                     GlassCard(Modifier.fillMaxWidth(), hairline = true) {
                         Column(Modifier.padding(24.dp)) {
                             T("Your list is empty", 20, true)
@@ -246,10 +260,11 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     }
                 }
             } else {
-                itemsIndexed(
+                items(
                     savedChunks,
-                    key = { i, chunk -> "$i-${chunk.joinToString("|") { it.id }}" },
-                ) { _, chunk ->
+                    key = { chunk -> chunk.first().id },
+                    contentType = { "savedRow" },
+                ) { chunk ->
                     Row(
                         Modifier.padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -297,7 +312,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         }
 
         // 1. Full-Bleed Edge-to-Edge Hero Spotlight
-        item {
+        item(key = "home-hero", contentType = "hero") {
             val stageAllowed = wide || LocalConfiguration.current.screenWidthDp >= 600
             val heroCanvas = Color(0xFF05070B)
             val heroMinHeight = if (wide) 354.dp else 316.dp
@@ -501,12 +516,14 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                 Box(
                                     Modifier.height(stageHeight)
                                         .aspectRatio(2f / 3f)
-                                        .shadow(
-                                            elevation = 24.dp,
-                                            shape = roundLg,
-                                            ambientColor = Color.Black,
-                                            spotColor = Color.Black,
-                                        )
+                                        .drawBehind {
+                                            val outline = roundLg.createOutline(size, layoutDirection, this)
+                                            drawOutline(
+                                                outline = outline,
+                                                color = Color.Black.copy(alpha = 0.38f),
+                                                style = Stroke(width = 10.dp.toPx()),
+                                            )
+                                        }
                                         .cinemaFocusable(
                                             shape = roundLg,
                                             showIdleBorder = true,
@@ -545,7 +562,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             }
         }
 
-        if (continuing.isNotEmpty()) item {
+        if (continuing.isNotEmpty()) item(key = "home-continue", contentType = "continueShelf") {
             Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -563,16 +580,24 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val tile = if (wide) (maxWidth - 42.dp) / 4 else 252.dp
-                    val cleanOn = p.flag("cleanTitles", true)
+                    val cleanOn = (prefsSnapshot["cleanTitles"] as? Boolean) ?: true
                     LazyRow(
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        itemsIndexed(continuing, key = { i, m -> "resume-$i-${m.id}" }) { _, m ->
+                        items(
+                            continuing,
+                            key = { m -> "resume-${m.id}" },
+                            contentType = { "continueCard" },
+                        ) { m ->
                             val clean = remember(m.id, cleanOn) { scrubbed(m) }
-                            val ratio = p.ratio(m)
-                            val durationMs = p.prefs.getLong("d" + m.id, 0L)
-                            val leftMs = durationMs - p.progress(m)
+                            val progMs = (prefsSnapshot["p" + m.id] as? Long) ?: 0L
+                            val durationMs = (prefsSnapshot["d" + m.id] as? Long) ?: 0L
+                            val isDone = (prefsSnapshot["done" + m.id] as? Boolean) == true
+                            val ratio =
+                                if (isDone) 1f
+                                else (progMs.toFloat() / (if (durationMs > 0L) durationMs else 48000L).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                            val leftMs = durationMs - progMs
                             val timeBadge =
                                 when {
                                     leftMs > 0L -> "${(leftMs + 59999L) / 60000L}m left"
@@ -666,8 +691,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 }
             }
         }
-        val picks = favorites.ifEmpty { recent.ifEmpty { channels.take(8) } }
-        if (picks.isNotEmpty()) item {
+        if (picks.isNotEmpty()) item(key = "home-picks", contentType = "channelShelf") {
             val shelfTitle =
                 when {
                     favorites.isNotEmpty() -> "Favorite Channels"
@@ -695,7 +719,11 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        itemsIndexed(picks, key = { i, ch -> "network-$i-${ch.id}" }) { _, ch ->
+                        items(
+                            picks,
+                            key = { ch -> "network-${ch.id}" },
+                            contentType = { "channelCard" },
+                        ) { ch ->
                             val chScrub = scrubbedChannel(ch)
                             val activeProgram =
                                 now.firstOrNull { it.channel.id == ch.id }?.program
@@ -790,9 +818,9 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         }
 
         // Scores follow the two quick access rows.
-        item { Box(Modifier.padding(horizontal = hPad)) { ScoreRow(board, now) } }
+        item(key = "home-scores", contentType = "scoreRow") { Box(Modifier.padding(horizontal = hPad)) { ScoreRow(board, now) } }
 
-        if (recommendations.isNotEmpty()) item {
+        if (recommendations.isNotEmpty()) item(key = "home-foryou", contentType = "posterShelf") {
             Box(Modifier.padding(horizontal = hPad)) {
                 HomeShelf("For You", recommendations, wide, action = ::openLibraryItem)
             }
@@ -800,7 +828,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
 
         // 3. Recently Added Movies (2:3 Theatrical Posters)
         if (movies.isNotEmpty()) {
-            item {
+            item(key = "home-movies", contentType = "posterShelf") {
                 Box(Modifier.padding(horizontal = hPad)) {
                     HomeShelf(
                         if (movies.first().addedAt > 0) "Recently Added Movies" else "Browse Movies",
@@ -815,7 +843,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
 
         // 4. Recently Updated Shows (2:3 Theatrical Posters)
         if (shows.isNotEmpty()) {
-            item {
+            item(key = "home-shows", contentType = "posterShelf") {
                 Box(Modifier.padding(horizontal = hPad)) {
                     HomeShelf(
                         if (shows.first().addedAt > 0) "Recently Updated Shows" else "Browse TV Shows",
@@ -830,7 +858,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
 
         // 3. Live & Today's Featured Events (VMAs, Awards, Concerts, Specials)
         if (todayFeaturedEvents.isNotEmpty()) {
-            item {
+            item(key = "home-featured-events", contentType = "featuredEventShelf") {
                 Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -843,7 +871,11 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        itemsIndexed(todayFeaturedEvents, key = { i, a -> "$i-${a.channel.id}-${a.program.start}" }) { _, a ->
+                        items(
+                            todayFeaturedEvents,
+                            key = { a -> "${a.channel.id}|${a.program.start}|${a.program.label}" },
+                            contentType = { "featuredEventCard" },
+                        ) { a ->
                             val isLiveNow = a.program.start <= clock && a.program.stop > clock
                             val chScrub = scrubbedChannel(a.channel)
                             GlassCard(
@@ -934,7 +966,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
 
         // 7. Live Sports & Events
         if (sports.isNotEmpty()) {
-            item {
+            item(key = "home-sports", contentType = "eventShelf") {
                 Box(Modifier.padding(horizontal = hPad)) {
                     EventRow(
                         "Trending Sports",
@@ -948,20 +980,24 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 }
             }
         }
-        if (specials.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Trending Events", specials) } }
-        if (later.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Coming Up Today", later) } }
-        if (tonight.isNotEmpty() && tonight.size != later.size) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Tonight", tonight) } }
-        if (now.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { EventRow("Live Now", now) } }
-        if (saved.isNotEmpty()) item { Box(Modifier.padding(horizontal = hPad)) { HomeShelf("My List", saved, wide, action = ::openLibraryItem) } }
-        if (collections.isNotEmpty()) {
-            item {
+        if (specials.isNotEmpty()) item(key = "home-specials", contentType = "eventShelf") { Box(Modifier.padding(horizontal = hPad)) { EventRow("Trending Events", specials) } }
+        if (later.isNotEmpty()) item(key = "home-later", contentType = "eventShelf") { Box(Modifier.padding(horizontal = hPad)) { EventRow("Coming Up Today", later) } }
+        if (tonight.isNotEmpty() && tonight.size != later.size) item(key = "home-tonight", contentType = "eventShelf") { Box(Modifier.padding(horizontal = hPad)) { EventRow("Tonight", tonight) } }
+        if (now.isNotEmpty()) item(key = "home-livenow", contentType = "eventShelf") { Box(Modifier.padding(horizontal = hPad)) { EventRow("Live Now", now) } }
+        if (saved.isNotEmpty()) item(key = "home-saved", contentType = "posterShelf") { Box(Modifier.padding(horizontal = hPad)) { HomeShelf("My List", saved, wide, action = ::openLibraryItem) } }
+        if (uniqueCollections.isNotEmpty()) {
+            item(key = "home-collections", contentType = "collectionShelf") {
                 Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     T("Franchise Collections", 22, true, cream)
                     LazyRow(
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        itemsIndexed(collections, key = { i, c -> "col-$i-${c.first}" }) { _, pair ->
+                        items(
+                            uniqueCollections,
+                            key = { c -> "col-${c.first}" },
+                            contentType = { "collectionCard" },
+                        ) { pair ->
                             val (title, items) = pair
                             GlassCard(
                                 modifier = Modifier.width(240.dp),
@@ -987,8 +1023,8 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 }
             }
         }
-        smartRows.forEach { (rowTitle, rowItems) ->
-            item {
+        smartRows.distinctBy { it.first }.forEach { (rowTitle, rowItems) ->
+            item(key = "smart-$rowTitle", contentType = "posterShelf") {
                 Box(Modifier.padding(horizontal = hPad)) {
                     HomeShelf(rowTitle, rowItems, wide, action = ::openLibraryItem)
                 }
@@ -1005,6 +1041,23 @@ private fun Main.HomeShelf(
     onSeeAll: (() -> Unit)? = null,
     action: (Item) -> Unit,
 ) {
+    val uniqueEntries = remember(entries) { entries.distinctBy { it.id } }
+    val scroll = rememberLazyListState()
+    LaunchedEffect(scroll, uniqueEntries) {
+        if (uniqueEntries.isEmpty()) return@LaunchedEffect
+        snapshotFlow { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                val start = if (lastVisible >= 0) lastVisible + 1 else 0
+                val end = (start + 8).coerceAtMost(uniqueEntries.size)
+                for (idx in start until end) {
+                    val url = uniqueEntries[idx].artworkUrl
+                    if (!url.isNullOrBlank() && ArtworkCache.peek(url, 360) == null) {
+                        launch { ArtworkCache.load(url, 360) }
+                    }
+                }
+            }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -1015,11 +1068,16 @@ private fun Main.HomeShelf(
             if (onSeeAll != null) Chip("See All ›", onClick = onSeeAll)
         }
         LazyRow(
+            state = scroll,
             contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             val cleanOn = p.flag("cleanTitles", true)
-            itemsIndexed(entries, key = { i, m -> "$i-${m.id}" }) { _, m ->
+            items(
+                uniqueEntries,
+                key = { it.id },
+                contentType = { "posterCard" },
+            ) { m ->
                 val clean = remember(m.id, cleanOn) { scrubbed(m) }
                 val cardWidth = if (wide) 156.dp else 132.dp
                 val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }
@@ -1111,12 +1169,14 @@ private fun HeroPrimaryButton(label: String, onClick: () -> Unit) {
     val compact = LocalConfiguration.current.screenWidthDp < 600
     Box(
         Modifier.defaultMinSize(minHeight = 48.dp)
-            .shadow(
-                elevation = 10.dp,
-                shape = round,
-                ambientColor = amber.copy(alpha = 0.35f),
-                spotColor = amber.copy(alpha = 0.35f),
-            )
+            .drawBehind {
+                val outline = round.createOutline(size, layoutDirection, this)
+                drawOutline(
+                    outline = outline,
+                    color = amber.copy(alpha = 0.22f),
+                    style = Stroke(width = 6.dp.toPx()),
+                )
+            }
             .cinemaFocusable(
                 shape = round,
                 backgroundColor = Color(0xFFF5A623),

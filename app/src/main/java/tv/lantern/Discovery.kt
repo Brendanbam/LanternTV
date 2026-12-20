@@ -226,11 +226,25 @@ fun Main.Finder(close: () -> Unit) {
                             else "No matches. Try fewer words or load another category.", 16, false, textSecondary)
                     else
                         key(query, scope) {
+                            val uniqueGames =
+                                remember(matchingGames) {
+                                    matchingGames.distinctBy { "${it.league}|${it.eventId}|${it.name}|${it.start}" }
+                                }
+                            val uniqueHits =
+                                remember(hits) {
+                                    hits.orEmpty().distinctBy {
+                                        "${it.item.id}|${it.program?.start ?: 0L}|${it.program?.label.orEmpty()}"
+                                    }
+                                }
                             LazyColumn(
                                 contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                itemsIndexed(matchingGames, key = { i, m -> "gm-$i-${m.eventId}-${m.name}" }) { _, m ->
+                                items(
+                                    uniqueGames,
+                                    key = { m -> "gm-${m.league}|${m.eventId}|${m.name}|${m.start}" },
+                                    contentType = { "searchGame" },
+                                ) { m ->
                                     GlassCard(
                                         Modifier.fillMaxWidth(),
                                         shape = round,
@@ -260,10 +274,11 @@ fun Main.Finder(close: () -> Unit) {
                                         }
                                     }
                                 }
-                                itemsIndexed(
-                                    hits.orEmpty(),
-                                    key = { i, h -> "$i-${h.item.id}|${h.program?.start ?: 0L}|${h.program?.label.orEmpty()}" },
-                                ) { _, hit ->
+                                items(
+                                    uniqueHits,
+                                    key = { h -> "${h.item.id}|${h.program?.start ?: 0L}|${h.program?.label.orEmpty()}" },
+                                    contentType = { h -> if (h.program != null) "searchProgram" else "searchItem" },
+                                ) { hit ->
                                     val ch = hit.item
                                     val pr = hit.program
                                     val upcoming = pr != null && pr.start > now
@@ -344,7 +359,7 @@ fun Main.Surf(close: () -> Unit) {
                 "Recent" -> recentChannels(p.text("recentChannels"), channels)
                 "All" -> channels
                 else -> emptyList()
-            }
+            }.distinctBy { it.id }
         }
     GlassCard(
         Modifier.fillMaxWidth().padding(8.dp),
@@ -363,11 +378,19 @@ fun Main.Surf(close: () -> Unit) {
                 if (liveGames.isEmpty()) {
                     T("No live games right now.", 16, false, textSecondary)
                 } else {
+                    val uniqueLiveGames =
+                        remember(liveGames) {
+                            liveGames.distinctBy { "${it.league}|${it.eventId}|${it.name}|${it.start}" }
+                        }
                     LazyRow(
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(liveGames, key = { i, g -> "surf-g-$i-${g.eventId}" }) { _, g ->
+                        items(
+                            uniqueLiveGames,
+                            key = { g -> "surf-g-${g.league}|${g.eventId}|${g.name}|${g.start}" },
+                            contentType = { "surfGame" },
+                        ) { g ->
                             GlassCard(
                                 Modifier.width(268.dp),
                                 shape = round,
@@ -407,7 +430,11 @@ fun Main.Surf(close: () -> Unit) {
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                    itemsIndexed(rows, key = { i, ch -> "$i-${ch.id}" }) { _, ch ->
+                    items(
+                        rows,
+                        key = { ch -> ch.id },
+                        contentType = { "surfChannel" },
+                    ) { ch ->
                         val active = ch.id == p.current.id
                         val chScrub = scrubbedChannel(ch)
                         GlassCard(

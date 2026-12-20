@@ -324,14 +324,20 @@ fun Main.TvGuideGrid(
                             }
                         }
                     } else {
+                        val uniqueFiltered = remember(filtered) { filtered.distinctBy { it.id } }
+                        val prefsSnapshot = remember(p.revision) { p.prefs.all }
                         LazyColumn(
                             Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            items(filtered, key = { ch -> ch.id }) { ch ->
+                            items(
+                                uniqueFiltered,
+                                key = { ch -> ch.id },
+                                contentType = { if (compact) "guideChannelCompact" else "guideChannelRow" },
+                            ) { ch ->
                                 val chScrub = scrubbedChannel(ch)
                                 val tuned = p.current.id == ch.id
-                                val starred = p.flag("star" + ch.id)
+                                val starred = (prefsSnapshot["star" + ch.id] as? Boolean) == true
                                 val epgList =
                                     remember(ch.channel, programs, windowStart, windowEnd) {
                                         programs[ch.channel]
