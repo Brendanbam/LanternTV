@@ -47,24 +47,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 
-// Concept #1: Apple TV+ Minimalist Glass Design Tokens
-val obsidian = Color(0xFF080E18)
-val surfaceElevated = Color(0xFF0E121B)
-val glassSurface = Color(0xD9101520)
-val glassPillBg = Color(0xA6161B26)
-val glassBorder = Color(0x24FFFFFF)
-val glassLight = Color(0x14FFFFFF)
+// Midnight-Obsidian Frosted Glass Design Tokens
+val obsidian = Color(0xFF05070B)
+val surfaceElevated = Color(0xFF0F1420)
+val glassSurface = Color(0xE00F1420)
+val glassPillBg = Color(0xBF0F1420)
+val glassBorder = Color(0x28FFFFFF)
+val glassLight = Color(0x16FFFFFF)
 val activePillBg = Color(0xFFF8FAFC)
 val amberHighlight = Color(0xFFFFC15E)
-val textSecondary = Color(0xFF94A3B8)
-val textMuted = Color(0xFF99A9BF)
+val textSecondary = Color(0xFFA6B4C8)
+val textMuted = Color(0xFF94A3B8)
 val liveRed = Color(0xFFEF4444)
 val emeraldLive = Color(0xFF34D399)
 
 // Backward-compatible aliases
 val navy = obsidian
-val amber = Color(0xFFFFB442)
+val amber = Color(0xFFF5A623)
 val cream = Color(0xFFF8FAFC)
 val muted = textSecondary
 
@@ -109,12 +110,12 @@ fun AmbientLanternBackdrop(
                         Brush.radialGradient(
                             colors =
                                 listOf(
-                                    animatedAccent.copy(alpha = 0.05f),
-                                    animatedAccent.copy(alpha = 0.015f),
+                                    animatedAccent.copy(alpha = 0.06f),
+                                    animatedAccent.copy(alpha = 0.02f),
                                     Color.Transparent,
                                 ),
                             center = Offset(size.width * 0.58f, size.height * 0.08f),
-                            radius = size.maxDimension * 0.58f,
+                            radius = size.maxDimension * 0.62f,
                         )
                 )
             }
@@ -122,8 +123,8 @@ fun AmbientLanternBackdrop(
 }
 
 /**
- * Borderless-when-idle 10-foot focus modifier: scales to 1.04x with spring physics
- * and renders a crisp Lantern Amber ring only on focus.
+ * 10-foot living-room focus modifier: scales to 1.06x with snappy spring physics
+ * and renders a warm golden-amber 2.5.dp glow ring + soft amber elevation halo on focus.
  */
 fun Modifier.cinemaFocusable(
     shape: Shape = round,
@@ -136,20 +137,30 @@ fun Modifier.cinemaFocusable(
     var focused by remember { mutableStateOf(false) }
     val scale by
         animateFloatAsState(
-            targetValue = if (focused) 1.04f else 1f,
-            animationSpec = tween(durationMillis = 120),
+            targetValue = if (focused) 1.06f else 1f,
+            animationSpec =
+                spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
             label = "CinemaFocusScale",
         )
-    val borderColor =
-        when {
-            focused -> amber
-            selected -> Color(0x38FFFFFF)
-            showIdleBorder -> glassBorder
-            else -> Color.Transparent
+    val focusBrush =
+        remember {
+            Brush.linearGradient(colors = listOf(amberHighlight, amber, amberHighlight))
         }
-    val borderWidth = if (focused) 2.dp else if (selected || showIdleBorder) 0.75.dp else 0.dp
+    val idleBorderBrush =
+        remember(selected, showIdleBorder) {
+            when {
+                selected -> SolidColor(Color(0x47FFFFFF))
+                showIdleBorder -> SolidColor(glassBorder)
+                else -> null
+            }
+        }
+    val borderWidth = if (focused) 2.5.dp else if (selected || showIdleBorder) 1.dp else 0.dp
 
-    this.then(
+    this.zIndex(if (focused) 1f else 0f)
+        .then(
             if (focused || scale != 1f) {
                 Modifier.graphicsLayer {
                     scaleX = scale
@@ -160,16 +171,22 @@ fun Modifier.cinemaFocusable(
         .then(
             if (focused) {
                 Modifier.shadow(
-                    elevation = 16.dp,
+                    elevation = 22.dp,
                     shape = shape,
-                    ambientColor = amber,
+                    ambientColor = amberHighlight,
                     spotColor = amber,
                 )
             } else Modifier
         )
         .clip(shape)
         .then(if (backgroundColor != Color.Unspecified) Modifier.background(backgroundColor, shape) else Modifier)
-        .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)
+        .then(
+            when {
+                focused -> Modifier.border(borderWidth, focusBrush, shape)
+                idleBorderBrush != null -> Modifier.border(borderWidth, idleBorderBrush, shape)
+                else -> Modifier
+            }
+        )
         .onFocusChanged {
             focused = it.isFocused
             if (it.isFocused) onFocused?.invoke()
@@ -237,14 +254,19 @@ fun Chip(
         when {
             selected && accent -> amber
             selected -> activePillBg
-            else -> glassLight
+            else -> glassPillBg
         }
     Box(
         modifier
             .defaultMinSize(minHeight = 48.dp)
-            .cinemaFocusable(shape = pill, selected = selected, onClick = onClick)
-            .background(bg, pill)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .cinemaFocusable(
+                shape = pill,
+                selected = selected,
+                showIdleBorder = !selected,
+                backgroundColor = bg,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -273,10 +295,10 @@ fun CinemaSearchBar(
         modifier
             .heightIn(min = 48.dp)
             .clip(pill)
-            .background(glassLight)
+            .background(glassPillBg)
             .then(
-                if (focused) Modifier.border(1.5.dp, amber.copy(alpha = 0.85f), pill)
-                else Modifier.border(0.75.dp, glassBorder, pill)
+                if (focused) Modifier.border(2.dp, amber, pill)
+                else Modifier.border(1.dp, glassBorder, pill)
             )
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -343,10 +365,10 @@ fun CinemaTextField(
             Modifier.fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(round)
-                .background(glassLight)
+                .background(glassPillBg)
                 .then(
-                    if (focused) Modifier.border(1.5.dp, amber.copy(alpha = 0.85f), round)
-                    else Modifier.border(0.75.dp, glassBorder, round)
+                    if (focused) Modifier.border(2.dp, amber, round)
+                    else Modifier.border(1.dp, glassBorder, round)
                 )
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             contentAlignment = Alignment.CenterStart,
@@ -519,7 +541,7 @@ fun MicroBadge(
         modifier = modifier,
         shape = RoundedCornerShape(6.dp),
         color = bg,
-        border = if (live) null else BorderStroke(0.5.dp, if (accent) amber.copy(alpha = 0.35f) else glassBorder),
+        border = if (live) null else BorderStroke(0.75.dp, if (accent) amber.copy(alpha = 0.45f) else glassBorder),
     ) {
         Row(
             Modifier.padding(horizontal = 7.dp, vertical = 2.dp),

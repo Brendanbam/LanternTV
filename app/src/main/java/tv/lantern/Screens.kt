@@ -40,7 +40,8 @@ fun T(
         mod,
         color = c,
         fontSize = size.sp,
-        lineHeight = (size * 1.26).sp,
+        lineHeight = (size * 1.28).sp,
+        letterSpacing = if (size >= 24) (-0.3).sp else if (size <= 13) 0.15.sp else 0.sp,
         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         maxLines = lines,
         overflow = TextOverflow.Ellipsis,
@@ -49,14 +50,20 @@ fun T(
 
 @Composable
 fun B(s: String, on: Boolean = false, mod: Modifier = Modifier, action: () -> Unit) {
+    val compact = LocalConfiguration.current.screenWidthDp < 600
     Box(
-        mod.defaultMinSize(48.dp, 48.dp)
-            .cinemaFocusable(shape = round, selected = on, showIdleBorder = !on, onClick = action)
-            .background(if (on) amber else Color(0x1CFFFFFF), round)
-            .padding(horizontal = if (LocalConfiguration.current.screenWidthDp < 600) 13.dp else 20.dp, vertical = 10.dp),
+        mod.defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
+            .cinemaFocusable(
+                shape = round,
+                selected = on,
+                showIdleBorder = !on,
+                backgroundColor = if (on) amber else glassPillBg,
+                onClick = action,
+            )
+            .padding(horizontal = if (compact) 16.dp else 22.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
-        T(s, 15, true, if (on) obsidian else cream, lines = 1)
+        T(s, if (compact) 15 else 16, true, if (on) obsidian else cream, lines = 1)
     }
 }
 
@@ -72,8 +79,22 @@ fun H(mod: Modifier = Modifier, body: @Composable RowScope.() -> Unit) {
 
 @Composable
 fun Bar(value: Float) {
-    Box(Modifier.fillMaxWidth().height(6.dp).clip(pill).background(glassLight)) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(value.coerceIn(0f, 1f)).clip(pill).background(amber))
+    val progress = value.coerceIn(0f, 1f)
+    Box(
+        Modifier.fillMaxWidth()
+            .height(7.dp)
+            .clip(pill)
+            .background(Color(0xD90A0E17))
+            .border(0.75.dp, glassBorder, pill)
+    ) {
+        if (progress > 0f) {
+            Box(
+                Modifier.fillMaxHeight()
+                    .fillMaxWidth(progress)
+                    .clip(pill)
+                    .background(Brush.horizontalGradient(listOf(amber, amberHighlight)))
+            )
+        }
     }
 }
 
@@ -93,17 +114,55 @@ private val destinations =
 @Composable
 private fun Main.BottomNavigation() {
     val visibleTabs = destinations.filter { it.page != LIST_PAGE && it.page != 3 }
-    HorizontalDivider(color = glassBorder)
-    NavigationBar(containerColor = surfaceElevated, windowInsets = WindowInsets(0.dp)) {
-        visibleTabs.forEach { tab ->
-            val active = tab.page == page
-            NavigationBarItem(
-                selected = active,
-                onClick = { go(tab.page) },
-                icon = { CinemaIcon(tab.icon, tint = if (active) obsidian else textSecondary, size = 20.dp) },
-                label = { T(tab.label, 12, active, if (active) cream else textSecondary, lines = 2) },
-                colors = NavigationBarItemDefaults.colors(indicatorColor = activePillBg),
-            )
+    Column(Modifier.fillMaxWidth().background(surfaceElevated)) {
+        HorizontalDivider(thickness = 1.dp, color = glassBorder)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            visibleTabs.forEach { tab ->
+                val active = tab.page == page
+                Column(
+                    Modifier.weight(1f)
+                        .heightIn(min = 56.dp)
+                        .semantics { selected = active }
+                        .cinemaFocusable(
+                            shape = roundLg,
+                            selected = active,
+                            backgroundColor = if (active) Color(0x1CF5A623) else Color.Transparent,
+                            onClick = { go(tab.page) },
+                        )
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                ) {
+                    Box(
+                        Modifier.clip(pill)
+                            .then(
+                                if (active) {
+                                    Modifier.background(amber.copy(alpha = 0.20f), pill)
+                                        .border(0.75.dp, amber.copy(alpha = 0.55f), pill)
+                                } else Modifier
+                            )
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CinemaIcon(
+                            tab.icon,
+                            tint = if (active) amberHighlight else textSecondary,
+                            size = 20.dp,
+                        )
+                    }
+                    T(
+                        tab.label,
+                        12,
+                        active,
+                        if (active) cream else textSecondary,
+                        lines = 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -114,7 +173,7 @@ private fun Main.TopNavigationBar(
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Left: Luminous Lantern Emblem + Brand Wordmark
@@ -122,7 +181,7 @@ private fun Main.TopNavigationBar(
             Modifier.cinemaFocusable(
                 shape = pill,
                 onClick = { go(HOME_PAGE) },
-            ).padding(horizontal = 6.dp, vertical = 4.dp),
+            ).padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -137,27 +196,56 @@ private fun Main.TopNavigationBar(
                     it.index == index && it.offset >= 0 && it.offset + it.size <= navState.layoutInfo.viewportEndOffset
                 }) navState.scrollToItem(index)
         }
-        androidx.compose.foundation.lazy.LazyRow(
-            Modifier.weight(1f).padding(horizontal = 12.dp),
-            state = navState, horizontalArrangement = Arrangement.Center,
-        ) {
-            items(tabs, key = { it.page }) { tab ->
-                val active = page == tab.page
-                Box(Modifier.heightIn(min = 48.dp)
-                    .semantics { selected = active }
-                    .cinemaFocusable(shape = round, onClick = { go(tab.page) })
-                    .padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
-                    T(tab.label, 16, active, if (active) cream else cream.copy(alpha = 0.84f),
-                        Modifier.padding(vertical = 10.dp), lines = 1)
-                    if (active) Box(Modifier.align(Alignment.BottomCenter).width(42.dp)
-                        .height(3.dp).background(amber, pill))
+        // Center: Frosted obsidian-glass navigation pill
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.lazy.LazyRow(
+                Modifier.clip(pill)
+                    .background(glassSurface, pill)
+                    .border(1.dp, glassBorder, pill)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                state = navState,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items(tabs, key = { it.page }) { tab ->
+                    val active = page == tab.page
+                    Box(
+                        Modifier.heightIn(min = 44.dp)
+                            .semantics { selected = active }
+                            .cinemaFocusable(
+                                shape = pill,
+                                selected = active,
+                                backgroundColor = if (active) Color(0x24F5A623) else Color.Transparent,
+                                onClick = { go(tab.page) },
+                            )
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        T(
+                            tab.label,
+                            15,
+                            active,
+                            if (active) cream else textSecondary,
+                            Modifier.padding(vertical = 10.dp),
+                            lines = 1,
+                        )
+                        if (active) {
+                            Box(
+                                Modifier.align(Alignment.BottomCenter)
+                                    .width(34.dp)
+                                    .height(3.dp)
+                                    .clip(pill)
+                                    .background(Brush.horizontalGradient(listOf(amber, amberHighlight)))
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Right: Circular Search, Cast, Settings buttons
+        // Right: Frosted circular utility buttons (Search, Cast, Settings)
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -165,7 +253,7 @@ private fun Main.TopNavigationBar(
                     .cinemaFocusable(
                         shape = CircleShape,
                         showIdleBorder = true,
-                        backgroundColor = glassPillBg,
+                        backgroundColor = glassSurface,
                         onClick = onSearch,
                     ),
                 contentAlignment = Alignment.Center,
@@ -178,7 +266,7 @@ private fun Main.TopNavigationBar(
                         shape = CircleShape,
                         selected = p.destination.isNotEmpty(),
                         showIdleBorder = true,
-                        backgroundColor = if (p.destination.isNotEmpty()) amber else glassPillBg,
+                        backgroundColor = if (p.destination.isNotEmpty()) amber else glassSurface,
                         onClick = { openTv() },
                     ),
                 contentAlignment = Alignment.Center,
@@ -191,7 +279,7 @@ private fun Main.TopNavigationBar(
                         shape = CircleShape,
                         selected = page == 3,
                         showIdleBorder = true,
-                        backgroundColor = if (page == 3) activePillBg else glassPillBg,
+                        backgroundColor = if (page == 3) amber else glassSurface,
                         onClick = { go(3) },
                     ),
                 contentAlignment = Alignment.Center,
