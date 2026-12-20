@@ -1,7 +1,9 @@
 package tv.lantern
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,17 +14,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.*
 
@@ -202,7 +216,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
         if (savedOnly) {
@@ -284,62 +298,53 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
 
         // 1. Full-Bleed Edge-to-Edge Hero Spotlight
         item {
+            val stageAllowed = wide || LocalConfiguration.current.screenWidthDp >= 600
+            val heroCanvas = Color(0xFF05070B)
+            val heroMinHeight = if (wide) 354.dp else 316.dp
+            val heroTopPad = overlayTopInset + if (wide) 8.dp else 4.dp
             if (spot != null) {
                 val chScrub = scrubbedChannel(spot.channel)
                 val (_, nextProg) = schedule(spot.channel)
+                val spotProgress =
+                    ((clock - spot.program.start).toFloat() /
+                            (spot.program.stop - spot.program.start).coerceAtLeast(1L))
+                        .coerceIn(0f, 1f)
                 LaunchedEffect(spot.channel.id) { heroAccent = amber }
                 Box(
                     Modifier.fillMaxWidth()
-                        .heightIn(min = if (wide) 344.dp else 310.dp)
-                        .background(surfaceElevated)
+                        .heightIn(min = heroMinHeight)
+                        .background(heroCanvas)
                 ) {
                     BroadcastArt(spot, Modifier.matchParentSize())
-                    Box(
-                        Modifier.matchParentSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    0.0f to obsidian.copy(alpha = 0.86f),
-                                    0.32f to obsidian.copy(alpha = 0.48f),
-                                    0.58f to Color.Transparent,
-                                    1.0f to Color.Transparent,
-                                )
-                            )
-                    )
-                    Box(
-                        Modifier.matchParentSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to obsidian.copy(alpha = 0.30f),
-                                    0.20f to Color.Transparent,
-                                    0.65f to Color.Transparent,
-                                    0.88f to obsidian.copy(alpha = 0.72f),
-                                    1.0f to obsidian,
-                                )
-                            )
-                    )
+                    HeroBackdropScrim(portrait = false, wide = wide)
                     Column(
                         Modifier.align(Alignment.BottomStart)
                             .fillMaxWidth(if (wide) 0.68f else 1f)
-                            .padding(start = hPad, end = hPad, top = overlayTopInset, bottom = 26.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(start = hPad, end = hPad, top = heroTopPad, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            MicroBadge("LIVE", live = true)
-                            T(chScrub.title, 15, true, cream.copy(alpha = 0.85f), lines = 1)
+                            LiveStatusPill()
+                            T(chScrub.title, 15, true, cream.copy(alpha = 0.90f), lines = 1)
                             chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
                         }
-                        T(spot.program.label, if (wide) 42 else 28, true, cream, lines = 2)
+                        HeroHeadline(spot.program.label, wide = wide)
                         if (nextProg != "—") {
-                            T("Up next · $nextProg", 15, false, textSecondary, lines = 1)
+                            T("Up next · $nextProg", 15, false, cream.copy(alpha = 0.78f), lines = 1)
+                        }
+                        Box(Modifier.width(260.dp)) {
+                            GlowingProgressBar(spotProgress, height = 5.dp)
                         }
                         H {
-                            B("▶  Watch Live", true) { tune(spot.channel) }
+                            HeroPrimaryButton("▶  Watch Live") { tune(spot.channel) }
                             if (continuing.isNotEmpty()) {
                                 val contScrub = scrubbed(continuing.first())
-                                B("▶  Resume ${contScrub.title}") { watch(continuing.first()) }
+                                HeroGlassButton("▶  Resume ${contScrub.title}") {
+                                    watch(continuing.first())
+                                }
                             }
                         }
                     }
@@ -355,13 +360,16 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     val ratingStr = formatRating(slideItem.rating)
                     val heroBmp = artworkBitmap(slideItem, 1280)
                     val portraitHero = isPortraitBitmap(heroBmp)
+                    val showStage = portraitHero && stageAllowed
+                    val resumeRatio = if (resume) p.ratio(slideItem) else 0f
+                    val savedInList = libraryState.saved(slideItem, account)
                     LaunchedEffect(heroBmp) {
                         heroAccent = extractDominantAccent(heroBmp)
                     }
                     Box(
                         Modifier.fillMaxWidth()
-                            .heightIn(min = if (wide) 344.dp else 310.dp)
-                            .background(surfaceElevated)
+                            .heightIn(min = heroMinHeight)
+                            .background(heroCanvas)
                     ) {
                         if (heroBmp != null) {
                             val img = remember(heroBmp) { heroBmp.asImageBitmap() }
@@ -370,62 +378,52 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                 null,
                                 Modifier.matchParentSize(),
                                 contentScale = ContentScale.Crop,
-                                alpha = if (portraitHero) 0.24f else 1f,
+                                alpha = if (portraitHero) 0.28f else 1f,
                             )
                         } else if (slideItem.local || slideItem.live) {
                             Art(slideItem, Modifier.matchParentSize(), Alignment.Center)
                         }
-                        Box(
-                            Modifier.matchParentSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        0.0f to obsidian.copy(alpha = if (portraitHero) 0.90f else 0.86f),
-                                        0.32f to obsidian.copy(alpha = if (portraitHero) 0.65f else 0.48f),
-                                        0.58f to if (portraitHero || !wide) obsidian.copy(alpha = 0.55f) else Color.Transparent,
-                                        1.0f to if (portraitHero || !wide) obsidian.copy(alpha = 0.48f) else Color.Transparent,
-                                    )
-                                )
-                        )
-                        Box(
-                            Modifier.matchParentSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.0f to obsidian.copy(alpha = 0.35f),
-                                        0.20f to Color.Transparent,
-                                        0.65f to Color.Transparent,
-                                        0.88f to obsidian.copy(alpha = 0.72f),
-                                        1.0f to obsidian,
-                                    )
-                                )
-                        )
+                        HeroBackdropScrim(portrait = portraitHero, wide = wide)
                         Row(
                             Modifier.align(Alignment.BottomStart)
                                 .fillMaxWidth()
-                                .padding(start = hPad, end = hPad, top = overlayTopInset, bottom = 26.dp),
-                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                                .padding(start = hPad, end = hPad, top = heroTopPad, bottom = 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(28.dp),
                             verticalAlignment = Alignment.Bottom,
                         ) {
                             Column(
-                                Modifier.weight(1f).widthIn(max = 620.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                Modifier.weight(1f).widthIn(max = 640.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    T(
-                                        if (resume) "CONTINUE WATCHING"
-                                        else if (slideItem.show.isBlank()) "FEATURED MOVIE" else "FEATURED SERIES",
-                                        12,
-                                        true,
-                                        amberHighlight,
-                                        lines = 1,
-                                    )
-                                    clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
-                                        MicroBadge(it, accent = true)
+                                    Box(
+                                        Modifier.clip(pill)
+                                            .background(Color(0xA6080E18))
+                                            .background(amber.copy(alpha = 0.16f))
+                                            .border(0.75.dp, amber.copy(alpha = 0.45f), pill)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text =
+                                                if (resume) "CONTINUE WATCHING"
+                                                else if (slideItem.show.isBlank()) "FEATURED MOVIE"
+                                                else "FEATURED SERIES",
+                                            color = amberHighlight,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.9.sp,
+                                            maxLines = 1,
+                                        )
                                     }
+                                    clean.badges
+                                        .filter { it == "4K" || it == "UHD" || it == "HDR" }
+                                        .take(2)
+                                        .forEach { MicroBadge(it, accent = true) }
                                 }
-                                T(clean.title, if (wide) 48 else 30, true, cream, lines = 2)
+                                HeroHeadline(clean.title, wide = wide)
                                 val metaParts =
                                     listOfNotNull(
                                         clean.subtitle.takeIf { it.isNotBlank() },
@@ -434,61 +432,100 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                         ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
                                     ).joinToString(" · ")
                                 if (metaParts.isNotBlank()) {
-                                    T(metaParts, 15, false, textSecondary, lines = 1)
+                                    T(metaParts, 15, false, cream.copy(alpha = 0.78f), lines = 1)
                                 }
                                 if (resume && slideItem.show.isNotBlank()) {
-                                    T(slideItem.label, 15, false, textSecondary, lines = 2)
+                                    T(slideItem.label, 15, false, cream.copy(alpha = 0.84f), lines = 2)
                                 } else if (slideItem.description.isNotBlank()) {
-                                    T(slideItem.description, 15, false, textSecondary, lines = 2)
+                                    T(
+                                        slideItem.description,
+                                        15,
+                                        false,
+                                        cream.copy(alpha = 0.82f),
+                                        lines = 2,
+                                    )
                                 }
-                                if (resume && p.ratio(slideItem) > 0f) {
-                                    Box(Modifier.width(260.dp).padding(vertical = 2.dp)) { Bar(p.ratio(slideItem)) }
-                                }
-                                H {
-                            val playable = slideItem.url.isNotBlank() && slideItem.show.isBlank()
-                            B(when { resume -> "▶  Resume"; playable -> "▶  Watch Now"; else -> "View Details" }, true) {
-                                if (resume || playable) watch(slideItem) else openLibraryItem(slideItem)
-                            }
-                            if (resume || playable) B("Details") { openLibraryItem(slideItem) }
-                                    SaveToList(slideItem)
-                                }
-                            if (heroSlides.size > 1) {
+                                if (resumeRatio > 0f) {
                                     Row(
-                                        Modifier.padding(top = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.padding(top = 2.dp),
                                     ) {
-                                        heroSlides.forEachIndexed { idx, _ ->
-                                            val active = idx == heroSlideIdx
-                                            Box(
-                                                Modifier.size(28.dp)
-                                                    .cinemaFocusable(
-                                                        shape = CircleShape,
-                                                        selected = active,
-                                                        onClick = { heroSlideIdx = idx },
-                                                    ),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Box(
-                                                    Modifier.size(if (active) 18.dp else 8.dp, 8.dp)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            if (active) amber
-                                                            else Color.White.copy(alpha = 0.28f)
-                                                        )
-                                                )
-                                            }
+                                        Box(Modifier.width(if (wide) 260.dp else 180.dp)) {
+                                            GlowingProgressBar(resumeRatio, height = 5.dp)
                                         }
+                                        val durationMs = p.prefs.getLong("d" + slideItem.id, 0L)
+                                        val leftMs = durationMs - p.progress(slideItem)
+                                        val statusLabel =
+                                            if (leftMs > 0L) "${(leftMs + 59999L) / 60000L}m left"
+                                            else "${(resumeRatio * 100f).toInt().coerceIn(1, 99)}% watched"
+                                        T(statusLabel, 13, true, amberHighlight, lines = 1)
                                     }
                                 }
+                                Spacer(Modifier.height(2.dp))
+                                H {
+                                    val playable = slideItem.url.isNotBlank() && slideItem.show.isBlank()
+                                    HeroPrimaryButton(
+                                        when {
+                                            resume -> "▶  Resume"
+                                            playable -> "▶  Watch Now"
+                                            else -> "View Details"
+                                        }
+                                    ) {
+                                        if (resume || playable) watch(slideItem)
+                                        else openLibraryItem(slideItem)
+                                    }
+                                    if (resume || playable) {
+                                        HeroGlassButton("Details") { openLibraryItem(slideItem) }
+                                    }
+                                    HeroGlassButton(
+                                        label = if (savedInList) "✓  In My List" else "+  My List",
+                                        active = savedInList,
+                                    ) {
+                                        libraryState.toggle(slideItem, account)
+                                        p.notice =
+                                            if (savedInList) "Removed from My List"
+                                            else "Added to My List"
+                                    }
+                                }
+                                if (heroSlides.size > 1) {
+                                    HeroCarouselDots(
+                                        count = heroSlides.size,
+                                        activeIndex = heroSlideIdx,
+                                        onSelect = { heroSlideIdx = it },
+                                    )
+                                }
                             }
-                            if (wide && portraitHero) {
+                            if (showStage) {
+                                val stageHeight = if (wide) 272.dp else 208.dp
                                 Box(
-                                    Modifier.height(256.dp)
+                                    Modifier.height(stageHeight)
                                         .aspectRatio(2f / 3f)
-                                        .cinemaFocusable(shape = roundLg, onClick = { openLibraryItem(slideItem) })
+                                        .shadow(
+                                            elevation = 24.dp,
+                                            shape = roundLg,
+                                            ambientColor = Color.Black,
+                                            spotColor = Color.Black,
+                                        )
+                                        .cinemaFocusable(
+                                            shape = roundLg,
+                                            showIdleBorder = true,
+                                            backgroundColor = Color(0xFF0C111C),
+                                            onClick = { openLibraryItem(slideItem) },
+                                        ),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    LibraryArtwork(slideItem, 2f / 3f, clean.title)
+                                    if (heroBmp != null) {
+                                        val posterImg = remember(heroBmp) { heroBmp.asImageBitmap() }
+                                        androidx.compose.foundation.Image(
+                                            posterImg,
+                                            clean.title,
+                                            Modifier.matchParentSize(),
+                                            contentScale = ContentScale.Fit,
+                                        )
+                                    } else {
+                                        LibraryArtwork(slideItem, 2f / 3f, clean.title)
+                                    }
                                 }
                             }
                         }
@@ -502,7 +539,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         T("What would you like to watch?", 24, true)
                         T("Browse your live channels, movies, and shows.", 16, false, textSecondary)
-                        B("Browse Live TV", true) { go(0) }
+                        HeroPrimaryButton("Browse Live TV") { go(0) }
                     }
                 }
             }
@@ -510,25 +547,118 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
 
         if (continuing.isNotEmpty()) item {
             Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                T("Continue Watching", 23, true)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    T("Continue Watching", 23, true, cream)
+                    T(
+                        "${continuing.size} ${if (continuing.size == 1) "title" else "titles"}",
+                        13,
+                        false,
+                        textSecondary,
+                        lines = 1,
+                    )
+                }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val tile = if (wide) (maxWidth - 36.dp) / 4 else 232.dp
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val tile = if (wide) (maxWidth - 42.dp) / 4 else 252.dp
+                    val cleanOn = p.flag("cleanTitles", true)
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
                         itemsIndexed(continuing, key = { i, m -> "resume-$i-${m.id}" }) { _, m ->
-                            Box(Modifier.width(tile).aspectRatio(16f / 9f)
-                                .cinemaFocusable(shape = round, onClick = { watch(m) })) {
-                                LibraryArtwork(m, 16f / 9f, scrubbed(m).title)
-                                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF505080F))))
-                                    .padding(start = 12.dp, end = 12.dp, top = 24.dp, bottom = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        T(if (m.show.isBlank()) m.displayTitle else "${m.displayShow} · S${m.season} E${m.episode}",
-                                            16, true, cream, Modifier.weight(1f), lines = 1)
-                                        val left = p.prefs.getLong("d" + m.id, 0L) - p.progress(m)
-                                        if (left > 0) T("${(left + 59999) / 60000}m left", 12, false, cream)
+                            val clean = remember(m.id, cleanOn) { scrubbed(m) }
+                            val ratio = p.ratio(m)
+                            val durationMs = p.prefs.getLong("d" + m.id, 0L)
+                            val leftMs = durationMs - p.progress(m)
+                            val timeBadge =
+                                when {
+                                    leftMs > 0L -> "${(leftMs + 59999L) / 60000L}m left"
+                                    ratio > 0f -> "${(ratio * 100f).toInt().coerceIn(1, 99)}%"
+                                    else -> "Resume"
+                                }
+                            val titleText =
+                                if (m.show.isBlank()) clean.title else m.displayShow
+                            val subtitleText =
+                                if (m.show.isNotBlank()) {
+                                    "S${m.season} · E${m.episode} — ${clean.title}"
+                                } else {
+                                    listOfNotNull(
+                                        clean.subtitle.ifBlank { m.genre }.takeIf { it.isNotBlank() },
+                                        if (leftMs > 0L) "${(leftMs + 59999L) / 60000L}m left"
+                                        else "${(ratio * 100f).toInt().coerceIn(1, 99)}% watched",
+                                    ).joinToString(" · ")
+                                }
+                            Box(
+                                Modifier.width(tile)
+                                    .aspectRatio(16f / 9f)
+                                    .cinemaFocusable(
+                                        shape = round,
+                                        showIdleBorder = true,
+                                        backgroundColor = surfaceElevated,
+                                        onClick = { watch(m) },
+                                    )
+                            ) {
+                                LibraryArtwork(m, 16f / 9f, clean.title)
+                                Box(
+                                    Modifier.matchParentSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0.0f to obsidian.copy(alpha = 0.22f),
+                                                0.35f to Color.Transparent,
+                                                0.60f to obsidian.copy(alpha = 0.72f),
+                                                0.84f to Color(0xEB060A12),
+                                                1.0f to Color(0xFA05070B),
+                                            )
+                                        )
+                                )
+                                Box(
+                                    Modifier.align(Alignment.TopStart)
+                                        .padding(10.dp)
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xB80B101B))
+                                        .border(0.75.dp, glassBorder, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Canvas(Modifier.size(11.dp)) {
+                                        val tri = Path().apply {
+                                            moveTo(size.width * 0.22f, size.height * 0.12f)
+                                            lineTo(size.width * 0.88f, size.height * 0.50f)
+                                            lineTo(size.width * 0.22f, size.height * 0.88f)
+                                            close()
+                                        }
+                                        drawPath(tri, amberHighlight)
                                     }
-                                    Bar(p.ratio(m))
+                                }
+                                Box(
+                                    Modifier.align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                        .clip(pill)
+                                        .background(Color(0xBA0B101B))
+                                        .border(0.75.dp, glassBorder, pill)
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = timeBadge,
+                                        color = cream,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Column(
+                                    Modifier.align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    T(titleText, 16, true, cream, lines = 1)
+                                    T(subtitleText, 13, false, cream.copy(alpha = 0.78f), lines = 1)
+                                    Spacer(Modifier.height(1.dp))
+                                    GlowingProgressBar(ratio, height = 5.dp)
                                 }
                             }
                         }
@@ -538,20 +668,119 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         }
         val picks = favorites.ifEmpty { recent.ifEmpty { channels.take(8) } }
         if (picks.isNotEmpty()) item {
+            val shelfTitle =
+                when {
+                    favorites.isNotEmpty() -> "Favorite Channels"
+                    recent.isNotEmpty() -> "Recent Channels"
+                    else -> "Live Right Now"
+                }
             Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                T(when { favorites.isNotEmpty() -> "Favorite Channels"; recent.isNotEmpty() -> "Recent Channels"; else -> "Live Channels" }, 23, true)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        LivePulseDot(8.dp, liveRed)
+                        T(shelfTitle, 23, true, cream)
+                    }
+                    Chip("See All ›") { go(0) }
+                }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val tile = if (wide) (maxWidth - 60.dp) / 6 else 156.dp
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val tile = if (wide) ((maxWidth - 46.dp) / 4).coerceAtLeast(248.dp) else 252.dp
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
                         itemsIndexed(picks, key = { i, ch -> "network-$i-${ch.id}" }) { _, ch ->
-                            GlassCard(Modifier.width(tile), shape = round, onClick = { tune(ch) }) {
-                                Row(Modifier.fillMaxWidth().heightIn(min = 84.dp).padding(10.dp),
-                                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                    if (!ch.artworkUrl.isNullOrBlank()) {
-                                        Logo(ch.artworkUrl, 40)
-                                        Spacer(Modifier.width(8.dp))
+                            val chScrub = scrubbedChannel(ch)
+                            val activeProgram =
+                                now.firstOrNull { it.channel.id == ch.id }?.program
+                                    ?: if (!ch.local)
+                                        programs[ch.channel]?.firstOrNull {
+                                            clock >= it.start && clock < it.stop
+                                        }
+                                    else null
+                            val scheduleInfo = schedule(ch)
+                            val currentShow =
+                                activeProgram?.label
+                                    ?: scheduleInfo.first.let {
+                                        if (it == "No guide") "Live broadcast" else it
                                     }
-                                    T(scrubbedChannel(ch).title, 16, true, lines = 2)
+                            val epgProgress =
+                                activeProgram?.let { prog ->
+                                    ((clock - prog.start).toFloat() /
+                                            (prog.stop - prog.start).coerceAtLeast(1L))
+                                        .coerceIn(0f, 1f)
+                                }
+                            val remainingLabel =
+                                activeProgram?.let { prog ->
+                                    val left = prog.stop - clock
+                                    if (left > 0L) "${(left + 59999L) / 60000L}m left" else null
+                                } ?: scheduleInfo.second.takeIf { it != "—" }?.let { "Next · $it" }
+
+                            GlassCard(
+                                modifier = Modifier.width(tile),
+                                shape = roundLg,
+                                backgroundColor = Color(0xD90E1420),
+                                hairline = true,
+                                onClick = { tune(ch) },
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color(0x12FFFFFF), Color.Transparent)
+                                            )
+                                        )
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(11.dp),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        ChannelLogoBadge(ch = ch, cleanTitle = chScrub.title)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            chScrub.badges.firstOrNull()?.let {
+                                                MicroBadge(it, accent = true)
+                                            }
+                                            LiveStatusPill()
+                                        }
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        T(chScrub.title, 18, true, cream, lines = 1)
+                                        T(
+                                            currentShow,
+                                            14,
+                                            false,
+                                            cream.copy(alpha = 0.80f),
+                                            lines = 1,
+                                        )
+                                    }
+                                    if (epgProgress != null) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            GlowingProgressBar(epgProgress, height = 4.dp)
+                                            if (remainingLabel != null) {
+                                                T(remainingLabel, 12, false, textSecondary, lines = 1)
+                                            }
+                                        }
+                                    } else {
+                                        T(
+                                            remainingLabel ?: "On air now",
+                                            12,
+                                            false,
+                                            textSecondary,
+                                            lines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -828,4 +1057,247 @@ private fun Main.HomeShelf(
             }
         }
     }
+}
+
+@Composable
+private fun HeroBackdropScrim(portrait: Boolean, wide: Boolean) {
+    Box(
+        Modifier.fillMaxSize()
+            .background(
+                Brush.horizontalGradient(
+                    0.0f to Color(0xF505070B),
+                    0.28f to obsidian.copy(alpha = if (portrait) 0.90f else 0.84f),
+                    0.52f to obsidian.copy(alpha = if (portrait || !wide) 0.58f else 0.42f),
+                    0.74f to if (portrait || !wide) obsidian.copy(alpha = 0.34f) else Color.Transparent,
+                    1.0f to if (portrait || !wide) obsidian.copy(alpha = 0.48f) else Color.Transparent,
+                )
+            )
+    )
+    Box(
+        Modifier.fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to obsidian.copy(alpha = 0.72f),
+                    0.16f to obsidian.copy(alpha = 0.26f),
+                    0.34f to Color.Transparent,
+                    0.56f to obsidian.copy(alpha = 0.18f),
+                    0.80f to obsidian.copy(alpha = 0.78f),
+                    1.0f to obsidian,
+                )
+            )
+    )
+}
+
+@Composable
+private fun HeroHeadline(title: String, wide: Boolean) {
+    Text(
+        text = title,
+        color = cream,
+        fontSize = if (wide) 50.sp else 30.sp,
+        lineHeight = if (wide) 54.sp else 34.sp,
+        fontWeight = FontWeight.ExtraBold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        style =
+            TextStyle(
+                letterSpacing = (-0.6).sp,
+                shadow = Shadow(Color.Black.copy(alpha = 0.70f), Offset(0f, 3f), 14f),
+            ),
+    )
+}
+
+@Composable
+private fun HeroPrimaryButton(label: String, onClick: () -> Unit) {
+    val compact = LocalConfiguration.current.screenWidthDp < 600
+    Box(
+        Modifier.defaultMinSize(minHeight = 48.dp)
+            .shadow(
+                elevation = 10.dp,
+                shape = round,
+                ambientColor = amber.copy(alpha = 0.35f),
+                spotColor = amber.copy(alpha = 0.35f),
+            )
+            .cinemaFocusable(
+                shape = round,
+                backgroundColor = Color(0xFFF5A623),
+                onClick = onClick,
+            )
+            .background(
+                Brush.verticalGradient(
+                    listOf(amberHighlight.copy(alpha = 0.36f), Color.Transparent)
+                ),
+                round,
+            )
+            .padding(horizontal = if (compact) 16.dp else 24.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        T(label, 15, true, obsidian, lines = 1)
+    }
+}
+
+@Composable
+private fun HeroGlassButton(label: String, active: Boolean = false, onClick: () -> Unit) {
+    val compact = LocalConfiguration.current.screenWidthDp < 600
+    Box(
+        Modifier.defaultMinSize(minHeight = 48.dp)
+            .cinemaFocusable(
+                shape = round,
+                selected = active,
+                showIdleBorder = true,
+                backgroundColor = if (active) Color(0xCC162133) else Color(0xB80E1420),
+                onClick = onClick,
+            )
+            .padding(horizontal = if (compact) 14.dp else 20.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        T(label, 15, true, if (active) amberHighlight else cream, lines = 1)
+    }
+}
+
+@Composable
+private fun HeroCarouselDots(count: Int, activeIndex: Int, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier.padding(top = 4.dp)
+            .clip(pill)
+            .background(Color(0x88090D16))
+            .border(0.75.dp, glassBorder, pill)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        repeat(count) { idx ->
+            val active = idx == activeIndex
+            val dotWidth by
+                animateDpAsState(
+                    targetValue = if (active) 22.dp else 6.dp,
+                    animationSpec = tween(durationMillis = 220),
+                    label = "HeroDotWidth",
+                )
+            Box(
+                Modifier.size(width = if (active) 30.dp else 18.dp, height = 22.dp)
+                    .cinemaFocusable(shape = CircleShape, onClick = { onSelect(idx) }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(width = dotWidth, height = 6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (active) amberHighlight else Color.White.copy(alpha = 0.34f)
+                        )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlowingProgressBar(value: Float, height: Dp = 5.dp, modifier: Modifier = Modifier) {
+    val frac = value.coerceIn(0f, 1f)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(height)
+            .drawBehind {
+                if (frac > 0f) {
+                    val glowPadY = 3.dp.toPx()
+                    val glowPadX = 2.dp.toPx()
+                    val barW = size.width * frac
+                    drawRoundRect(
+                        color = amber.copy(alpha = 0.34f),
+                        topLeft = Offset(-glowPadX, -glowPadY),
+                        size = Size((barW + glowPadX * 2f).coerceAtMost(size.width + glowPadX), size.height + glowPadY * 2f),
+                        cornerRadius = CornerRadius(999f, 999f),
+                    )
+                }
+            }
+            .clip(pill)
+            .background(Color.White.copy(alpha = 0.18f))
+    ) {
+        if (frac > 0f) {
+            Box(
+                Modifier.fillMaxHeight()
+                    .fillMaxWidth(frac)
+                    .clip(pill)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFFF5A623), amberHighlight)
+                        )
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveStatusPill() {
+    Row(
+        Modifier.clip(pill)
+            .background(Color(0x2EEF4444))
+            .border(0.75.dp, liveRed.copy(alpha = 0.50f), pill)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        LivePulseDot(6.dp, liveRed)
+        Text(
+            text = "LIVE",
+            color = Color(0xFFFFB4B4),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.6.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ChannelLogoBadge(ch: Item, cleanTitle: String) {
+    val badgeShape = RoundedCornerShape(12.dp)
+    if (!ch.artworkUrl.isNullOrBlank()) {
+        Box(
+            Modifier.size(44.dp)
+                .clip(badgeShape)
+                .background(Color(0xFF131B2B))
+                .border(0.75.dp, glassBorder, badgeShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Logo(ch.artworkUrl, 34)
+        }
+    } else {
+        val seed = kotlin.math.abs(ch.id.hashCode()) % 4
+        val palette =
+            when (seed) {
+                0 -> listOf(Color(0xFF92400E), Color(0xFF1E293B))
+                1 -> listOf(Color(0xFF075985), Color(0xFF0F172A))
+                2 -> listOf(Color(0xFF4C1D95), Color(0xFF1E1B4B))
+                else -> listOf(Color(0xFF065F46), Color(0xFF0F172A))
+            }
+        Box(
+            Modifier.size(44.dp)
+                .clip(badgeShape)
+                .background(Brush.linearGradient(palette))
+                .border(0.75.dp, Color.White.copy(alpha = 0.22f), badgeShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = channelMonogram(cleanTitle),
+                color = cream,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.5.sp,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private fun channelMonogram(title: String): String {
+    val words = title.trim().split(Regex("""\s+""")).filter { it.any(Char::isLetterOrDigit) }
+    return when {
+        words.size >= 2 ->
+            "${words[0].first { it.isLetterOrDigit() }}${words[1].first { it.isLetterOrDigit() }}"
+        words.size == 1 ->
+            words[0].filter { it.isLetterOrDigit() }.take(2).ifEmpty { "TV" }
+        else -> "TV"
+    }.uppercase()
 }
