@@ -1,7 +1,5 @@
 package tv.lantern
 
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import org.json.JSONArray
@@ -33,29 +31,13 @@ private fun matchName(value: String) = value.lowercase(Locale.ROOT).filter(Char:
 private fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
-private fun readArtworkJson(address: String): String {
-    val connection = URL(address).openConnection() as HttpURLConnection
-    connection.connectTimeout = 4500
-    connection.readTimeout = 6000
-    connection.setRequestProperty("User-Agent", "LanternTV-Android/1.0")
-    try {
-        if (connection.responseCode != 200) throw java.io.IOException("Artwork lookup failed")
-        return connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-            val buffer = CharArray(4096)
-            buildString {
-                while (true) {
-                    val count = reader.read(buffer)
-                    if (count < 0) break
-                    if (length + count > 256 * 1024)
-                        throw java.io.IOException("Artwork response too large")
-                    append(buffer, 0, count)
-                }
-            }
-        }
-    } finally {
-        connection.disconnect()
-    }
-}
+private fun readArtworkJson(address: String): String =
+    LanternHttp.fetchTextDeduped(
+        url = address,
+        ttlMs = 300_000L,
+        maxBytes = 256 * 1024,
+        userAgent = "LanternTV-Android/1.0",
+    )
 
 internal class ArtworkLookup(private val read: (String) -> String = ::readArtworkJson) {
     fun find(query: ArtworkQuery): ArtworkMatch? {
