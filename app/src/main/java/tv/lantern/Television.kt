@@ -39,6 +39,9 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
     var networkReceivers by mutableStateOf<List<NetworkReceiver>>(emptyList())
     var scanningNetwork by mutableStateOf(false)
     var activeNetworkReceiver: NetworkReceiver? = null
+    private var pendingPlayer: androidx.media3.exoplayer.ExoPlayer? = null
+    private var resumeLocal = false
+    @Volatile private var networkAttempt = 0L
     var networkScanJob: Job? = null
     var client: RemoteMediaClient? = null
     var pending = false
@@ -117,25 +120,43 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
         pending = true
         activeNetworkReceiver = receiver
         pb.destination = "Connecting to ${receiver.name}"
-        pb.handOff()
+        val attempt = ++networkAttempt
+        if (receiver.samsung && !m.live && pb.player != null) {
+            pendingPlayer = pb.player
+            resumeLocal = pb.player?.playWhenReady == true
+            pendingPlayer?.pause()
+        } else pb.handOff()
         pb.scope.launch {
+            var error: String? = null
             val ok =
                 withContext(Dispatchers.IO) {
                     when (receiver.protocol) {
-                        CastProtocol.DLNA -> DlnaController.castStream(receiver, m.url, m.label, mime)
+                        CastProtocol.DLNA -> if (receiver.samsung) {
+                            error = DlnaController.startSamsung(receiver, m.url, m.label, mime) {
+                                networkAttempt == attempt
+                            }
+                            error == null
+                        } else DlnaController.castStream(receiver, m.url, m.label, mime)
                         CastProtocol.ROKU -> RokuController.castStream(receiver, m.url, m.label, mime)
                     }
                 }
-            if (activeNetworkReceiver?.id != receiver.id || returning) return@launch
+            if (networkAttempt != attempt || activeNetworkReceiver?.id != receiver.id || returning) return@launch
             if (ok) {
                 pending = false
                 loaded = true
+                if (pendingPlayer != null) {
+                    pendingPlayer = null
+                    pb.handOff()
+                }
                 pb.destination = receiver.name
                 pb.save("tv", receiver.name)
                 pb.playing = true
             } else {
                 activeNetworkReceiver = null
-                fail()
+                if (error == null) fail() else {
+                    pb.notice = error.orEmpty()
+                    finish(false)
+                }
             }
         }
     }
@@ -153,6 +174,7 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
     }
 
     override fun onSessionStarted(s: CastSession, id: String) {
+        if (activeNetworkReceiver != null) return
         if (!pending || returning) {
             manager?.endCurrentSession(true)
             return
@@ -245,13 +267,14 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
     }
 
     fun fail() {
-        if (returning || pb.destination.isEmpty()) return
+        if (activeNetworkReceiver != null || returning || pb.destination.isEmpty()) return
         pb.notice = "TV connection failed. Returning to the tablet."
         back()
     }
 
     override fun back() {
         if (returning || pb.destination.isEmpty()) return
+        networkAttempt++
         returning = true
         pending = false
         timeout?.cancel()
@@ -295,17 +318,23 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
         networkScanJob?.cancel()
         pb.destination = ""
         manager?.endCurrentSession(true)
+        val held = pendingPlayer
+        pendingPlayer = null
+        if (held != null && held === pb.player && (!pb.foreground || held.playerError != null)) pb.release()
         pb.returnToTablet(!uncertain)
+        if (held != null && held === pb.player && resumeLocal && !uncertain && pb.foreground) held.play()
+        resumeLocal = false
     }
 
     fun close() {
+        networkAttempt++
         scan(false)
         manager?.removeSessionManagerListener(this, CastSession::class.java)
         if (pb.destination.isNotEmpty()) manager?.endCurrentSession(true)
     }
 
     override fun onSessionEnded(s: CastSession, reason: Int) {
-        if (pb.destination.isNotEmpty()) finish(loaded && reason != 0)
+        if (activeNetworkReceiver == null && pb.destination.isNotEmpty()) finish(loaded && reason != 0)
     }
 
     override fun onSessionStartFailed(s: CastSession, reason: Int) = fail()

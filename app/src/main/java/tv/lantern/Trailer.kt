@@ -103,6 +103,7 @@ internal fun TrailerDialog(item: Item, address: String, close: () -> Unit) {
     val title = item.displayShow.ifBlank { item.displayTitle }
     val original = remember(address) { trailerSource(address) }
     var attempt by remember { mutableIntStateOf(0) }
+    var alternate by remember { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -115,21 +116,22 @@ internal fun TrailerDialog(item: Item, address: String, close: () -> Unit) {
         Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding().padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 T(title, 18, true, cream, Modifier.weight(1f), lines = 1)
+                if (original?.media != null || item.artworkQuery()?.series == false) B("Fix picture") { alternate = !alternate; attempt++ }
                 B("Close", true) { close() }
             }
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 key(attempt) {
                     var source by remember { mutableStateOf(original) }
-                    var reason by remember { mutableStateOf<String?>(null) }
+                    var reason by remember { mutableStateOf<String?>(if (alternate && original?.videoId != null && !item.local && !item.live && item.artworkQuery()?.series == false) "No matching alternative preview. Tap Fix picture to return." else null) }
                     var searching by remember { mutableStateOf(false) }
                     val active = source
                     if (active == null || reason != null) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = gap) {
                             T(if (searching) "Looking for another preview…" else reason ?: "Unsupported trailer link.")
-                            B("Retry") { attempt++ }
+                            B("Retry") { alternate = false; attempt++ }
                         }
                     } else key(active) {
-                        TrailerPlayer(active) { reason = it }
+                        TrailerPlayer(active, alternate) { reason = it }
                     }
                     LaunchedEffect(reason) {
                         if (reason == null || source?.videoId == null || item.local || item.live) return@LaunchedEffect
@@ -156,7 +158,7 @@ internal fun TrailerDialog(item: Item, address: String, close: () -> Unit) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun TrailerPlayer(source: TrailerSource, fail: (String) -> Unit) {
+private fun TrailerPlayer(source: TrailerSource, alternate: Boolean, fail: (String) -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var tap by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -218,7 +220,7 @@ private fun TrailerPlayer(source: TrailerSource, fail: (String) -> Unit) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                val view = android.view.LayoutInflater.from(ctx).inflate(R.layout.trailer_player, null) as PlayerView
+                val view = if (alternate) PlayerView(ctx) else android.view.LayoutInflater.from(ctx).inflate(R.layout.trailer_player, null) as PlayerView
                 view.player = player
                 view
             },

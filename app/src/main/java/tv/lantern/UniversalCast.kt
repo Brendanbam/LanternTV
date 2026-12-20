@@ -89,7 +89,11 @@ fun parseDlnaDescription(locationUrl: String, xml: String): NetworkReceiver? {
         }
     }
     if (controlPath.isEmpty()) return null
-    val controlUrl = runCatching { URL(base, controlPath).toString() }.getOrNull() ?: return null
+    val serviceBase = runCatching { URL(root.firstText("URLBase")) }.getOrNull()
+        ?.takeIf { it.host.equals(base.host, true) && it.protocol == base.protocol } ?: base
+    val control = runCatching { URL(serviceBase, controlPath) }.getOrNull() ?: return null
+    if (!control.host.equals(base.host, true) || control.protocol !in setOf("http", "https")) return null
+    val controlUrl = control.toString()
     val udn = root.firstText("UDN").ifBlank { controlUrl }
     return NetworkReceiver(
         id = "dlna:$udn",
@@ -125,6 +129,8 @@ object UniversalCast {
     private val ssdpTargets =
         listOf(
             "urn:schemas-upnp-org:service:AVTransport:1",
+            "urn:schemas-upnp-org:device:MediaRenderer:1",
+            "urn:schemas-upnp-org:device:MediaRenderer:2",
             "roku:ecp",
         )
 
@@ -236,11 +242,66 @@ object UniversalCast {
     }
 }
 
+internal val NetworkReceiver.samsung: Boolean
+    get() = protocol == CastProtocol.DLNA &&
+        (manufacturer.contains("Samsung", true) || name.contains("Samsung", true))
+
+internal data class TvReply(val code: Int, val state: String = "", val fault: String = "") {
+    val ok get() = code in 200..299
+}
+
+internal fun samsungPlayback(title: String, url: String, mime: String,
+    wait: (Long) -> Unit, send: (String, String) -> TvReply): String? {
+    fun command(action: String, fields: String = ""): TvReply =
+        send(action, """<u:$action xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID>$fields</u:$action>""")
+    fun set(meta: String) = command("SetAVTransportURI",
+        "<CurrentURI>${xmlEscape(url)}</CurrentURI><CurrentURIMetaData>${xmlEscape(meta)}</CurrentURIMetaData>")
+    fun failure(step: String, result: TvReply): String {
+        val code = result.fault.ifBlank { result.code.toString() }
+        return when (code) {
+            "0" -> "Samsung TV did not respond. Check Wi-Fi and TV permissions."
+            "401", "403", "606" -> "Samsung TV denied control ($code). Check TV permissions."
+            "714", "716", "704" -> "Samsung TV could not open this video ($code). Try screen mirroring."
+            else -> "Samsung TV failed at $step ($code). Try screen mirroring."
+        }
+    }
+    var response = set(buildDidlLite(title, url, mime))
+    // Some renderers accept just the URI, without descriptive metadata.
+    if (response.code in listOf(400, 500) && response.fault != "606") response = set("")
+    if (!response.ok) return failure("opening video", response)
+    var accepted = false
+    var state = ""
+    repeat(5) { index ->
+        wait(if (index == 0) 300L else 650L)
+        val status = command("GetTransportInfo")
+        state = status.state
+        if (state == "PLAYING") return null
+        if (accepted && (!status.ok || state.isBlank())) return null
+        if (!status.ok && status.code == 0 && index > 0) return failure("checking playback", status)
+        if ((state != "TRANSITIONING" || index == 2) && !accepted) {
+            response = command("Play", "<Speed>1</Speed>")
+            accepted = response.ok
+            if (!accepted && response.fault != "701" && response.code != 500) return failure("play", response)
+        }
+    }
+    if (accepted && state == "TRANSITIONING") command("Stop")
+    return if (!accepted && !response.ok) failure("play", response)
+        else "Samsung TV did not start the video. Try screen mirroring."
+}
+
 object DlnaController {
-    private fun soapAction(controlUrl: String, action: String, bodyXml: String): Boolean {
+    internal fun startSamsung(receiver: NetworkReceiver, url: String, title: String, mime: String, active: () -> Boolean): String? =
+        samsungPlayback(title, url, mime, { Thread.sleep(it) }) { action, body ->
+            if (active()) request(receiver.controlUrl, action, body, true) else TvReply(0)
+        }
+
+    private fun soapAction(controlUrl: String, action: String, bodyXml: String): Boolean =
+        request(controlUrl, action, bodyXml, false).ok
+
+    private fun request(controlUrl: String, action: String, bodyXml: String, samsung: Boolean): TvReply {
         val envelope =
             """<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>$bodyXml</s:Body></s:Envelope>"""
-        val conn = runCatching { URL(controlUrl).openConnection() as HttpURLConnection }.getOrNull() ?: return false
+        val conn = runCatching { URL(controlUrl).openConnection() as HttpURLConnection }.getOrNull() ?: return TvReply(0)
         return try {
             conn.requestMethod = "POST"
             conn.doOutput = true
@@ -251,10 +312,26 @@ object DlnaController {
                 "SOAPAction",
                 "\"urn:schemas-upnp-org:service:AVTransport:1#$action\"",
             )
-            conn.outputStream.use { it.write(envelope.toByteArray(StandardCharsets.UTF_8)) }
-            conn.responseCode in 200..299
+            val bytes = envelope.toByteArray(StandardCharsets.UTF_8)
+            conn.instanceFollowRedirects = false
+            conn.setFixedLengthStreamingMode(bytes.size)
+            if (samsung) {
+                conn.connectTimeout = 2500
+                conn.readTimeout = 3500
+                conn.setRequestProperty("Connection", "close")
+            }
+            conn.outputStream.use { it.write(bytes) }
+            val code = conn.responseCode
+            if (!samsung || (code in 200..299 && action != "GetTransportInfo")) TvReply(code)
+            else {
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val xml = runCatching { stream?.bufferedReader()?.use { it.readText() } }.getOrNull()
+                val root = xml?.takeIf { it.isNotBlank() }?.let { parseXmlRoot(it) }
+                TvReply(code, root?.firstText("CurrentTransportState").orEmpty(),
+                    root?.firstText("errorCode")?.takeIf { it.matches(Regex("[0-9]{3}")) }.orEmpty())
+            }
         } catch (_: Exception) {
-            false
+            TvReply(0)
         } finally {
             conn.disconnect()
         }

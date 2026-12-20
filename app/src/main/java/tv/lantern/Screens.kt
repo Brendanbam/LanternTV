@@ -2128,14 +2128,14 @@ fun Main.Sheet() {
                         }
                     }
                     HorizontalDivider(color = glassBorder)
-                    T("Firestick Mirroring & Cast Apps", 19, true, amber)
+                    T("Screen mirroring & cast apps", 19, true, amber)
                     T(
-                        "Mirror your screen directly to any Firestick / Miracast TV, or send this stream to a third-party cast app.",
+                        "If direct playback fails, try Smart View from Samsung Quick Settings or use a compatible wireless display.",
                         14,
                         false,
                         textSecondary,
                     )
-                    B("Wireless Display / Firestick Mirroring", false, Modifier.fillMaxWidth()) {
+                    B("Wireless display / screen mirroring", false, Modifier.fillMaxWidth()) {
                         UniversalCast.openWirelessDisplaySettings(this@Sheet)
                     }
                     if (!local && !favorite) {
