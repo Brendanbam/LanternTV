@@ -117,17 +117,16 @@ private fun Main.TopNavigationBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left: Lantern Emblem + Wordmark (Apple TV+ Concept #1)
+        // Left: Luminous Lantern Emblem + Brand Wordmark
         Row(
             Modifier.cinemaFocusable(
                 shape = pill,
                 onClick = { go(HOME_PAGE) },
-            ).padding(horizontal = 8.dp, vertical = 4.dp),
+            ).padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) { LanternIcon() }
-            T("Lantern TV", 18, true, cream, lines = 1)
+            LanternBrandLockup(showWordmark = true)
         }
 
         val tabs = destinations.filter { it.page != 3 }
@@ -287,13 +286,10 @@ fun Main.Lantern() {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    LanternIcon()
-                                    if (LocalConfiguration.current.screenWidthDp >= 400 && fontScale <= 1.15f) T("Lantern TV", 18, true, lines = 1)
-                                }
+                                LanternBrandLockup(
+                                    compact = true,
+                                    showWordmark = LocalConfiguration.current.screenWidthDp >= 400 && fontScale <= 1.15f,
+                                )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -594,31 +590,134 @@ fun Main.Lantern() {
 }
 
 @Composable
-fun LanternIcon() {
-    Canvas(Modifier.size(42.dp)) {
-        val u = size.width / 42
-        drawCircle(
-            amber,
-            5 * u,
-            androidx.compose.ui.geometry.Offset(21 * u, 8 * u),
-            style = androidx.compose.ui.graphics.drawscope.Stroke(2 * u),
-        )
-        drawRoundRect(
-            amber,
-            androidx.compose.ui.geometry.Offset(10 * u, 10 * u),
-            androidx.compose.ui.geometry.Size(22 * u, 26 * u),
-            androidx.compose.ui.geometry.CornerRadius(4 * u),
-        )
-        drawRect(
-            navy,
-            androidx.compose.ui.geometry.Offset(13 * u, 14 * u),
-            androidx.compose.ui.geometry.Size(16 * u, 18 * u),
-        )
-        drawOval(
-            amber,
-            androidx.compose.ui.geometry.Offset(17 * u, 19 * u),
-            androidx.compose.ui.geometry.Size(8 * u, 12 * u),
-        )
+fun LanternBrandLockup(compact: Boolean = false, showWordmark: Boolean = true) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+    ) {
+        LanternIcon(if (compact) 34.dp else 38.dp)
+        if (showWordmark) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                T("Lantern", if (compact) 18 else 19, true, cream, lines = 1)
+                Box(
+                    Modifier.clip(RoundedCornerShape(6.dp))
+                        .background(amber.copy(alpha = 0.16f))
+                        .border(0.75.dp, amber.copy(alpha = 0.48f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    T("TV", 11, true, amberHighlight, lines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LanternIcon(size: Dp = 38.dp) {
+    val badgeShape = RoundedCornerShape(size * 0.28f)
+    Box(
+        Modifier.size(size)
+            .clip(badgeShape)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFF1A2236), Color(0xFF090D16)),
+                )
+            )
+            .border(0.75.dp, Color(0x55F5A623), badgeShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = this.size.width
+            val h = this.size.height
+            val u = w / 40f
+
+            // Subtle warm lantern aura behind the chamber
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x55F59E0B), Color(0x18F59E0B), Color.Transparent),
+                    center = androidx.compose.ui.geometry.Offset(20f * u, 21f * u),
+                    radius = 18f * u,
+                ),
+                radius = 18f * u,
+                center = androidx.compose.ui.geometry.Offset(20f * u, 21f * u),
+            )
+
+            // Curved golden handle/bail
+            drawArc(
+                color = Color(0xFFFCD34D),
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = androidx.compose.ui.geometry.Offset(15f * u, 5.5f * u),
+                size = androidx.compose.ui.geometry.Size(10f * u, 8f * u),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = 2.1f * u,
+                    cap = StrokeCap.Round,
+                ),
+            )
+
+            // Sleek tapered hood
+            val hood = Path().apply {
+                moveTo(10.5f * u, 13.5f * u)
+                lineTo(14.5f * u, 9.8f * u)
+                lineTo(25.5f * u, 9.8f * u)
+                lineTo(29.5f * u, 13.5f * u)
+                close()
+            }
+            drawPath(
+                hood,
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xFFFDE68A), Color(0xFFF59E0B), Color(0xFFB45309)),
+                    start = androidx.compose.ui.geometry.Offset(10f * u, 10f * u),
+                    end = androidx.compose.ui.geometry.Offset(30f * u, 14f * u),
+                ),
+            )
+
+            // Glowing molten-gold glass chamber
+            drawRoundRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFFFFBEB), Color(0xFFFCD34D), Color(0xFFD97706)),
+                    center = androidx.compose.ui.geometry.Offset(19f * u, 21f * u),
+                    radius = 13f * u,
+                ),
+                topLeft = androidx.compose.ui.geometry.Offset(11.2f * u, 14.5f * u),
+                size = androidx.compose.ui.geometry.Size(17.6f * u, 16.5f * u),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.2f * u, 3.2f * u),
+            )
+
+            // Subtle vertical glass sheen
+            drawRoundRect(
+                color = Color(0x45FFFFFF),
+                topLeft = androidx.compose.ui.geometry.Offset(12.6f * u, 16f * u),
+                size = androidx.compose.ui.geometry.Size(1.8f * u, 13.5f * u),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(1f * u, 1f * u),
+            )
+
+            // Crisp obsidian Play triangle inside the glowing chamber
+            val play = Path().apply {
+                moveTo(17.4f * u, 18.4f * u)
+                lineTo(24.4f * u, 22.75f * u)
+                lineTo(17.4f * u, 27.1f * u)
+                close()
+            }
+            drawPath(play, color = Color(0xFF070A12))
+
+            // Sculpted pedestal base
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xFFF59E0B), Color(0xFF92400E)),
+                    start = androidx.compose.ui.geometry.Offset(10f * u, 32f * u),
+                    end = androidx.compose.ui.geometry.Offset(30f * u, 35f * u),
+                ),
+                topLeft = androidx.compose.ui.geometry.Offset(10.2f * u, 32f * u),
+                size = androidx.compose.ui.geometry.Size(19.6f * u, 3.0f * u),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.5f * u, 1.5f * u),
+            )
+        }
     }
 }
 
