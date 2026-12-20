@@ -6,19 +6,151 @@ import android.util.TypedValue
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+
+@Composable
+private fun OsdPill(
+    label: String,
+    accent: Boolean = false,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val bg =
+        when {
+            accent -> amber
+            selected -> Color(0x36FFB442)
+            else -> Color(0xBF141B29)
+        }
+    val fg =
+        when {
+            accent -> obsidian
+            selected -> amberHighlight
+            else -> cream
+        }
+    Box(
+        modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .then(
+                if (accent) {
+                    Modifier.shadow(12.dp, pill, ambientColor = amber, spotColor = amber)
+                } else Modifier
+            )
+            .cinemaFocusable(
+                shape = pill,
+                selected = selected || accent,
+                showIdleBorder = !accent,
+                backgroundColor = bg,
+                onClick = onClick,
+            )
+            .padding(
+                horizontal = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600) 13.dp else 18.dp,
+                vertical = 9.dp,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        T(label, 14, true, fg, lines = 1)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AmberGlowSeekbar(
+    positionMs: Long,
+    lengthMs: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var drag by remember(lengthMs) { mutableStateOf<Float?>(null) }
+    val currentVal = drag ?: positionMs.toFloat().coerceIn(0f, lengthMs.toFloat())
+    Row(
+        modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stamp(drag?.toLong() ?: positionMs),
+            color = cream,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+        )
+        Slider(
+            value = currentVal,
+            onValueChange = { drag = it },
+            modifier = Modifier.weight(1f),
+            valueRange = 0f..lengthMs.toFloat().coerceAtLeast(1f),
+            onValueChangeFinished = {
+                drag?.let { onSeek(it.toLong()) }
+                drag = null
+            },
+            thumb = {
+                Box(
+                    Modifier.size(18.dp)
+                        .shadow(12.dp, CircleShape, ambientColor = amber, spotColor = amber)
+                        .clip(CircleShape)
+                        .background(amberHighlight)
+                        .border(2.dp, Color.White, CircleShape)
+                )
+            },
+            track = { state ->
+                val span = (state.valueRange.endInclusive - state.valueRange.start).coerceAtLeast(1f)
+                val fraction = ((state.value - state.valueRange.start) / span).coerceIn(0f, 1f)
+                Box(
+                    Modifier.fillMaxWidth().height(16.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .height(6.dp)
+                            .clip(pill)
+                            .background(Color(0x30FFFFFF))
+                    )
+                    if (fraction > 0f) {
+                        Box(
+                            Modifier.fillMaxWidth(fraction)
+                                .height(10.dp)
+                                .clip(pill)
+                                .background(amber.copy(alpha = 0.28f))
+                        )
+                        Box(
+                            Modifier.fillMaxWidth(fraction)
+                                .height(6.dp)
+                                .clip(pill)
+                                .background(Brush.horizontalGradient(listOf(amber, amberHighlight)))
+                        )
+                    }
+                }
+            },
+        )
+        Text(
+            text = stamp(lengthMs),
+            color = textSecondary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+        )
+    }
+}
 
 @Composable
 fun Main.Video(expanded: Boolean) {
@@ -38,15 +170,6 @@ fun Main.Video(expanded: Boolean) {
     var controls by remember(expanded, m) { mutableStateOf(true) }
     val audioPlayer = p.player
     var mutedAudio by remember(audioPlayer) { mutableStateOf(audioPlayer?.volume == 0f) }
-    @Composable
-    fun sound() {
-        if (local && audioPlayer != null) {
-            B(if (mutedAudio) "Unmute" else "Mute") {
-                mutedAudio = !mutedAudio
-                audioPlayer.volume = if (mutedAudio) 0f else 1f
-            }
-        }
-    }
     val compactControls = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 700 ||
         androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
     fun lastChannel() {
@@ -193,127 +316,222 @@ fun Main.Video(expanded: Boolean) {
         else if (!inPipMode && (!expanded || controls || !p.playing || !local)) {
             val chScrub = scrubbedChannel(m)
             val (nowProg, nextProg) = if (m.live) schedule(m) else "" to ""
-            Column(
+            val streamBadges =
+                remember(
+                    p.detectedQuality,
+                    p.detectedFps,
+                    p.detectedHdr,
+                    p.detectedAudioChannels,
+                    chScrub.badges,
+                ) {
+                    val detected =
+                        listOfNotNull(
+                            p.detectedQuality.takeIf { it.isNotBlank() },
+                            p.detectedFps.takeIf { it > 0 }?.let { "${it}fps" },
+                            "HDR".takeIf { p.detectedHdr },
+                            "5.1".takeIf { p.detectedAudioChannels >= 6 },
+                        )
+                    (detected + chScrub.badges).distinct().take(3)
+                }
+
+            // Top Frosted-Glass Overlay + Smooth Gradient Scrim
+            Row(
                 Modifier.align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(obsidian.copy(alpha = 0.88f), Color.Transparent))
+                        Brush.verticalGradient(
+                            0.0f to obsidian.copy(alpha = 0.90f),
+                            0.60f to obsidian.copy(alpha = 0.42f),
+                            1.0f to Color.Transparent,
+                        )
                     )
-                    .padding(14.dp)
+                    .padding(horizontal = if (expanded) 20.dp else 12.dp, vertical = if (expanded) 16.dp else 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                H {
-                    if (expanded) B("‹  Back") { closePlayer() }
-                    if (!compactControls && expanded && m.live) B("Stats", statsOpen) { statsOpen = !statsOpen }
-                    if (m.live && (!expanded || !compactControls)) {
-                        MicroBadge("LIVE", live = true)
-                        if (!expanded) {
-                            T(chScrub.title, 15, true, cream, lines = 1)
-                            chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
+                H(Modifier.weight(1f)) {
+                    if (expanded) OsdPill("‹  Back") { closePlayer() }
+                    if (m.live) {
+                        LiveBroadcastBadge()
+                        if (!expanded || !compactControls) {
+                            Box(
+                                Modifier.clip(pill)
+                                    .background(Color(0x99121826))
+                                    .border(1.dp, glassBorder, pill)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                T(chScrub.title, 13, true, cream, lines = 1)
+                            }
+                        }
+                    }
+                    if (!compactControls || !expanded) {
+                        streamBadges.take(if (expanded) 3 else 2).forEach {
+                            MicroBadge(it, accent = it == "4K" || it == "UHD" || it == "HDR")
                         }
                     }
                     if (!local) MicroBadge(p.destination, accent = true)
-                    if (expanded) {
-                        B(if (local) "Watch on TV" else "Back to tablet") { openTv() }
+                }
+                if (expanded) {
+                    Spacer(Modifier.width(10.dp))
+                    Row(
+                        Modifier.clip(pill)
+                            .background(Color(0xA60E1420))
+                            .border(1.dp, glassBorder, pill)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!compactControls && m.live) {
+                            OsdPill("Stats", selected = statsOpen) { statsOpen = !statsOpen }
+                        }
+                        OsdPill(
+                            if (local) (if (compactControls) "Cast" else "Watch on TV") else "Back to tablet",
+                            selected = !local,
+                        ) { openTv() }
                         if (local) {
-                    if (!compactControls) B("Captions") { sheet = "Captions" }
-                    B("More") { more = true }
+                            if (!compactControls) {
+                                OsdPill("Captions") { sheet = "Captions" }
+                                OsdPill("Audio") { sheet = "Audio" }
+                            }
+                            OsdPill("More") { more = true }
                         }
                     }
                 }
             }
+
+            // Bottom Frosted-Glass Overlay + Smooth Gradient Scrim
             Column(
                 Modifier.align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            listOf(
-                                Color.Transparent,
-                                obsidian.copy(alpha = 0.65f),
-                                obsidian.copy(alpha = 0.94f),
-                            )
+                            0.0f to Color.Transparent,
+                            0.35f to obsidian.copy(alpha = 0.56f),
+                            1.0f to obsidian.copy(alpha = 0.96f),
                         )
                     )
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = if (expanded) 22.dp else 12.dp, vertical = if (expanded) 18.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (expanded) 12.dp else 8.dp),
             ) {
-                if (!m.live && p.seekable && p.length > 0) {
-                    var drag by remember(m) { mutableStateOf<Float?>(null) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        T(stamp(drag?.toLong() ?: p.position), 16, true)
-                        Slider(
-                            drag ?: p.position.toFloat().coerceIn(0f, p.length.toFloat()),
-                            { drag = it },
-                            Modifier.weight(1f),
-                            valueRange = 0f..p.length.toFloat(),
-                            colors =
-                                SliderDefaults.colors(
-                                    thumbColor = activePillBg,
-                                    activeTrackColor = amber,
-                                    inactiveTrackColor = glassLight,
-                                ),
-                            onValueChangeFinished = {
-                                drag?.let { p.seek(it.toLong()) }
-                                drag = null
-                            },
-                        )
-                        T(stamp(p.length), 16, true)
-                    }
-                }
                 val title =
                     if (m.live) nowProg.takeUnless { it == "No guide" } ?: chScrub.title
                     else scrubbed(m).title
                 if (expanded) {
-                    T(title, 24, true, cream, lines = 2)
-                    if (m.live)
-                        T(
-                            buildString {
-                                append(chScrub.title)
-                                if (nextProg != "—") append("   ·   Next: $nextProg")
-                            },
-                            16,
-                            false,
-                            textSecondary,
-                            lines = 2,
-                        )
-                    H {
-                        if (!p.failed) {
-                            B(
-                                if (p.finished) "Replay" else if (p.playing) "Pause" else "Play",
-                                true,
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (!m.live && m.show.isNotBlank()) {
+                            val epMeta =
+                                if (m.season > 0 && m.episode > 0) "  ·  S${m.season} E${m.episode}"
+                                else ""
+                            T("${m.show.uppercase()}$epMeta", 12, true, amberHighlight, lines = 1)
+                        }
+                        T(title, if (compactControls) 22 else 28, true, cream, lines = 2)
+                        if (m.live) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                p.toggle()
-                            }
-                            if (!compactControls) sound()
-                        if (m.live && local && channels.isNotEmpty()) {
-                            B("Channels") { surf = true }
-                            B("Guide") { guide = true }
-                            if (!compactControls) {
-                                B("Last Channel") { lastChannel() }
-                                val k = "star" + m.id
-                                B(if (p.flag(k)) "★ Favorite" else "☆ Favorite", p.flag(k)) {
-                                    p.save(k, !p.flag(k))
+                                T(chScrub.title, 15, true, amberHighlight, lines = 1)
+                                if (nextProg != "—") {
+                                    T("·  Next: $nextProg", 15, false, textSecondary, Modifier.weight(1f, false), lines = 1)
                                 }
                             }
+                        } else if (!compactControls && m.description.isNotBlank()) {
+                            T(m.description, 14, false, textSecondary, lines = 1)
                         }
-                        if (p.seekable) {
-                                B("−10s") { p.seek((p.position - 10000).coerceAtLeast(0)) }
-                                B("+30s") { p.seek((p.position + 30000).coerceAtMost(p.length)) }
+                    }
+
+                    if (!m.live && p.seekable && p.length > 0) {
+                        AmberGlowSeekbar(
+                            positionMs = p.position,
+                            lengthMs = p.length,
+                            onSeek = { p.seek(it) },
+                        )
+                    }
+
+                    if (!p.failed) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xBF0E1420))
+                                .border(1.dp, glassBorder, RoundedCornerShape(20.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            H(Modifier.fillMaxWidth()) {
+                                OsdPill(
+                                    label =
+                                        if (p.finished) "↻  Replay"
+                                        else if (p.playing) "❚❚  Pause"
+                                        else "▶  Play",
+                                    accent = true,
+                                ) { p.toggle() }
+                                if (p.seekable) {
+                                    OsdPill("−10s") { p.seek((p.position - 10000).coerceAtLeast(0)) }
+                                    OsdPill("+30s") { p.seek((p.position + 30000).coerceAtMost(p.length)) }
+                                }
+                                if (m.live && local && channels.isNotEmpty()) {
+                                    OsdPill("Channels") { surf = true }
+                                    OsdPill("Guide") { guide = true }
+                                    if (!compactControls) {
+                                        OsdPill("↺  Last") { lastChannel() }
+                                        val k = "star" + m.id
+                                        OsdPill(
+                                            if (p.flag(k)) "★  Favorite" else "☆  Favorite",
+                                            selected = p.flag(k),
+                                        ) { p.save(k, !p.flag(k)) }
+                                    }
+                                }
+                                if (!compactControls && local && audioPlayer != null) {
+                                    Box(
+                                        Modifier.width(1.dp)
+                                            .height(22.dp)
+                                            .background(glassBorder)
+                                    )
+                                    OsdPill(
+                                        if (mutedAudio) "Unmute" else "Mute",
+                                        selected = mutedAudio,
+                                    ) {
+                                        mutedAudio = !mutedAudio
+                                        audioPlayer.volume = if (mutedAudio) 0f else 1f
+                                    }
+                                    OsdPill("CC") { sheet = "Captions" }
+                                    OsdPill("Audio") { sheet = "Audio" }
+                                }
                             }
                         }
                     }
                 } else {
-                H {
-                    if (!p.failed) B(if (p.playing) "Pause" else "Play") { p.toggle() }
-                    if (local && compactControls) B("More") { more = true }
-                    if (local && !compactControls) {
-                        sound()
-                        B("CC") { sheet = "Captions" }
-                        B("↺ Last") { lastChannel() }
-                    }
-                    B("Full Screen", true) {
-                            statsOpen = false
-                            full = true
-                            p.save("full", true)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xBF0E1420))
+                            .border(1.dp, glassBorder, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        H(Modifier.fillMaxWidth()) {
+                            if (!p.failed) {
+                                OsdPill(if (p.playing) "❚❚  Pause" else "▶  Play") { p.toggle() }
+                            }
+                            if (local && compactControls) OsdPill("More") { more = true }
+                            if (local && !compactControls) {
+                                if (audioPlayer != null) {
+                                    OsdPill(
+                                        if (mutedAudio) "Unmute" else "Mute",
+                                        selected = mutedAudio,
+                                    ) {
+                                        mutedAudio = !mutedAudio
+                                        audioPlayer.volume = if (mutedAudio) 0f else 1f
+                                    }
+                                }
+                                OsdPill("CC") { sheet = "Captions" }
+                                OsdPill("↺  Last") { lastChannel() }
+                            }
+                            OsdPill("Full Screen", accent = true) {
+                                statsOpen = false
+                                full = true
+                                p.save("full", true)
+                            }
                         }
                     }
                 }
@@ -323,20 +541,29 @@ fun Main.Video(expanded: Boolean) {
             val games = scoreFeed().filter { it.live }
             if (!controls && games.isNotEmpty()) {
                 val g = games[((clock / 15000) % games.size).toInt()]
-                T(
-                    g.league +
-                        "  ·  " +
-                        g.sides.joinToString("    ") { it.short + "  " + it.points } +
-                        "    " +
-                        g.detail,
-                    16,
-                    true,
-                    cream,
+                Row(
                     Modifier.align(Alignment.TopEnd)
-                        .padding(16.dp)
-                        .background(obsidian.copy(.86f), round)
-                        .padding(12.dp),
-                )
+                        .padding(18.dp)
+                        .clip(pill)
+                        .background(Color(0xD90E1420))
+                        .border(1.dp, glassBorder, pill)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    LivePulseDot(7.dp)
+                    T(
+                        g.league +
+                            "  ·  " +
+                            g.sides.joinToString("   ") { it.short + " " + it.points } +
+                            "   ·   " +
+                            g.detail,
+                        14,
+                        true,
+                        cream,
+                        lines = 1,
+                    )
+                }
             }
         }
         if (p.status != "" || p.failed) {
@@ -371,13 +598,18 @@ fun Main.Video(expanded: Boolean) {
                     }
             }
         }
-        if (expanded && !inPipMode)
+        if (expanded && !inPipMode) {
+            val controlsVisible = controls || !p.playing || !local
+            val hasSeekbar = !m.live && p.seekable && p.length > 0
+            val osdClearance =
+                when {
+                    !controlsVisible -> 24.dp
+                    hasSeekbar -> 212.dp
+                    else -> 168.dp
+                }
             Box(
                 Modifier.align(Alignment.BottomEnd)
-                    .padding(
-                        end = 20.dp,
-                        bottom = if (controls || !p.playing || !local) 156.dp else 20.dp,
-                    )
+                    .padding(end = 22.dp, bottom = osdClearance)
             ) {
                 Column(
                     horizontalAlignment = Alignment.End,
@@ -432,6 +664,7 @@ fun Main.Video(expanded: Boolean) {
                     }
                 }
             }
+        }
     }
 }
 
