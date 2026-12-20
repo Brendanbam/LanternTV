@@ -1098,6 +1098,7 @@ fun Main.Hero(
     val clean = scrubbed(m)
     val fullBleedTop = series || details
     val wideHero = LocalConfiguration.current.screenWidthDp >= 600
+    val heroHPad = if (wideHero) 24.dp else 16.dp
     val backdropUrl = vodDetails?.backdropUrl
     val initialBackdrop = remember(backdropUrl) { ArtworkCache.peek(backdropUrl, 1280) }
     val backdropBmp by
@@ -1115,10 +1116,21 @@ fun Main.Hero(
         if (heroImg != null) heroAccent = extractDominantAccent(heroImg)
     }
 
+    val minHeroHeight =
+        when {
+            fullBleedTop && wideHero -> 312.dp
+            fullBleedTop -> 288.dp
+            wideHero -> 196.dp
+            else -> 186.dp
+        }
+
     Box(
         Modifier.fillMaxWidth()
-            .heightIn(min = if (fullBleedTop) 320.dp else 260.dp)
-            .then(if (fullBleedTop) Modifier else Modifier.clip(roundLg))
+            .heightIn(min = minHeroHeight)
+            .then(
+                if (fullBleedTop) Modifier
+                else Modifier.clip(roundLg).border(0.75.dp, glassBorder, roundLg)
+            )
             .background(surfaceElevated)
     ) {
         if (heroImg != null) {
@@ -1134,47 +1146,49 @@ fun Main.Hero(
         } else if (m.local || m.live) {
             Art(m, Modifier.matchParentSize(), BiasAlignment(0f, if (series) -.65f else -.3f))
         }
+        // Multi-stop horizontal obsidian scrim for 10-foot typography contrast
         Box(
             Modifier.matchParentSize()
                 .background(
                     Brush.horizontalGradient(
-                        0.0f to obsidian.copy(alpha = if (portraitHero) 0.90f else 0.86f),
-                        0.32f to obsidian.copy(alpha = if (portraitHero) 0.65f else 0.48f),
-                        0.58f to if (portraitHero || !wideHero) obsidian.copy(alpha = 0.54f) else Color.Transparent,
-                        1.0f to if (portraitHero || !wideHero) obsidian.copy(alpha = 0.52f) else Color.Transparent,
+                        0.0f to obsidian.copy(alpha = if (portraitHero) 0.94f else 0.92f),
+                        0.34f to obsidian.copy(alpha = if (portraitHero) 0.78f else 0.64f),
+                        0.62f to if (portraitHero || !wideHero) obsidian.copy(alpha = 0.56f) else obsidian.copy(alpha = 0.14f),
+                        1.0f to if (portraitHero || !wideHero) obsidian.copy(alpha = 0.48f) else Color.Transparent,
                     )
                 )
         )
+        // Multi-stop vertical obsidian scrim to protect top nav bar and melt cleanly into canvas
         Box(
             Modifier.matchParentSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to obsidian.copy(alpha = 0.35f),
-                        0.20f to Color.Transparent,
-                        0.65f to Color.Transparent,
-                        0.88f to obsidian.copy(alpha = 0.72f),
+                        0.0f to obsidian.copy(alpha = if (fullBleedTop) 0.60f else 0.22f),
+                        0.24f to Color.Transparent,
+                        0.58f to Color.Transparent,
+                        0.84f to obsidian.copy(alpha = 0.78f),
                         1.0f to obsidian,
                     )
                 )
         )
-        Row(
-            Modifier.align(Alignment.BottomStart)
-                .fillMaxWidth()
+
+        Column(
+            Modifier.fillMaxWidth()
+                .heightIn(min = minHeroHeight)
                 .padding(
-                    start = 24.dp,
-                    end = 24.dp,
-                    top = if (fullBleedTop) overlayTopInset else 24.dp,
-                    bottom = 24.dp,
+                    start = heroHPad,
+                    end = heroHPad,
+                    top = if (fullBleedTop) overlayTopInset else 20.dp,
+                    bottom = if (fullBleedTop) 24.dp else 18.dp,
                 ),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalAlignment = Alignment.Bottom,
+            verticalArrangement = if (series || details) Arrangement.SpaceBetween else Arrangement.Bottom,
         ) {
-            Column(
-                Modifier.weight(1f).widthIn(max = 600.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (series || details) {
-                    Chip(if (series) "‹ All Shows" else "‹ All Movies") {
+            if (series || details) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LibraryPill(if (series) "‹ All Shows" else "‹ All Movies") {
                         if (series) {
                             dismissPendingSeries()
                             show = ""
@@ -1182,84 +1196,212 @@ fun Main.Hero(
                         } else detail = null
                     }
                 }
-                val ratingStr = formatRating(vodDetails?.rating?.ifBlank { m.rating } ?: m.rating)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Column(
+                    Modifier.weight(1f).widthIn(max = 640.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (fullBleedTop) 10.dp else 7.dp),
                 ) {
+                    val ratingStr = formatRating(vodDetails?.rating?.ifBlank { m.rating } ?: m.rating)
+                    val qualityBadges = clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2)
                     if (!series && !details) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            T(
+                                if (!previewSeries && p.progress(m) > 0) "CONTINUE WATCHING" else if (previewSeries) "FEATURED SERIES" else "FEATURED MOVIE",
+                                12,
+                                true,
+                                amberHighlight,
+                                lines = 1,
+                            )
+                            qualityBadges.forEach { MicroBadge(it, accent = true) }
+                            if (ratingStr.isNotBlank()) {
+                                MicroBadge("★ $ratingStr", accent = true)
+                            }
+                            vodDetails?.ageRating?.takeIf { it.isNotBlank() }?.let { cert ->
+                                MicroBadge(cert)
+                            }
+                        }
+                    }
+
+                    T(
+                        if (previewSeries) m.displayShow else clean.title,
+                        if (fullBleedTop) (if (wideHero) 44 else 32) else (if (wideHero) 34 else 26),
+                        true,
+                        cream,
+                        lines = 2,
+                    )
+
+                    if (clean.subtitle.isNotBlank()) {
+                        T(clean.subtitle, 15, true, amberHighlight, lines = 1)
+                    }
+
+                    if (series || details) {
+                        val yearStr =
+                            vodDetails?.releaseDate?.takeIf { it.isNotBlank() }?.take(4)
+                                ?: m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
+                        val durationStr = vodDetails?.duration?.ifBlank { m.duration } ?: m.duration
+                        val genreStr = vodDetails?.genre?.ifBlank { m.genre } ?: m.genre
+                        val hasMetaPills =
+                            yearStr.isNotBlank() ||
+                                durationStr.isNotBlank() ||
+                                ratingStr.isNotBlank() ||
+                                !vodDetails?.ageRating.isNullOrBlank() ||
+                                qualityBadges.isNotEmpty() ||
+                                genreStr.isNotBlank()
+                        if (hasMetaPills) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (yearStr.isNotBlank()) MicroBadge(yearStr)
+                                if (durationStr.isNotBlank()) MicroBadge(durationStr)
+                                if (ratingStr.isNotBlank()) MicroBadge("★ $ratingStr", accent = true)
+                                vodDetails?.ageRating?.takeIf { it.isNotBlank() }?.let { MicroBadge(it) }
+                                qualityBadges.forEach { MicroBadge(it, accent = true) }
+                                genreStr
+                                    .split(",", "•", "/")
+                                    .map { it.trim() }
+                                    .filter { it.isNotBlank() }
+                                    .take(2)
+                                    .forEach { MicroBadge(it) }
+                            }
+                        }
+                    }
+
+                    val desc =
+                        vodDetails?.plot?.ifBlank { null }
+                            ?: if (series || previewSeries || details) m.description.ifEmpty { m.genre }
+                            else m.description.ifEmpty { if (p.progress(m) > 0) "Resume where you left off" else m.genre }
+                    if (desc.isNotBlank()) {
                         T(
-                            if (!previewSeries && p.progress(m) > 0) "CONTINUE WATCHING" else if (previewSeries) "FEATURED SERIES" else "FEATURED MOVIE",
-                            12,
-                            true,
-                            amberHighlight,
-                            lines = 1,
+                            desc,
+                            15,
+                            false,
+                            if (fullBleedTop) cream.copy(alpha = 0.86f) else textSecondary,
+                            lines = if (fullBleedTop) 3 else 2,
                         )
                     }
-                    clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2).forEach {
-                        MicroBadge(it, accent = true)
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (previewSeries) {
+                            if (!loadingEpisodes) HeroPrimaryCta("View Episodes") { openSeries(m) }
+                        } else if (series) {
+                            HeroPrimaryCta("▶  Play S${m.season} · E${m.episode}") { watch(m) }
+                        } else {
+                            if (p.progress(m) > 0) {
+                                HeroPrimaryCta("▶  Resume") { watch(m) }
+                                if (details) B("▶  Play") { watch(m, 0) }
+                            } else {
+                                HeroPrimaryCta("▶  Play") { watch(m, 0) }
+                            }
+                            if (details) B("Watch on TV") { watch(m, cast = true) }
+                        }
+                        SaveToList(m)
+                        val trailer = vodDetails?.trailerUrl?.takeIf { trailerSource(it) != null }
+                        if (!trailer.isNullOrBlank()) {
+                            B("▶  Trailer") { trailerItem = m to trailer }
+                        }
                     }
-                    if (ratingStr.isNotBlank()) {
-                        T("★ $ratingStr", 13, true, textSecondary, lines = 1)
-                    }
-                    vodDetails?.ageRating?.takeIf { it.isNotBlank() }?.let { cert ->
-                        MicroBadge(cert)
+
+                    if (!series && !previewSeries && p.ratio(m) > 0f) {
+                        val pct = (p.ratio(m) * 100f).toInt().coerceIn(1, 99)
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(Modifier.weight(1f, fill = false).widthIn(max = 300.dp)) {
+                                Bar(p.ratio(m))
+                            }
+                            T("$pct% watched", 12, true, amberHighlight, lines = 1)
+                        }
                     }
                 }
-                T(if (previewSeries) m.displayShow else clean.title, if (wideHero) 40 else 30, true, cream, lines = 2)
-                if (clean.subtitle.isNotBlank()) {
-                    T(clean.subtitle, 15, true, amberHighlight, lines = 1)
-                }
-                val desc =
-                    vodDetails?.plot?.ifBlank { null }
-                        ?: if (series || previewSeries || details) m.description.ifEmpty { m.genre }
-                        else m.description.ifEmpty { if (p.progress(m) > 0) "Resume where you left off" else m.genre }
-                if (desc.isNotBlank()) {
-                    T(desc, 15, false, textSecondary, lines = 2)
-                }
-                FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
-                if (previewSeries) {
-                    if (!loadingEpisodes) B("View Episodes", true) { openSeries(m) }
-                } else if (series) {
-                        B("▶  Play S${m.season} · E${m.episode}", true) { watch(m) }
-                    } else {
-                        if (p.progress(m) > 0) B("▶  Resume", true) { watch(m) }
-                        if (details || p.progress(m) == 0L)
-                            B("▶  Play", p.progress(m) == 0L) { watch(m, 0) }
-                        if (details) B("Watch on TV") { watch(m, cast = true) }
+
+                if (wideHero && portraitHero) {
+                    Box(
+                        Modifier.height(if (fullBleedTop) 244.dp else 172.dp)
+                            .aspectRatio(2f / 3f)
+                            .graphicsLayer {
+                                shadowElevation = 18.dp.toPx()
+                                shape = roundLg
+                                ambientShadowColor = obsidian
+                                spotShadowColor = obsidian
+                            }
+                            .clip(roundLg)
+                            .border(0.75.dp, glassBorder, roundLg)
+                    ) {
+                        LibraryArtwork(m, 2f / 3f, clean.title)
                     }
-                SaveToList(m)
-                    val trailer = vodDetails?.trailerUrl?.takeIf { trailerSource(it) != null }
-                    if (!trailer.isNullOrBlank()) {
-                        B("▶  Trailer") { trailerItem = m to trailer }
-                    }
-                }
-                if (series || details) {
-                    val info =
-                        listOf(
-                                (vodDetails?.releaseDate?.takeIf { it.isNotBlank() }?.take(4)
-                                    ?: m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()),
-                                vodDetails?.duration?.ifBlank { m.duration } ?: m.duration,
-                                vodDetails?.genre?.ifBlank { m.genre } ?: m.genre,
-                                ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" }.orEmpty(),
-                            )
-                            .filter { it.isNotBlank() }
-                    if (info.isNotEmpty()) T(info.joinToString("  ·  "), 14, true, textSecondary, lines = 2)
-                }
-                if (!series && !previewSeries && p.ratio(m) > 0f) Box(Modifier.width(320.dp)) { Bar(p.ratio(m)) }
-            }
-            if (wideHero && portraitHero) {
-                Box(
-                    Modifier.height(230.dp)
-                        .aspectRatio(2f / 3f)
-                        .clip(roundLg)
-                        .border(0.75.dp, glassBorder, roundLg)
-                ) {
-                    LibraryArtwork(m, 2f / 3f, clean.title)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun LibraryPill(
+    label: String,
+    selected: Boolean = false,
+    accent: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val bg =
+        when {
+            selected && accent -> amber
+            selected -> activePillBg
+            else -> glassPillBg
+        }
+    Box(
+        modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .cinemaFocusable(
+                shape = pill,
+                selected = selected,
+                showIdleBorder = !selected,
+                onClick = onClick,
+            )
+            .background(bg, pill)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) obsidian else cream,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun HeroPrimaryCta(label: String, onClick: () -> Unit) {
+    B(
+        s = label,
+        on = true,
+        mod =
+            Modifier.graphicsLayer {
+                shadowElevation = 14.dp.toPx()
+                shape = round
+                ambientShadowColor = amber.copy(alpha = 0.65f)
+                spotShadowColor = amber.copy(alpha = 0.75f)
+            },
+        action = onClick,
+    )
 }
 
 @Composable
@@ -1276,39 +1418,72 @@ private fun AboutAndCastSection(
     GlassCard(
         Modifier.fillMaxWidth().padding(horizontal = hPad),
         shape = roundLg,
-        backgroundColor = surfaceElevated,
+        backgroundColor = glassSurface,
         hairline = true,
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (plot.isNotBlank()) {
-                T("About", 16, true, cream)
-                T(plot, 15, false, cream.copy(alpha = 0.86f), lines = 6)
+                T("About", 18, true, cream)
+                T(plot, 15, false, cream.copy(alpha = 0.88f), lines = 6)
             }
             if (director.isNotBlank()) {
-                T("Director: $director", 14, true, textSecondary, lines = 1)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    T("Directed by", 13, true, textSecondary, lines = 1)
+                    T(director, 14, true, cream, lines = 1)
+                }
             }
             if (cast.isNotEmpty()) {
-                T("Cast · Tap an actor to find more", 15, true, cream)
+                if (plot.isNotBlank() || director.isNotBlank()) {
+                    HorizontalDivider(color = glassBorder)
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    T("Cast", 16, true, cream)
+                    if (onActorClick != null) {
+                        T("Select an actor to find more", 13, false, textSecondary, lines = 1)
+                    }
+                }
                 H {
                     cast.forEach { actor ->
-                        Box(
-                            Modifier.then(
-                                if (onActorClick != null) {
-                                    Modifier.cinemaFocusable(
-                                        shape = pill,
-                                        backgroundColor = glassLight,
-                                        showIdleBorder = true,
-                                        onClick = { onActorClick(actor) },
-                                    )
-                                } else {
-                                    Modifier.clip(pill)
-                                        .background(glassLight, pill)
-                                        .border(0.75.dp, glassBorder, pill)
-                                }
-                            )
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        val initial = actor.trim().firstOrNull()?.uppercaseChar()?.toString().orEmpty()
+                        Row(
+                            Modifier.defaultMinSize(minHeight = 40.dp)
+                                .then(
+                                    if (onActorClick != null) {
+                                        Modifier.cinemaFocusable(
+                                            shape = pill,
+                                            backgroundColor = glassPillBg,
+                                            showIdleBorder = true,
+                                            onClick = { onActorClick(actor) },
+                                        )
+                                    } else {
+                                        Modifier.clip(pill)
+                                            .background(glassPillBg, pill)
+                                            .border(0.75.dp, glassBorder, pill)
+                                    }
+                                )
+                                .padding(start = 6.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            T(actor, 13, false, cream, lines = 1)
+                            if (initial.isNotBlank()) {
+                                Box(
+                                    Modifier.size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(amber.copy(alpha = 0.18f))
+                                        .border(0.75.dp, amber.copy(alpha = 0.35f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    T(initial, 13, true, amberHighlight, lines = 1)
+                                }
+                            }
+                            T(actor, 14, true, cream, lines = 1)
                         }
                     }
                 }
@@ -1343,7 +1518,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         }
     if (pickingCategory)
         Dialog(onDismissRequest = { pickingCategory = false }) {
-            GlassCard(shape = roundLg, backgroundColor = surfaceElevated) {
+            GlassCard(shape = roundLg, backgroundColor = surfaceElevated, hairline = true) {
                 LazyColumn(
                     Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(18.dp),
                     verticalArrangement = gap,
@@ -1438,8 +1613,8 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         state = scroll,
         contentPadding =
             if (selected != null && !series) PaddingValues(bottom = 28.dp)
-            else PaddingValues(vertical = 6.dp, horizontal = 4.dp),
-        verticalArrangement = gap,
+            else PaddingValues(top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (list.isEmpty() && (kind in sectionsLoading || connecting || refreshingCatalog == kind))
             item { Skeleton() }
@@ -1471,7 +1646,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             }
             stickyHeader {
                 Column(
-                    Modifier.fillMaxWidth().background(obsidian).padding(bottom = 12.dp),
+                    Modifier.fillMaxWidth().background(obsidian.copy(alpha = 0.96f)).padding(top = 2.dp, bottom = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
@@ -1488,31 +1663,61 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                             if (refreshingCatalog == kind || connecting)
                                 T("Loading…", 14, false, textSecondary)
                             else
-                                Chip(if (wide) "Categories ▾" else "Filter", activeCategory != null) { pickingCategory = true }
+                                LibraryPill(
+                                    if (wide) "Categories ▾" else "Filter",
+                                    selected = activeCategory != null,
+                                ) { pickingCategory = true }
                         }
-                    var choosingSort by remember { mutableStateOf(false) }
-                    val orders = listOf("Provider order", "A–Z", "Release year", "Recently added")
-                    Box {
-                        Chip(if (wide) orders[sort] + " ▾" else "Sort ▾", sort != 0) { choosingSort = true }
-                        DropdownMenu(expanded = choosingSort, onDismissRequest = { choosingSort = false }) {
-                            orders.forEachIndexed { index, label ->
-                                DropdownMenuItem(text = { Text(label) }, onClick = { sort = index; choosingSort = false })
+                        var choosingSort by remember { mutableStateOf(false) }
+                        val orders = listOf("Provider order", "A–Z", "Release year", "Recently added")
+                        Box {
+                            LibraryPill(
+                                if (wide) orders[sort] + " ▾" else "Sort ▾",
+                                selected = false,
+                            ) { choosingSort = true }
+                            DropdownMenu(
+                                expanded = choosingSort,
+                                onDismissRequest = { choosingSort = false },
+                                containerColor = surfaceElevated,
+                            ) {
+                                orders.forEachIndexed { index, label ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            T(
+                                                if (index == sort) "✓  $label" else label,
+                                                14,
+                                                index == sort,
+                                                if (index == sort) amberHighlight else cream,
+                                                lines = 1,
+                                            )
+                                        },
+                                        onClick = { sort = index; choosingSort = false },
+                                    )
+                                }
                             }
                         }
                     }
+                    if (activeCategory != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MicroBadge(activeCategory.name, accent = true)
+                        }
                     }
-                    if (activeCategory != null) T(activeCategory.name, 13, true, amberHighlight, lines = 1)
-                val genres = remember(list) {
-                    list.asSequence().map { it.genre }.filter { it.isNotBlank() }.distinct().sorted().toList()
-                }
-                if (genres.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = gap) {
-                    item { Chip(if (series) "All Shows" else "All Movies", genre == "All") { genre = "All" } }
-                    items(genres) { g -> Chip(g, genre == g) { genre = g } }
-                }
+                    val genres = remember(list) {
+                        list.asSequence().map { it.genre }.filter { it.isNotBlank() }.distinct().sorted().toList()
+                    }
+                    if (genres.isNotEmpty()) {
+                        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = gap) {
+                            item { LibraryPill(if (series) "All Shows" else "All Movies", genre == "All") { genre = "All" } }
+                            items(genres) { g -> LibraryPill(g, genre == g) { genre = g } }
+                        }
+                    }
                 }
             }
             item {
-                T(
+                val heading =
                     if (list.isEmpty()) {
                         val load = vodLoads[kind]
                         when {
@@ -1525,10 +1730,23 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                         }
                     } else if (visible.isEmpty()) "No matching titles"
                     else if (sort == 3 && visible.firstOrNull()?.addedAt?.let { it > 0 } == true) "New Arrivals"
-                    else if (series) "TV Shows" else "Movies",
-                    24,
-                    true,
-                )
+                    else if (series) "TV Shows" else "Movies"
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    T(heading, 24, true, cream)
+                    if (visible.isNotEmpty()) {
+                        T(
+                            "${visible.size} ${if (visible.size == 1) "title" else "titles"}",
+                            13,
+                            true,
+                            textSecondary,
+                            lines = 1,
+                        )
+                    }
+                }
             }
             val account = provider?.account
             if (vodLoads[kind]?.partial == true && list.isNotEmpty())
@@ -1574,18 +1792,22 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     chunk.forEach { m ->
                         val clean = remember(m.id, cleanOn) { scrubbed(m) }
                         val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }
+                        val ratingStr = remember(m.id, m.rating) { formatRating(m.rating) }
                         val metaLine =
-                            remember(m.id, m.rating, m.releaseYear) {
-                                val ratingStr = formatRating(m.rating)
+                            remember(m.id, m.rating, m.releaseYear, m.genre) {
                                 val yearStr = m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
-                                listOfNotNull(
-                                    yearStr.takeIf { it.isNotBlank() },
-                                    ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
-                                ).joinToString(" · ")
+                                val primary =
+                                    listOfNotNull(
+                                        yearStr.takeIf { it.isNotBlank() },
+                                        ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                                    ).joinToString(" · ")
+                                primary.ifBlank { m.genre }
                             }
+                        val isWatched = !series && p.flag("done" + m.id)
+                        val progressRatio = if (!series && p.progress(m) > 0L) p.ratio(m) else 0f
                         Column(
                             Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Box(
                                 Modifier.fillMaxWidth()
@@ -1595,19 +1817,46 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                                     )
                             ) {
                                 LibraryArtwork(m, 2f / 3f, if (series) m.displayShow else clean.title)
-                            if (!series && p.flag("done" + m.id)) Box(Modifier.align(Alignment.BottomStart).padding(8.dp)) {
-                                MicroBadge("Watched", accent = true)
-                            } else if (!series && p.progress(m) > 0L) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
-                                Bar(p.ratio(m))
-                            }
-                            if (qualityBadge != null) {
-                                    Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                                if (isWatched || progressRatio > 0f) {
+                                    Box(
+                                        Modifier.align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(Color.Transparent, obsidian.copy(alpha = 0.88f))
+                                                )
+                                            )
+                                    )
+                                }
+                                if (isWatched) {
+                                    Box(
+                                        Modifier.align(Alignment.BottomStart)
+                                            .padding(8.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(obsidian.copy(alpha = 0.78f))
+                                    ) {
+                                        MicroBadge("✓ Watched", accent = true)
+                                    }
+                                } else if (progressRatio > 0f) {
+                                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp)) {
+                                        Bar(progressRatio)
+                                    }
+                                }
+                                if (qualityBadge != null) {
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd)
+                                            .padding(8.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(obsidian.copy(alpha = 0.78f))
+                                    ) {
                                         MicroBadge(qualityBadge, accent = true)
                                     }
                                 }
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                T(clean.title, 14, true, cream, lines = 1)
+                                T(if (series) m.displayShow else clean.title, 15, true, cream, lines = 1)
                                 if (metaLine.isNotBlank()) {
                                     T(metaLine, 13, false, textSecondary, lines = 1)
                                 }
@@ -1626,12 +1875,16 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val pending = pendingSeries
     val m = pending ?: upNext() ?: return
     val seriesDetails = titleDetails(m, true, pending != null)
+    val hPad = if (wide) 24.dp else 16.dp
     if (pending != null) {
-        LazyColumn(verticalArrangement = gap) {
+        LazyColumn(
+            verticalArrangement = gap,
+            contentPadding = PaddingValues(bottom = 28.dp),
+        ) {
             item { Hero(m, series = true, previewSeries = true, overlayTopInset = overlayTopInset, vodDetails = seriesDetails) }
-            item { T("Loading episodes…", 16, true, amber, Modifier.padding(horizontal = 16.dp)) }
+            item { T("Loading episodes…", 16, true, amber, Modifier.padding(horizontal = hPad)) }
             item {
-                AboutAndCastSection(withCatalogCast(seriesDetails, m), m.description, 16.dp,
+                AboutAndCastSection(withCatalogCast(seriesDetails, m), m.description, hPad,
                     onActorClick = { searchInitialQuery = it; searchOpen = true })
             }
         }
@@ -1641,13 +1894,12 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val seasons = remember(episodes) { episodes.map { it.season }.distinct().sorted() }
     val selected = if (season in seasons) season else m.season
     val n = if (wide) 3 else 2
-    val hPad = if (wide) 24.dp else 16.dp
     val episodeChunks =
         remember(episodes, selected, n) {
             episodes.filter { it.season == selected }.chunked(n)
         }
     LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item { Hero(m, series = true, overlayTopInset = overlayTopInset, vodDetails = seriesDetails) }
@@ -1665,21 +1917,75 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
         item {
             val seasonEpisodes = remember(episodes, selected) { episodes.filter { it.season == selected } }
             val allWatched = seasonEpisodes.isNotEmpty() && seasonEpisodes.all { p.flag("done" + it.id) }
-            H(Modifier.padding(horizontal = hPad)) {
-                T("Episodes", 22, true, cream)
-                seasons.forEach { i ->
-                    Chip("Season $i", selected == i) {
-                        season = i
-                        p.save("season", i.toString())
+            if (wide) {
+                H(Modifier.padding(horizontal = hPad)) {
+                    T("Episodes", 22, true, cream)
+                    if (seasonEpisodes.isNotEmpty()) {
+                        T(
+                            "${seasonEpisodes.size} ${if (seasonEpisodes.size == 1) "ep" else "eps"}",
+                            14,
+                            true,
+                            textSecondary,
+                            lines = 1,
+                        )
+                    }
+                    seasons.forEach { i ->
+                        LibraryPill("Season $i", selected == i) {
+                            season = i
+                            p.save("season", i.toString())
+                        }
+                    }
+                    if (seasonEpisodes.isNotEmpty()) {
+                        LibraryPill(
+                            if (allWatched) "Reset Season" else "✓ Mark Season Watched",
+                            selected = allWatched,
+                            accent = allWatched,
+                        ) {
+                            val nextVal = !allWatched
+                            seasonEpisodes.forEach { ep -> p.save("done" + ep.id, nextVal) }
+                        }
                     }
                 }
-                if (seasonEpisodes.isNotEmpty()) {
-                    Chip(
-                        if (allWatched) "Reset Season" else "✓ Mark Season Watched",
-                        allWatched,
+            } else {
+                Column(Modifier.padding(horizontal = hPad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val nextVal = !allWatched
-                        seasonEpisodes.forEach { ep -> p.save("done" + ep.id, nextVal) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            T("Episodes", 22, true, cream)
+                            if (seasonEpisodes.isNotEmpty()) {
+                                T(
+                                    "${seasonEpisodes.size} ${if (seasonEpisodes.size == 1) "ep" else "eps"}",
+                                    14,
+                                    true,
+                                    textSecondary,
+                                    lines = 1,
+                                )
+                            }
+                        }
+                        if (seasonEpisodes.isNotEmpty()) {
+                            LibraryPill(
+                                if (allWatched) "Reset Season" else "✓ Mark Watched",
+                                selected = allWatched,
+                                accent = allWatched,
+                            ) {
+                                val nextVal = !allWatched
+                                seasonEpisodes.forEach { ep -> p.save("done" + ep.id, nextVal) }
+                            }
+                        }
+                    }
+                    H {
+                        seasons.forEach { i ->
+                            LibraryPill("Season $i", selected == i) {
+                                season = i
+                                p.save("season", i.toString())
+                            }
+                        }
                     }
                 }
             }
@@ -1694,34 +2000,63 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
             ) {
                 row.forEach { e ->
                     val epClean = scrubbedEpisode(e)
+                    val epWatched = p.flag("done" + e.id)
+                    val epRatio = p.ratio(e)
                     GlassCard(
                         Modifier.weight(1f),
                         shape = roundLg,
+                        backgroundColor = glassSurface,
                         hairline = true,
                         onClick = { watch(e) },
                     ) {
                         Box(Modifier.fillMaxWidth()) {
                             LibraryArtwork(e, 16f / 9f, epClean.title)
-                            if (p.ratio(e) > 0f) {
-                                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                                    Bar(p.ratio(e))
+                            if (epRatio > 0f || epWatched) {
+                                Box(
+                                    Modifier.align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, obsidian.copy(alpha = 0.88f))
+                                            )
+                                        )
+                                )
+                            }
+                            if (epWatched) {
+                                Box(
+                                    Modifier.align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(obsidian.copy(alpha = 0.80f))
+                                ) {
+                                    MicroBadge("✓ Watched", accent = true)
+                                }
+                            }
+                            if (epRatio > 0f) {
+                                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                    Bar(epRatio)
                                 }
                             }
                         }
                         Column(
-                            Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            T(
-                                (if (p.flag("done" + e.id)) "✓ " else "") +
-                                    "E${e.episode} · ${epClean.title}",
-                                16,
-                                true,
-                                cream,
-                                lines = 2,
-                            )
-                            if (e.description.isNotBlank())
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                T("EPISODE ${e.episode}", 12, true, amberHighlight, lines = 1)
+                                if (e.duration.isNotBlank()) {
+                                    T(e.duration, 12, false, textSecondary, lines = 1)
+                                }
+                            }
+                            T(epClean.title, 16, true, cream, lines = 2)
+                            if (e.description.isNotBlank()) {
                                 T(e.description, 14, false, textSecondary, lines = 2)
+                            }
                         }
                     }
                 }
