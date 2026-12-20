@@ -73,7 +73,7 @@ object GuideSync {
                     }
                 }
             }
-            val result = temp.inputStream().use { guide(it, now) }
+            val result = temp.inputStream().buffered(65536).use { guide(it, now) }
             require(result.isNotEmpty())
             java.nio.file.Files.move(
                 temp.toPath(),
@@ -139,6 +139,7 @@ class GuideJob : JobService() {
                     runCatching {
                             withContext(Dispatchers.IO) { GuideSync.refresh(applicationContext) }
                         }
+                        .onFailure { if (it is CancellationException) throw it }
                         .isFailure
                 if (isActive) jobFinished(params, retry)
             }

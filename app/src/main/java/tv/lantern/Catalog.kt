@@ -1,22 +1,50 @@
 package tv.lantern
 
+import android.util.JsonReader
+import android.util.JsonToken
 import java.io.*
 import java.security.MessageDigest
 import java.time.*
 import java.time.format.DateTimeFormatter
 import javax.xml.parsers.SAXParserFactory
-import org.json.JSONArray
+import org.json.JSONException
 import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
 
-fun hash(value: String) =
-    buildString(64) {
-        val table = "0123456789abcdef"
-        for (byte in MessageDigest.getInstance("SHA-256").digest(value.toByteArray())) {
-            append(table[(byte.toInt() and 255) ushr 4])
-            append(table[byte.toInt() and 15])
-        }
+private val sha256Digest = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
+private val hexChars = "0123456789abcdef".toCharArray()
+
+fun hash(value: String): String {
+    val md = sha256Digest.get()!!
+    md.reset()
+    val bytes = md.digest(value.toByteArray(Charsets.UTF_8))
+    val chars = CharArray(bytes.size * 2)
+    for (i in bytes.indices) {
+        val b = bytes[i].toInt() and 0xFF
+        chars[i * 2] = hexChars[b ushr 4]
+        chars[i * 2 + 1] = hexChars[b and 0x0F]
     }
+    return String(chars)
+}
+
+private val releaseYearRegex = Regex("""[(]((?:19|20)[0-9]{2})[)]""")
+
+private fun computeReleaseYear(year: String, title: String): Int {
+    if (year.length >= 4) {
+        val c0 = year[0] - '0'
+        val c1 = year[1] - '0'
+        val c2 = year[2] - '0'
+        val c3 = year[3] - '0'
+        if (c0 in 0..9 && c1 in 0..9 && c2 in 0..9 && c3 in 0..9) {
+            return c0 * 1000 + c1 * 100 + c2 * 10 + c3
+        }
+        year.take(4).toIntOrNull()?.let { return it }
+    } else if (year.isNotEmpty()) {
+        year.toIntOrNull()?.let { return it }
+    }
+    if ('(' !in title) return 0
+    return releaseYearRegex.find(title)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+}
 
 data class Span(val start: Long, val end: Long) {
     fun valid(length: Long) = start >= 0 && start < end && end <= length
@@ -59,15 +87,7 @@ data class Item(
             return if (parent.isBlank()) show else "xtream:${version.substringBefore(':')}:$parent"
         }
 
-    val releaseYear
-        get() =
-            year.take(4).toIntOrNull()
-                ?: Regex("""[(]((?:19|20)[0-9]{2})[)]""")
-                    .find(title)
-                    ?.groupValues
-                    ?.get(1)
-                    ?.toIntOrNull()
-                ?: 0
+    val releaseYear: Int = computeReleaseYear(year, title)
 
     val id = hash("$version|$live|$show|$season|$episode")
     val local = url.startsWith("android.resource:")
@@ -92,61 +112,415 @@ private val titleResolution = Regex("""(?i)\s+(?:4K|UHD|2160p|1080p|720p)(?=\s*\
 fun displayVodName(name: String): String =
     name.replace(providerTitlePrefix, "").replace(titleResolution, "").trim().ifEmpty { name }
 
-fun isWebAddress(s: String) =
+private val uriFallbackSchemes = setOf("http", "https")
+
+private fun isWebAddressUriFallback(s: String): Boolean =
     runCatching {
             java.net.URI(s).let {
-                it.scheme?.lowercase() in setOf("http", "https") &&
+                it.scheme?.lowercase() in uriFallbackSchemes &&
                     it.host != null &&
                     it.userInfo == null
             }
         }
         .getOrDefault(false)
 
+fun isWebAddress(s: String): Boolean {
+    val len = s.length
+    val hostStart =
+        when {
+            len > 7 && s.regionMatches(0, "http://", 0, 7, ignoreCase = true) -> 7
+            len > 8 && s.regionMatches(0, "https://", 0, 8, ignoreCase = true) -> 8
+            else -> return false
+        }
+    var i = hostStart
+    var colonPos = -1
+    var prevChar = '\u0000'
+    var labelStart = true
+    while (i < len) {
+        val c = s[i]
+        if (c == '/' || c == '?' || c == '#') break
+        if (c == '@') return false
+        if (c == ':') {
+            if (colonPos >= 0 || i == hostStart || prevChar == '-' || prevChar == '.') {
+                return isWebAddressUriFallback(s)
+            }
+            colonPos = i
+            i++
+            continue
+        }
+        if (colonPos >= 0) {
+            if (c !in '0'..'9') return isWebAddressUriFallback(s)
+        } else {
+            val isAlnum = (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9')
+            if (isAlnum) {
+                labelStart = false
+            } else if (c == '-') {
+                if (labelStart) return isWebAddressUriFallback(s)
+            } else if (c == '.') {
+                if (labelStart || prevChar == '-') return isWebAddressUriFallback(s)
+                labelStart = true
+            } else {
+                return isWebAddressUriFallback(s)
+            }
+        }
+        prevChar = c
+        i++
+    }
+    val hostEnd = if (colonPos >= 0) colonPos else i
+    if (hostEnd == hostStart) return false
+    val lastHostChar = s[hostEnd - 1]
+    if (lastHostChar == '-' || lastHostChar == '.') return isWebAddressUriFallback(s)
+    if (colonPos >= 0 && colonPos + 1 == i) return isWebAddressUriFallback(s)
+
+    while (i < len) {
+        val c = s[i]
+        val ok =
+            (c in 'a'..'z') ||
+                (c in 'A'..'Z') ||
+                (c in '0'..'9') ||
+                c == '/' ||
+                c == '?' ||
+                c == '#' ||
+                c == '&' ||
+                c == '=' ||
+                c == '-' ||
+                c == '.' ||
+                c == '_' ||
+                c == '~' ||
+                c == ':' ||
+                c == '@' ||
+                c == '+' ||
+                c == '$' ||
+                c == ',' ||
+                c == ';' ||
+                c == '!' ||
+                c == '\'' ||
+                c == '(' ||
+                c == ')' ||
+                c == '*'
+        if (!ok) return isWebAddressUriFallback(s)
+        i++
+    }
+    return true
+}
+
+internal fun utf8ReaderSkippingBom(input: InputStream): Reader {
+    val bis = if (input is BufferedInputStream) input else BufferedInputStream(input, 32768)
+    bis.mark(3)
+    val b0 = bis.read()
+    val b1 = bis.read()
+    val b2 = bis.read()
+    if (b0 != 0xEF || b1 != 0xBB || b2 != 0xBF) {
+        bis.reset()
+    }
+    return InputStreamReader(bis, Charsets.UTF_8)
+}
+
+internal fun JsonReader.nextScalarString(): String =
+    when (peek()) {
+        JsonToken.STRING,
+        JsonToken.NUMBER -> nextString().let { if (it == "null") "" else it }
+        JsonToken.BOOLEAN -> nextBoolean().toString()
+        JsonToken.NULL -> {
+            nextNull()
+            ""
+        }
+        else -> {
+            skipValue()
+            ""
+        }
+    }
+
+internal fun JsonReader.nextNullableScalarString(): String? =
+    when (peek()) {
+        JsonToken.STRING,
+        JsonToken.NUMBER -> nextString()
+        JsonToken.BOOLEAN -> nextBoolean().toString()
+        JsonToken.NULL -> {
+            nextNull()
+            null
+        }
+        else -> {
+            skipValue()
+            null
+        }
+    }
+
+internal fun JsonReader.nextOptInt(): Int =
+    when (peek()) {
+        JsonToken.NUMBER -> runCatching { nextDouble().toInt() }.getOrDefault(0)
+        JsonToken.STRING -> nextString().trim().let { it.toIntOrNull() ?: it.toDoubleOrNull()?.toInt() ?: 0 }
+        JsonToken.BOOLEAN -> if (nextBoolean()) 1 else 0
+        JsonToken.NULL -> {
+            nextNull()
+            0
+        }
+        else -> {
+            skipValue()
+            0
+        }
+    }
+
+internal fun JsonReader.nextRequiredLong(): Long =
+    when (peek()) {
+        JsonToken.NUMBER -> nextLong()
+        JsonToken.STRING -> nextString().trim().toLong()
+        else -> throw JSONException("Expected long")
+    }
+
+internal fun countryKeyIndex(key: String): Int =
+    when (key) {
+        "origin_country" -> 0
+        "originCountry" -> 1
+        "production_countries" -> 2
+        "country" -> 3
+        "countries" -> 4
+        "countryCode" -> 5
+        "country_code" -> 6
+        else -> -1
+    }
+
+private fun readCountryObjectIsUs(reader: JsonReader): Boolean {
+    var iso: String? = null
+    var cname: String? = null
+    reader.beginObject()
+    while (reader.hasNext()) {
+        when (reader.nextName()) {
+            "iso_3166_1" ->
+                if (reader.peek() != JsonToken.NULL) iso = reader.nextNullableScalarString()
+                else reader.nextNull()
+            "name" ->
+                if (reader.peek() != JsonToken.NULL) cname = reader.nextNullableScalarString()
+                else reader.nextNull()
+            else -> reader.skipValue()
+        }
+    }
+    reader.endObject()
+    return inUS(iso ?: cname.orEmpty())
+}
+
+internal class CountryTracker {
+    var presentMask = 0
+    var usMask = 0
+
+    fun reset() {
+        presentMask = 0
+        usMask = 0
+    }
+
+    fun readField(idx: Int, reader: JsonReader) {
+        when (reader.peek()) {
+            JsonToken.NULL -> reader.nextNull()
+            JsonToken.STRING,
+            JsonToken.NUMBER,
+            JsonToken.BOOLEAN -> {
+                val s = reader.nextScalarString()
+                val trimmed = s.trim()
+                if (trimmed.isNotEmpty() && trimmed != "[]") {
+                    presentMask = presentMask or (1 shl idx)
+                    if (inUS(s)) usMask = usMask or (1 shl idx)
+                }
+            }
+            JsonToken.BEGIN_ARRAY -> {
+                reader.beginArray()
+                var count = 0
+                var anyUs = false
+                while (reader.hasNext()) {
+                    count++
+                    when (reader.peek()) {
+                        JsonToken.STRING -> if (inUS(reader.nextString())) anyUs = true
+                        JsonToken.BEGIN_OBJECT -> if (readCountryObjectIsUs(reader)) anyUs = true
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endArray()
+                if (count > 0) {
+                    presentMask = presentMask or (1 shl idx)
+                    if (anyUs) usMask = usMask or (1 shl idx)
+                }
+            }
+            JsonToken.BEGIN_OBJECT -> {
+                val isUs = readCountryObjectIsUs(reader)
+                presentMask = presentMask or (1 shl idx)
+                if (isUs) usMask = usMask or (1 shl idx)
+            }
+            else -> reader.skipValue()
+        }
+    }
+
+    fun hasCountryKey(): Boolean = presentMask != 0
+
+    fun isUs(): Boolean {
+        if (presentMask == 0) return false
+        val firstIdx = Integer.numberOfTrailingZeros(presentMask)
+        return (usMask and (1 shl firstIdx)) != 0
+    }
+}
+
+private val castSplitDelimiters = charArrayOf(',', ';', '|')
+
+internal fun JsonReader.readCastTokens(target: MutableList<String>?): MutableList<String>? {
+    var list = target
+    when (peek()) {
+        JsonToken.STRING -> {
+            val raw = nextString()
+            if (raw.isNotEmpty()) {
+                val out = list ?: ArrayList<String>().also { list = it }
+                for (part in raw.split(*castSplitDelimiters)) {
+                    out.add(part.trim())
+                }
+            }
+        }
+        JsonToken.BEGIN_ARRAY -> {
+            beginArray()
+            while (hasNext()) {
+                when (peek()) {
+                    JsonToken.STRING -> {
+                        val out = list ?: ArrayList<String>().also { list = it }
+                        out.add(nextString().trim())
+                    }
+                    JsonToken.BEGIN_OBJECT -> {
+                        var personName = ""
+                        beginObject()
+                        while (hasNext()) {
+                            if (nextName() == "name") personName = nextScalarString()
+                            else skipValue()
+                        }
+                        endObject()
+                        val out = list ?: ArrayList<String>().also { list = it }
+                        out.add(personName.trim())
+                    }
+                    else -> skipValue()
+                }
+            }
+            endArray()
+        }
+        else -> skipValue()
+    }
+    return list
+}
+
+internal fun finishCastList(
+    castTokens: List<String>?,
+    actorTokens: List<String>?,
+): List<String> {
+    if (castTokens == null && actorTokens == null) return emptyList()
+    val names = LinkedHashSet<String>((castTokens?.size ?: 0) + (actorTokens?.size ?: 0))
+    castTokens?.forEach {
+        if (it.length in 2..100 && !it.equals("null", true) && !it.contains("://")) names.add(it)
+    }
+    actorTokens?.forEach {
+        if (it.length in 2..100 && !it.equals("null", true) && !it.contains("://")) names.add(it)
+    }
+    return if (names.isEmpty()) emptyList() else names.toList()
+}
+
 interface Catalog {
     fun titles(): List<Item>
 }
 
+private fun JsonReader.readMarkerSpan(): Span? {
+    if (peek() != JsonToken.BEGIN_ARRAY) {
+        skipValue()
+        return null
+    }
+    beginArray()
+    val start = nextRequiredLong()
+    val end = nextRequiredLong()
+    while (hasNext()) skipValue()
+    endArray()
+    return Span(start, end)
+}
+
+private fun readFileCatalogItem(reader: JsonReader): Item? {
+    var title: String? = null
+    var url: String? = null
+    var version: String? = null
+    var show = ""
+    var season = 0
+    var episode = 0
+    var genre = ""
+    var description = ""
+    var mime = ""
+    var artworkUrl = ""
+    var intro: Span? = null
+    var credits: Span? = null
+    var post: Long? = null
+    var castTokens: MutableList<String>? = null
+    var actorTokens: MutableList<String>? = null
+    val country = CountryTracker()
+
+    reader.beginObject()
+    while (reader.hasNext()) {
+        val key = reader.nextName()
+        val cIdx = countryKeyIndex(key)
+        if (cIdx >= 0) {
+            country.readField(cIdx, reader)
+            continue
+        }
+        when (key) {
+            "title" -> title = reader.nextNullableScalarString()
+            "url" -> url = reader.nextNullableScalarString()
+            "version" -> version = reader.nextNullableScalarString()
+            "show" -> show = reader.nextScalarString()
+            "season" -> season = reader.nextOptInt()
+            "episode" -> episode = reader.nextOptInt()
+            "genre" -> genre = reader.nextScalarString()
+            "description" -> description = reader.nextScalarString()
+            "mime" -> mime = reader.nextScalarString()
+            "artworkUrl" -> artworkUrl = reader.nextScalarString()
+            "introMs" -> intro = reader.readMarkerSpan()
+            "creditsMs" -> credits = reader.readMarkerSpan()
+            "postMs" -> post = reader.nextRequiredLong()
+            "cast" -> castTokens = reader.readCastTokens(castTokens)
+            "actors" -> actorTokens = reader.readCastTokens(actorTokens)
+            else -> reader.skipValue()
+        }
+    }
+    reader.endObject()
+
+    if (!country.isUs()) return null
+    val validUrl = requireNotNull(url)
+    require(isWebAddress(validUrl))
+    val validTitle = requireNotNull(title)
+    val validVersion = requireNotNull(version).also { require(it.isNotBlank()) }
+    require(validTitle.isNotBlank() && (show.isBlank() || (season > 0 && episode > 0)))
+    return Item(
+        validTitle,
+        validUrl,
+        if (show.isEmpty()) R.drawable.ridge else R.drawable.harbor,
+        genre = genre,
+        castNames = finishCastList(castTokens, actorTokens),
+        show = show,
+        season = season,
+        episode = episode,
+        version = validVersion + "|" + hash(validUrl),
+        intro = intro,
+        credits = credits,
+        post = post,
+        description = description,
+        mime = mime.ifEmpty { null },
+        artworkUrl = artworkUrl.trim().takeIf(::isWebAddress),
+    )
+}
+
 class FileCatalog(private val file: File) : Catalog {
     override fun titles(): List<Item> {
-        val a = JSONArray(file.readText())
-        val items =
-            (0 until a.length()).mapNotNull { i ->
-                val j = a.getJSONObject(i)
-                if (!usTitle(j)) return@mapNotNull null
-                fun marker(key: String): Span? =
-                    j.optJSONArray(key)?.let { Span(it.getLong(0), it.getLong(1)) }
-                val show = j.optString("show")
-                val url = j.getString("url")
-                require(isWebAddress(url))
-                Item(
-                        j.getString("title"),
-                        url,
-                        if (show.isEmpty()) R.drawable.ridge else R.drawable.harbor,
-                        genre = j.optString("genre"),
-                        castNames = catalogCast(j),
-                        show = show,
-                        season = j.optInt("season"),
-                        episode = j.optInt("episode"),
-                        version =
-                            j.getString("version").also { require(it.isNotBlank()) } +
-                                "|" +
-                                hash(url),
-                        intro = marker("introMs"),
-                        credits = marker("creditsMs"),
-                        post = if (j.has("postMs")) j.getLong("postMs") else null,
-                        description = j.optString("description"),
-                        mime = j.optString("mime").ifEmpty { null },
-                        artworkUrl = j.optString("artworkUrl").trim().takeIf(::isWebAddress),
-                    )
-                    .also {
-                        require(
-                            it.title.isNotBlank() &&
-                                (show.isBlank() || (it.season > 0 && it.episode > 0))
-                        )
-                    }
+        val items = ArrayList<Item>()
+        val seenIds = HashSet<String>()
+        file.inputStream().buffered(32768).use { stream ->
+            JsonReader(utf8ReaderSkippingBom(stream)).use { reader ->
+                reader.isLenient = true
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    val item = readFileCatalogItem(reader) ?: continue
+                    require(seenIds.add(item.id))
+                    items.add(item)
+                }
+                reader.endArray()
             }
+        }
         if (items.isEmpty()) throw NoUS()
-        require(items.distinctBy { it.id }.size == items.size)
         return items.sortedWith(compareBy({ it.show }, { it.season }, { it.episode }))
     }
 }
@@ -292,19 +666,93 @@ data class Program(
         get() = if (subtitle.isBlank() || subtitle == name) name else "$name · $subtitle"
 }
 
+private val xmltvFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss Z")
+
+private fun digits2(s: String, idx: Int): Int {
+    val a = s[idx] - '0'
+    val b = s[idx + 1] - '0'
+    return if (a in 0..9 && b in 0..9) a * 10 + b else -1
+}
+
+private fun digits4(s: String, idx: Int): Int {
+    val a = digits2(s, idx)
+    val b = digits2(s, idx + 2)
+    return if (a >= 0 && b >= 0) a * 100 + b else -1
+}
+
+private fun maxDaysInMonth(year: Int, month: Int): Int =
+    when (month) {
+        1, 3, 5, 7, 8, 10, 12 -> 31
+        4, 6, 9, 11 -> 30
+        2 -> if ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)) 29 else 28
+        else -> 0
+    }
+
+internal fun parseXmltvTime(raw: String?): Long? {
+    if (raw == null) return null
+    var start = 0
+    var end = raw.length
+    while (start < end && raw[start] <= ' ') start++
+    while (end > start && raw[end - 1] <= ' ') end--
+    val len = end - start
+    if (len == 14 || (len == 20 && raw[start + 14] == ' ')) {
+        val year = digits4(raw, start)
+        val month = digits2(raw, start + 4)
+        val day = digits2(raw, start + 6)
+        val hour = digits2(raw, start + 8)
+        val minute = digits2(raw, start + 10)
+        val second = digits2(raw, start + 12)
+        if (
+            year >= 0 &&
+                month in 1..12 &&
+                day in 1..maxDaysInMonth(year, month) &&
+                hour in 0..23 &&
+                minute in 0..59 &&
+                second in 0..59
+        ) {
+            val offsetSeconds =
+                if (len == 14) 0
+                else {
+                    val signChar = raw[start + 15]
+                    val sign = if (signChar == '+') 1 else if (signChar == '-') -1 else 0
+                    val offH = digits2(raw, start + 16)
+                    val offM = digits2(raw, start + 18)
+                    if (
+                        sign == 0 ||
+                            offH !in 0..18 ||
+                            offM !in 0..59 ||
+                            (offH == 18 && offM > 0)
+                    ) {
+                        Int.MIN_VALUE
+                    } else {
+                        sign * (offH * 3600 + offM * 60)
+                    }
+                }
+            if (offsetSeconds != Int.MIN_VALUE) {
+                var y = year
+                if (month <= 2) y -= 1
+                val era = (if (y >= 0) y else y - 399) / 400
+                val yoe = y - era * 400
+                val doy = (153 * (month + (if (month > 2) -3 else 9)) + 2) / 5 + day - 1
+                val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+                val epochDay = era * 146097L + doe - 719468L
+                val epochSecond =
+                    epochDay * 86400L + hour * 3600L + minute * 60L + second - offsetSeconds
+                return epochSecond * 1000L
+            }
+        }
+    }
+    return runCatching {
+            val trimmed = raw.trim()
+            val normalized = if (trimmed.length == 14) "$trimmed +0000" else trimmed
+            OffsetDateTime.parse(normalized, xmltvFormatter).toInstant().toEpochMilli()
+        }
+        .getOrNull()
+}
+
 fun guide(input: InputStream, clock: Long): Map<String, List<Program>> {
     val groups = mutableMapOf<String, MutableList<Program>>()
-    val fmt = DateTimeFormatter.ofPattern("yyyyMMddHHmmss Z")
-    fun time(s: String?) =
-        runCatching {
-                OffsetDateTime.parse(
-                        s!!.trim().let { if (it.length == 14) "$it +0000" else it },
-                        fmt,
-                    )
-                    .toInstant()
-                    .toEpochMilli()
-            }
-            .getOrNull()
+    val bufferedInput = if (input is BufferedInputStream) input else BufferedInputStream(input, 32768)
     val factory = SAXParserFactory.newInstance()
     runCatching { factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
     factory.setFeature("http://xml.org/sax/features/external-general-entities", false)
@@ -312,7 +760,7 @@ fun guide(input: InputStream, clock: Long): Map<String, List<Program>> {
     factory
         .newSAXParser()
         .parse(
-            input,
+            bufferedInput,
             object : DefaultHandler() {
                 var key = ""
                 var start: Long? = null
@@ -327,8 +775,8 @@ fun guide(input: InputStream, clock: Long): Map<String, List<Program>> {
                 override fun startElement(uri: String, l: String, q: String, a: Attributes) {
                     if (q == "programme") {
                         key = a.getValue("channel").orEmpty()
-                        start = time(a.getValue("start"))
-                        end = time(a.getValue("stop"))
+                        start = parseXmltvTime(a.getValue("start"))
+                        end = parseXmltvTime(a.getValue("stop"))
                         name = ""
                         subtitle = ""
                         category = ""
@@ -487,11 +935,13 @@ class BufferPlan(
     fun retry(): Long? = listOf(1000L, 2500L, 5000L).getOrNull(tries++)
 }
 
+private val nonAlnumRegex = Regex("""[^a-z0-9]+""")
+
 internal fun normalizeChannelName(raw: String): String =
     scrubTitle(raw, enabled = true, includeRegionBadges = false)
         .title
         .lowercase()
-        .replace(Regex("""[^a-z0-9]+"""), " ")
+        .replace(nonAlnumRegex, " ")
         .trim()
 
 fun findBackupStream(
