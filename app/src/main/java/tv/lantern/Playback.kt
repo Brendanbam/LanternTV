@@ -60,6 +60,14 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
     var testMode by mutableStateOf(false)
     var plan = BufferPlan()
     var retry: Job? = null
+    val lifecycleGuard = PlayerLifecycleGuard()
+    val reconnectManager = StreamReconnectManager()
+    val watchdog = PlaybackWatchdog()
+    val failoverManager = StreamFailoverManager()
+    val trackPreferences = TrackPreferenceStore(prefs)
+    val loudnessController = AudioLoudnessController()
+    private var activeListener: Player.Listener? = null
+    private var pendingChannelVolumeRamp = false
     var started = false
     var foreground = true
     var pauseRequested = false
@@ -97,12 +105,22 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         }
     }
 
+    private fun releasePlayerOnly() {
+        loudnessController.release()
+        watchdog.reset()
+        val old = player
+        val oldListener = activeListener
+        player = null
+        activeListener = null
+        lifecycleGuard.safeRelease(old, oldListener)
+        playing = false
+    }
+
     fun release() {
         retry?.cancel()
-        val old = player
-        player = null
-        old?.release()
-        playing = false
+        retry = null
+        lifecycleGuard.beginSession()
+        releasePlayerOnly()
     }
 
     fun handOff() {
@@ -180,6 +198,9 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
             } else m
         testMode = simulate
         current = chosen
+        failoverManager.startSession(chosen)
+        reconnectManager.reset()
+        pendingChannelVolumeRamp = chosen.live
         detectedQuality = ""
         detectedFps = 0
         detectedHdr = false
@@ -205,60 +226,137 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         prepare()
     }
 
+    fun availableBackups(): List<Item> {
+        if (!current.live) return emptyList()
+        val channels = channelsProvider()
+        if (channels.isEmpty()) return emptyList()
+        val tried = triedFailoverIds + failoverManager.triedIds + current.id
+        val untried =
+            failoverManager.findAlternates(
+                failed = current,
+                channels = channels,
+                triedIds = tried,
+                health = mirrorHealth,
+            )
+        if (untried.isNotEmpty()) return untried
+        return failoverManager.findAlternates(
+            failed = current,
+            channels = channels,
+            triedIds = setOf(current.id),
+            health = mirrorHealth,
+        )
+    }
+
+    fun switchToBackup(backup: Item) {
+        if (destination.isNotEmpty()) {
+            notice = "Back to tablet first to change programs."
+            return
+        }
+        if (backup.url.isBlank()) return
+        val previous = current
+        checkpoint()
+        release()
+        failoverManager.recordManualSwitch(previous, backup)
+        triedFailoverIds.add(previous.id)
+        reconnectManager.reset()
+        pendingChannelVolumeRamp = backup.live
+        testMode = false
+        current = backup
+        detectedQuality = ""
+        detectedFps = 0
+        detectedHdr = false
+        detectedAudioChannels = 0
+        lastHealthyMarkAt = 0L
+        position = 0
+        length = 0
+        seekable = false
+        finished = false
+        cancelled = false
+        failed = false
+        counter = 0
+        ignored.clear()
+        undo = null
+        pauseRequested = false
+        val backupFloor = liveBufferFloor(backup)
+        plan = BufferPlan(initialLevel = maxOf(backupFloor, 1), minLevel = backupFloor)
+        if (backup.live) {
+            if (text("channel") != backup.id) save("previous", text("channel"))
+            save("recentChannels", recordChannel(text("recentChannels"), backup.id))
+            save("channel", backup.id)
+        }
+        save("current", backup.id)
+        val cleanName = scrubTitle(backup.title, flag("cleanTitles", true)).title
+        notice = "Switched to backup: $cleanName"
+        onStarted(backup)
+        prepare()
+    }
+
     fun prepare() {
         if (!foreground || destination.isNotEmpty()) return
         release()
+        val token = lifecycleGuard.currentToken
         started = false
         failed = false
         status = if (plan.tries > 0) "Reconnecting…" else "Loading…"
         bufferSince = SystemClock.elapsedRealtime()
         val steady = plan.resilient
-        val load =
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    plan.minBufferMs,
-                    plan.maxBufferMs,
-                    plan.startBufferMs,
-                    plan.rebufferMs,
-                )
-                .build()
-        val builder = ExoPlayer.Builder(ctx).setLoadControl(load)
-        if (testMode && !steady) {
-            val normal = androidx.media3.datasource.DefaultDataSource.Factory(ctx)
-            val slow =
+        val lowRam = isLowRamTvDevice(ctx)
+        val bufferProfile = resolveBufferProfile(isLive = current.live, plan = plan, lowRam = lowRam)
+        val load = buildLoadControl(bufferProfile)
+        val renderers = buildRenderersFactory(ctx)
+        val dataSourceFactory =
+            if (testMode && !steady) {
+                val normal = androidx.media3.datasource.DefaultDataSource.Factory(ctx)
                 androidx.media3.datasource.DataSource.Factory {
                     SlowSource(normal.createDataSource())
                 }
-            builder.setMediaSourceFactory(
-                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(slow)
-            )
-        }
-        val p = builder.build()
-        if (flag("cc"))
-            p.trackSelectionParameters =
-                p.trackSelectionParameters
-                    .buildUpon()
-                    .setPreferredTextLanguage("en")
-                    .setSelectUndeterminedTextLanguage(true)
+            } else {
+                androidx.media3.datasource.DefaultDataSource.Factory(ctx)
+            }
+        val mediaSourceFactory =
+            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(LanternLoadErrorHandlingPolicy(current.live))
+        val p =
+            lifecycleGuard.registerPlayer(
+                ExoPlayer.Builder(ctx, renderers)
+                    .setLoadControl(load)
+                    .setMediaSourceFactory(mediaSourceFactory)
                     .build()
-        player = p
-        p.setAudioAttributes(AudioAttributes.DEFAULT, true)
-        p.setHandleAudioBecomingNoisy(true)
+            )
+        p.setWakeMode(C.WAKE_MODE_NETWORK)
+        var trackParams =
+            trackPreferences.applyPreferences(
+                base = p.trackSelectionParameters,
+                item = current,
+                globalCaptionsEnabled = flag("cc"),
+            )
         if (steady && flag("autoBuffer", true)) {
             val maxBitrate = if (plan.level >= 2) 1200000 else 1800000
             val maxWidth = if (plan.level >= 2) 960 else 1280
             val maxHeight = if (plan.level >= 2) 540 else 720
-            p.trackSelectionParameters =
-                p.trackSelectionParameters
+            trackParams =
+                trackParams
                     .buildUpon()
                     .setMaxVideoBitrate(maxBitrate)
                     .setMaxVideoSize(maxWidth, maxHeight)
                     .build()
         }
-        p.addListener(
+        p.trackSelectionParameters = trackParams
+        player = p
+        p.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        p.setHandleAudioBecomingNoisy(true)
+        if (pendingChannelVolumeRamp && current.live && !pauseRequested) {
+            runCatching { p.volume = AudioLoudnessController.CHANNEL_RAMP_START_VOLUME }
+        }
+        val listener =
             object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    if (!lifecycleGuard.isCurrent(token) || player !== p) return
+                    loudnessController.attach(audioSessionId, flag("loudness", true))
+                }
+
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
-                    if (player !== p) return
+                    if (!lifecycleGuard.isCurrent(token) || player !== p) return
                     val h = videoSize.height
                     detectedQuality =
                         when {
@@ -271,7 +369,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
-                    if (player !== p) return
+                    if (!lifecycleGuard.isCurrent(token) || player !== p) return
                     var fps = 0
                     var hdr = false
                     var audioCh = 0
@@ -294,11 +392,12 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    if (player === p) recover()
+                    if (!lifecycleGuard.isCurrent(token) || player !== p) return
+                    recover(error)
                 }
 
                 override fun onPlaybackStateChanged(state: Int) {
-                    if (player !== p) return
+                    if (!lifecycleGuard.isCurrent(token) || player !== p) return
                     when (state) {
                         Player.STATE_IDLE -> Unit
                         Player.STATE_READY -> {
@@ -308,6 +407,14 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                             readySince = SystemClock.elapsedRealtime()
                             seekable = !current.live && p.isCurrentMediaItemSeekable
                             if (p.duration > 0) length = p.duration
+                            if (pendingChannelVolumeRamp && current.live) {
+                                pendingChannelVolumeRamp = false
+                                if (p.playWhenReady) {
+                                    loudnessController.smoothChannelVolume(p, 1.0f, scope)
+                                } else {
+                                    runCatching { p.volume = 1.0f }
+                                }
+                            }
                         }
                         Player.STATE_BUFFERING -> {
                             bufferSince = SystemClock.elapsedRealtime()
@@ -321,10 +428,11 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                                         prefs.edit().putInt("steadyLevel" + current.id, plan.level).apply()
                                         notice = "Auto-buffer adjusted to ${plan.label}."
                                     }
-                                    scope.launch {
+                                    lifecycleGuard.launchEscalation(scope, token) {
                                         yield()
                                         if (
-                                            player === p &&
+                                            lifecycleGuard.isCurrent(token) &&
+                                                player === p &&
                                                 p.playbackState == Player.STATE_BUFFERING
                                         ) {
                                             if (!current.live) position = p.currentPosition
@@ -338,7 +446,8 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                     }
                 }
             }
-        )
+        activeListener = listener
+        p.addListener(listener)
         val b = MediaItem.Builder().setUri(current.url)
         current.mime?.let { b.setMimeType(it) }
         if (current.local) {
@@ -360,52 +469,95 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         p.playWhenReady = !pauseRequested
     }
 
-    fun recover() {
-        if (retry?.isActive == true) return
-        val wait = plan.retry()
-        retry =
-            scope.launch {
-                yield()
+    @JvmOverloads
+    fun recover(error: PlaybackException? = null) {
+        if (lifecycleGuard.retryJob?.isActive == true || retry?.isActive == true) return
+        val token = lifecycleGuard.currentToken
+        when (val action = reconnectManager.onError(error, current.live)) {
+            RecoveryAction.SeekLiveEdge -> {
                 val p = player
-                if (p != null && p.currentPosition > 0 && !current.live)
-                    position = p.currentPosition
-                player = null
-                p?.release()
-                playing = false
-                if (wait == null) {
-                    if (current.live) mirrorHealth.recordFailure(current.id)
-                    if (current.live && flag("autoFailover", true)) {
-                        triedFailoverIds.add(current.id)
-                        val backup =
-                            findBackupStream(current, channelsProvider(), triedFailoverIds, mirrorHealth)
-                        if (backup != null) {
-                            val cleanName = scrubTitle(backup.title, flag("cleanTitles", true)).title
-                            notice = "Stream unavailable · Switched to backup: $cleanName"
-                            current = backup
-                            position = 0
-                            val backupFloor = liveBufferFloor(backup)
-                            plan = BufferPlan(initialLevel = maxOf(backupFloor, 1), minLevel = backupFloor)
-                            save("channel", backup.id)
-                            save("current", backup.id)
-                            retry = null
-                            prepare()
-                            return@launch
-                        }
-                    }
-                    failed = true
-                    status = "Can’t play this stream."
-                    return@launch
+                if (p != null && current.live) {
+                    status = "Reconnecting…"
+                    bufferSince = SystemClock.elapsedRealtime()
+                    watchdog.reset()
+                    p.seekToDefaultPosition()
+                    p.prepare()
+                    p.playWhenReady = !pauseRequested
+                } else {
+                    prepare()
                 }
-                if (flag("autoBuffer", true) && !current.local && plan.escalateOnReconnect()) {
-                    save("steady" + current.id, true)
-                    prefs.edit().putInt("steadyLevel" + current.id, plan.level).apply()
-                    notice = "Buffer lengthened to ${plan.label} (${plan.minBufferMs / 1000}s) to reduce reconnecting."
-                }
-                status = "Reconnecting…  ${plan.tries} / 3  ·  ${plan.label} buffer"
-                delay(wait)
-                retry = null
-                prepare()
             }
+            is RecoveryAction.SilentReconnect -> {
+                val job =
+                    lifecycleGuard.launchRetry(scope, token) { sessionToken ->
+                        yield()
+                        if (!lifecycleGuard.isCurrent(sessionToken)) return@launchRetry
+                        val p = player
+                        if (p != null && p.currentPosition > 0 && !current.live) {
+                            position = p.currentPosition
+                        }
+                        releasePlayerOnly()
+                        plan.tries = action.attempt
+                        if (flag("autoBuffer", true) && !current.local && plan.escalateOnReconnect()) {
+                            save("steady" + current.id, true)
+                            prefs.edit().putInt("steadyLevel" + current.id, plan.level).apply()
+                            notice =
+                                "Buffer lengthened to ${plan.label} (${plan.minBufferMs / 1000}s) to reduce reconnecting."
+                        }
+                        status = "Reconnecting…  ${action.attempt} / ${action.maxAttempts}  ·  ${plan.label} buffer"
+                        delay(action.delayMs)
+                        if (!lifecycleGuard.isCurrent(sessionToken)) return@launchRetry
+                        retry = null
+                        prepare()
+                    }
+                retry = job
+            }
+            RecoveryAction.FailoverOrFail -> {
+                val job =
+                    lifecycleGuard.launchRetry(scope, token) { sessionToken ->
+                        yield()
+                        if (!lifecycleGuard.isCurrent(sessionToken)) return@launchRetry
+                        val p = player
+                        if (p != null && p.currentPosition > 0 && !current.live) {
+                            position = p.currentPosition
+                        }
+                        releasePlayerOnly()
+                        if (current.live) mirrorHealth.recordFailure(current.id)
+                        if (current.live && flag("autoFailover", true)) {
+                            triedFailoverIds.add(current.id)
+                            failoverManager.triedIds.addAll(triedFailoverIds)
+                            val backup =
+                                failoverManager.nextBackup(current, channelsProvider(), mirrorHealth)
+                            if (backup != null) {
+                                triedFailoverIds.addAll(failoverManager.triedIds)
+                                val cleanName =
+                                    scrubTitle(backup.title, flag("cleanTitles", true)).title
+                                notice = "Stream unavailable · Switched to backup: $cleanName"
+                                current = backup
+                                position = 0
+                                reconnectManager.reset()
+                                watchdog.reset()
+                                pendingChannelVolumeRamp = true
+                                val backupFloor = liveBufferFloor(backup)
+                                plan =
+                                    BufferPlan(
+                                        initialLevel = maxOf(backupFloor, 1),
+                                        minLevel = backupFloor,
+                                    )
+                                save("channel", backup.id)
+                                save("current", backup.id)
+                                retry = null
+                                prepare()
+                                return@launchRetry
+                            }
+                        }
+                        retry = null
+                        failed = true
+                        status = "Can’t play this stream."
+                    }
+                retry = job
+            }
+        }
     }
 
     fun toggle() {
@@ -493,7 +645,13 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 position = p.currentPosition.coerceAtLeast(0)
                 if (p.duration > 0) length = p.duration
                 seekable = !current.live && p.isCurrentMediaItemSeekable
-                if (now - readySince > 30000 && playing) plan.tries = 0
+                if (readySince > 0L && playing) {
+                    val healthyElapsed = now - readySince
+                    if (healthyElapsed >= reconnectManager.healthyResetThresholdMs) {
+                        plan.tries = 0
+                        reconnectManager.onHealthyPlayback(healthyElapsed)
+                    }
+                }
                 if (current.live && playing && readySince > 0L && now - readySince >= 60_000L && now - lastHealthyMarkAt >= 60_000L) {
                     mirrorHealth.recordSuccess(current.id)
                     lastHealthyMarkAt = now
@@ -530,19 +688,28 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                     }
                 }
             }
-            val stallTimeout =
-                when (plan.level) {
-                    0 -> 20_000L
-                    1 -> 26_000L
-                    2 -> 32_000L
-                    else -> 40_000L
+            when (
+                watchdog.evaluate(
+                    nowMs = now,
+                    playbackState = p.playbackState,
+                    playWhenReady = p.playWhenReady,
+                    isPlaying = p.isPlaying,
+                    currentPositionMs = p.currentPosition,
+                    isLive = current.live,
+                    bufferLevel = plan.level,
+                )
+            ) {
+                WatchdogAction.None -> Unit
+                WatchdogAction.SoftLiveResync -> {
+                    if (current.live && p.playWhenReady) {
+                        status = "Reconnecting…"
+                        bufferSince = now
+                        p.seekToDefaultPosition()
+                        p.prepare()
+                    }
                 }
-            if (
-                p.playbackState == Player.STATE_BUFFERING &&
-                    p.playWhenReady &&
-                    now - bufferSince > stallTimeout
-            )
-                recover()
+                WatchdogAction.TriggerReconnect -> recover()
+            }
             if (playing) active()?.let { (k, s) -> if (flag("auto$k", k == "intro")) skip(s) }
         }
         if (now > undoUntil) undo = null

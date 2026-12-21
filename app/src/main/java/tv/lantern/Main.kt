@@ -698,9 +698,12 @@ class Main : ComponentActivity() {
     }
 
     override fun onStop() {
-        p.foreground = false
-        p.checkpoint()
-        if (p.destination.isEmpty()) p.release()
+        if (::p.isInitialized) {
+            p.foreground = false
+            p.checkpoint()
+            if (p.destination.isEmpty()) p.release()
+            else p.loudnessController.release()
+        }
         super.onStop()
     }
 
@@ -720,7 +723,7 @@ class Main : ComponentActivity() {
 
     override fun onDestroy() {
         tv?.close()
-        p.release()
+        if (::p.isInitialized) p.release()
         super.onDestroy()
     }
 }

@@ -2,7 +2,6 @@
 
 package tv.lantern
 
-import android.util.TypedValue
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -22,7 +21,6 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 
 @Composable
@@ -156,15 +154,21 @@ private fun AmberGlowSeekbar(
 fun Main.Video(expanded: Boolean) {
     val m = p.current
     val local = p.destination == ""
-    fun step(n: Int) {
+    var pendingZapSteps by remember { mutableIntStateOf(0) }
+    LaunchedEffect(m.id) { pendingZapSteps = 0 }
+    fun zapBy(delta: Int) {
         if (m.live && local && channels.isNotEmpty()) {
-            tune(
-                channels[
-                    Math.floorMod(
-                        channels.indexOfFirst { it.id == m.id } + n,
-                        channels.size,
-                    )]
-            )
+            pendingZapSteps += delta
+            val steps = pendingZapSteps
+            p.lifecycleGuard.scheduleZap(p.scope) {
+                pendingZapSteps = 0
+                val currentCh = p.current
+                if (currentCh.live && p.destination.isEmpty() && channels.isNotEmpty()) {
+                    val idx = channels.indexOfFirst { it.id == currentCh.id }
+                    val nextIdx = Math.floorMod((if (idx >= 0) idx else 0) + steps, channels.size)
+                    tune(channels[nextIdx])
+                }
+            }
         }
     }
     var controls by remember(expanded, m) { mutableStateOf(true) }
@@ -242,11 +246,11 @@ fun Main.Video(expanded: Boolean) {
                         true
                     }
                     android.view.KeyEvent.KEYCODE_CHANNEL_UP -> {
-                        if (m.live) step(1)
+                        if (m.live) zapBy(1)
                         true
                     }
                     android.view.KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                        if (m.live) step(-1)
+                        if (m.live) zapBy(-1)
                         true
                     }
                     android.view.KeyEvent.KEYCODE_DPAD_UP -> {
@@ -272,14 +276,7 @@ fun Main.Video(expanded: Boolean) {
             val size = p.text("size", "Large")
             val aspectMode = p.text("aspectMode", "Fit")
             AndroidView(
-                factory = { c ->
-                    PlayerView(c).apply {
-                        useController = false
-                        isFocusable = false
-                        isFocusableInTouchMode = false
-                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    }
-                },
+                factory = { c -> createSurfacePlayerView(c) },
                 modifier = Modifier.matchParentSize(),
                 update = { v ->
                     if (v.player !== ex) v.player = ex
@@ -289,18 +286,7 @@ fun Main.Video(expanded: Boolean) {
                             "Zoom" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                         }
-                    v.subtitleView?.setBottomPaddingFraction(
-                        if (expanded && (controls || !p.playing)) 0.22f else 0.08f
-                    )
-                    v.subtitleView?.setFixedTextSize(
-                        TypedValue.COMPLEX_UNIT_SP,
-                        when (size) {
-                            "Small" -> 15f
-                            "Normal" -> 18f
-                            "Large" -> 26f
-                            else -> 34f
-                        },
-                    )
+                    applyTvCaptionStyle(v.subtitleView, size, expanded, controls || !p.playing)
                 },
                 onRelease = { it.player = null },
             )
@@ -566,36 +552,54 @@ fun Main.Video(expanded: Boolean) {
                 }
             }
         }
-        if (p.status != "" || p.failed) {
-            val statusShape = if (p.failed) roundLg else pill
-            Column(
-                Modifier.align(Alignment.Center)
-                    .clip(statusShape)
-                    .background(glassSurface)
-                    .border(0.75.dp, glassBorder, statusShape)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = gap,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+        if (p.failed) {
+            val backup =
+                remember(
+                    m.id,
+                    channels,
+                    p.failed,
+                    p.triedFailoverIds.size,
+                    p.failoverManager.autoFailoverHops,
                 ) {
-                    if (!p.failed) {
-                        CircularProgressIndicator(
-                            color = amber,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    T(p.status, 15, true, cream)
+                    if (m.live) p.availableBackups().firstOrNull() else null
                 }
-                if (p.failed)
-                    B(if (p.status.startsWith("Check")) "Watch on tablet" else "Try again", true) {
-                        p.plan.tries = 0
-                        p.triedFailoverIds.clear()
-                        p.prepare()
-                    }
+            PlaybackRecoveryOverlay(
+                channelTitle = m.title,
+                isLive = m.live,
+                isHandoffFailure = p.status.startsWith("Check"),
+                statusMessage = p.status,
+                backupChannel = backup,
+                cleanTitles = p.flag("cleanTitles", true),
+                onRetry = {
+                    p.plan.tries = 0
+                    p.reconnectManager.reset()
+                    p.failoverManager.startSession(p.current)
+                    p.triedFailoverIds.clear()
+                    p.prepare()
+                },
+                onSwitchToBackup = { alt -> p.switchToBackup(alt) },
+                onBrowseChannels =
+                    if (m.live && local && channels.isNotEmpty()) {
+                        { surf = true }
+                    } else null,
+                modifier = Modifier.matchParentSize(),
+            )
+        } else if (p.status != "") {
+            Row(
+                Modifier.align(Alignment.Center)
+                    .clip(pill)
+                    .background(glassSurface)
+                    .border(0.75.dp, glassBorder, pill)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(
+                    color = amber,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp),
+                )
+                T(p.status, 15, true, cream)
             }
         }
         if (expanded && !inPipMode) {
@@ -673,13 +677,21 @@ fun Main.Video(expanded: Boolean) {
 @Composable
 fun Main.Tracks(audio: Boolean) {
     val player = p.player ?: return
+    val item = p.current
     val type = if (audio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
     val tracks = player.currentTracks.groups.filter { it.type == type }
     if (tracks.isEmpty()) T("No tracks available for this program.")
     if (!audio)
         B("Off") {
+            p.trackPreferences.saveSubtitlePreference(item, language = null, disabled = true)
             player.trackSelectionParameters =
-                player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type, true).build()
+                player.trackSelectionParameters
+                    .buildUpon()
+                    .clearOverridesOfType(type)
+                    .setTrackTypeDisabled(type, true)
+                    .setPreferredTextLanguage(null)
+                    .setSelectUndeterminedTextLanguage(false)
+                    .build()
             sheet = ""
         }
     tracks.forEachIndexed { g, group ->
@@ -691,6 +703,11 @@ fun Main.Tracks(audio: Boolean) {
                 else if (audio && f.channelCount == 2) "$base · Stereo"
                 else base
             B(extra, group.isTrackSelected(i)) {
+                if (audio) {
+                    p.trackPreferences.saveAudioPreference(item, f.language, f.label ?: base)
+                } else {
+                    p.trackPreferences.saveSubtitlePreference(item, f.language, disabled = false)
+                }
                 player.trackSelectionParameters =
                     player.trackSelectionParameters
                         .buildUpon()
