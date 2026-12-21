@@ -196,9 +196,31 @@ fun Main.scrubbedEpisode(item: Item): ScrubbedTitle =
         includeRegionBadges = false,
     )
 
-fun Main.scrubbedChannel(channel: Item): ScrubbedTitle =
-    scrubTitle(
-        raw = channel.title,
-        enabled = p.flag("cleanTitles", true),
-        includeRegionBadges = true,
+fun Main.cleanedChannel(channel: Item): CleanedChannel =
+    if (p.flag("cleanTitles", true)) {
+        ChannelCleaner.cleanChannel(channel)
+    } else {
+        CleanedChannel(displayTitle = channel.title.trim())
+    }
+
+fun Main.scrubbedChannel(channel: Item): ScrubbedTitle {
+    if (!p.flag("cleanTitles", true)) {
+        return ScrubbedTitle(title = channel.title.trim())
+    }
+    val cleaned = ChannelCleaner.cleanChannel(channel)
+    val badges =
+        buildList {
+            addAll(cleaned.qualityBadges)
+            if (cleaned.regionBadge.isNotBlank() && cleaned.regionBadge !in this) {
+                add(cleaned.regionBadge)
+            }
+            if (cleaned.isBackupFeed) {
+                add("BACKUP")
+            }
+        }
+    return ScrubbedTitle(
+        title = cleaned.displayTitle,
+        subtitle = "",
+        badges = badges,
     )
+}
