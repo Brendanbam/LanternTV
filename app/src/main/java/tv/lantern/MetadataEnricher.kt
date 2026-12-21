@@ -56,42 +56,46 @@ object MetadataEnricher {
             }
         }
         val m = best ?: arr.optJSONObject(0) ?: return null
-        val art =
+        val rawArt =
             m.optString("artworkUrl100")
+                .ifBlank { m.optString("artworkUrl600") }
+                .ifBlank { m.optString("artworkUrl512") }
+                .ifBlank { m.optString("artworkUrl60") }
+        val art =
+            rawArt
                 .takeIf { it.isNotBlank() }
-                ?.replace("100x100bb", "1000x1000bb")
+                ?.replace(Regex("""\d+x\d+bb"""), "1200x1200bb")
+                ?.takeIf(::isWebAddress)
         val millis = m.optLong("trackTimeMillis", 0L)
-        val mins = if (millis > 0L) "${millis / 60000L} min" else ""
+        val duration = if (millis > 0L) formatRuntime("${millis / 60000L} min") else ""
+        val plot = cleanSynopsis(m.optString("longDescription").ifBlank { m.optString("shortDescription") })
         return VodDetails(
-            plot = m.optString("longDescription").ifBlank { m.optString("shortDescription") },
-            director = m.optString("artistName"),
-            genre = m.optString("primaryGenreName"),
-            duration = mins,
+            plot = plot,
+            director = m.optString("artistName").trim(),
+            genre = m.optString("primaryGenreName").trim(),
+            duration = duration,
             releaseDate = m.optString("releaseDate").take(10),
             backdropUrl = art,
-            ageRating = m.optString("contentAdvisoryRating"),
+            ageRating = m.optString("contentAdvisoryRating").trim(),
             trailerUrl = m.optString("previewUrl").takeIf { it.startsWith("http") },
         )
     }
 
     internal fun fetchTvMaze(q: ArtworkQuery, reader: (String) -> String): VodDetails? {
-        val url = "https://api.tvmaze.com/singlesearch/shows?q=${enc(q.title)}&embed=cast"
+        val url = "https://api.tvmaze.com/singlesearch/shows?q=${enc(q.title)}&embed[]=cast&embed[]=images"
         return parseTvMaze(JSONObject(reader(url)))
     }
 
     internal fun parseTvMaze(obj: JSONObject): VodDetails? {
-        val summary =
-            obj.optString("summary")
-                .replace(Regex("<[^>]+>"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
+        val summary = cleanSynopsis(obj.optString("summary"))
         val genres =
             obj.optJSONArray("genres")?.let { g ->
                 (0 until g.length()).mapNotNull { g.optString(it).takeIf { s -> s.isNotBlank() } }
                     .joinToString(" · ")
             }.orEmpty()
+        val embedded = obj.optJSONObject("_embedded")
         val cast =
-            obj.optJSONObject("_embedded")?.optJSONArray("cast")?.let { arr ->
+            embedded?.optJSONArray("cast")?.let { arr ->
                 (0 until minOf(arr.length(), 10)).mapNotNull { idx ->
                     arr.optJSONObject(idx)?.optJSONObject("person")?.optString("name")
                         ?.takeIf { it.isNotBlank() }
@@ -99,15 +103,29 @@ object MetadataEnricher {
             }.orEmpty()
         val rating = obj.optJSONObject("rating")?.optDouble("average", Double.NaN)
             ?.takeIf { !it.isNaN() }?.toString().orEmpty()
+        val widescreenBg =
+            embedded?.optJSONArray("images")?.let { imgs ->
+                (0 until imgs.length())
+                    .asSequence()
+                    .mapNotNull { imgs.optJSONObject(it) }
+                    .filter { it.optString("type").equals("background", ignoreCase = true) }
+                    .mapNotNull { imgObj ->
+                        val res = imgObj.optJSONObject("resolutions")
+                        res?.optJSONObject("original")?.optString("url")?.takeIf(::isWebAddress)
+                            ?: res?.optJSONObject("medium")?.optString("url")?.takeIf(::isWebAddress)
+                    }
+                    .firstOrNull()
+            }
         val img =
-            obj.optJSONObject("image")?.optString("original")?.takeIf { it.startsWith("http") }
-                ?: obj.optJSONObject("image")?.optString("medium")?.takeIf { it.startsWith("http") }
+            widescreenBg
+                ?: obj.optJSONObject("image")?.optString("original")?.takeIf(::isWebAddress)
+                ?: obj.optJSONObject("image")?.optString("medium")?.takeIf(::isWebAddress)
         val runtime = obj.optInt("averageRuntime", obj.optInt("runtime", 0))
         return VodDetails(
             plot = summary,
             cast = cast,
             genre = genres,
-            duration = if (runtime > 0) "$runtime min" else "",
+            duration = if (runtime > 0) formatRuntime("$runtime min") else "",
             releaseDate = obj.optString("premiered"),
             rating = rating,
             backdropUrl = img,
@@ -122,18 +140,42 @@ object MetadataEnricher {
         val searchUrl =
             "https://api.themoviedb.org/3/search/$type?api_key=${enc(key)}&query=${enc(q.title)}$yearParam"
         val searchJson = JSONObject(reader(searchUrl))
-        val id = searchJson.optJSONArray("results")?.optJSONObject(0)?.optInt("id", 0) ?: 0
+        val results = searchJson.optJSONArray("results") ?: return null
+        val id =
+            (0 until results.length())
+                .asSequence()
+                .mapNotNull { results.optJSONObject(it) }
+                .firstOrNull { cand ->
+                    val name = cand.optString("title").ifBlank { cand.optString("name") }
+                    name.equals(q.title, ignoreCase = true)
+                }?.optInt("id", 0)
+                ?: results.optJSONObject(0)?.optInt("id", 0)
+                ?: 0
         if (id <= 0) return null
-        val append = if (q.series) "credits,videos,content_ratings" else "credits,videos,release_dates"
+        val append = if (q.series) "credits,videos,content_ratings,images" else "credits,videos,release_dates,images"
         val detailUrl =
             "https://api.themoviedb.org/3/$type/$id?api_key=${enc(key)}&append_to_response=$append"
         return parseTmdbDetail(JSONObject(reader(detailUrl)), q.series)
     }
 
     internal fun parseTmdbDetail(obj: JSONObject, series: Boolean): VodDetails {
+        val galleryBackdrop =
+            obj.optJSONObject("images")?.optJSONArray("backdrops")?.let { arr ->
+                (0 until arr.length())
+                    .asSequence()
+                    .mapNotNull { arr.optJSONObject(it) }
+                    .filter { it.optDouble("aspect_ratio", 0.0) >= 1.5 }
+                    .maxByOrNull { it.optInt("width", 0) }
+                    ?.optString("file_path")
+                    ?.takeIf { it.startsWith("/") }
+                    ?.let { "https://image.tmdb.org/t/p/w1280$it" }
+            }
         val backdrop =
-            obj.optString("backdrop_path").takeIf { it.startsWith("/") }
-                ?.let { "https://image.tmdb.org/t/p/w1280$it" }
+            galleryBackdrop
+                ?: obj.optString("backdrop_path").takeIf { it.startsWith("/") }
+                    ?.let { "https://image.tmdb.org/t/p/w1280$it" }
+                ?: obj.optString("poster_path").takeIf { it.startsWith("/") }
+                    ?.let { "https://image.tmdb.org/t/p/w780$it" }
         val genres =
             obj.optJSONArray("genres")?.let { g ->
                 (0 until g.length()).mapNotNull { g.optJSONObject(it)?.optString("name") }
@@ -152,7 +194,10 @@ object MetadataEnricher {
                     .firstOrNull { it.optString("job") == "Director" }
                     ?.optString("name").orEmpty()
             }.orEmpty()
-        val runtime = obj.optInt("runtime", 0)
+        val runtime =
+            obj.optInt("runtime", 0).takeIf { it > 0 }
+                ?: obj.optJSONArray("episode_run_time")?.optInt(0, 0)?.takeIf { it > 0 }
+                ?: 0
         val rating = obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
             ?.let { String.format(java.util.Locale.US, "%.1f", it) }.orEmpty()
         val trailerKey =
@@ -184,11 +229,11 @@ object MetadataEnricher {
                 }.orEmpty()
             }
         return VodDetails(
-            plot = obj.optString("overview"),
+            plot = cleanSynopsis(obj.optString("overview")),
             cast = cast,
             director = director,
             genre = genres,
-            duration = if (runtime > 0) "$runtime min" else "",
+            duration = if (runtime > 0) formatRuntime("$runtime min") else "",
             releaseDate = obj.optString("release_date").ifBlank { obj.optString("first_air_date") },
             rating = rating,
             backdropUrl = backdrop,
@@ -198,19 +243,36 @@ object MetadataEnricher {
     }
 }
 
+private fun normalizeMergedDetails(details: VodDetails): VodDetails =
+    details.copy(
+        plot = cleanSynopsis(details.plot),
+        duration = formatRuntime(details.duration).ifBlank {
+            details.duration.trim().takeUnless {
+                it.equals("N/A", ignoreCase = true) ||
+                    it.equals("unknown", ignoreCase = true) ||
+                    it == "0" ||
+                    it == "00:00:00"
+            }.orEmpty()
+        },
+        backdropUrl = details.backdropUrl?.trim()?.takeIf { it.isNotBlank() },
+        trailerUrl = details.trailerUrl?.trim()?.takeIf { it.isNotBlank() },
+    )
+
 fun mergeVodDetails(primary: VodDetails?, enriched: VodDetails?): VodDetails? {
-    if (primary == null) return enriched
-    if (enriched == null) return primary
+    val cleanPrimary = primary?.let(::normalizeMergedDetails)
+    val cleanEnriched = enriched?.let(::normalizeMergedDetails)
+    if (cleanPrimary == null) return cleanEnriched
+    if (cleanEnriched == null) return cleanPrimary
     return VodDetails(
-        plot = primary.plot.ifBlank { enriched.plot },
-        cast = (primary.cast + enriched.cast).distinctBy { it.lowercase() },
-        director = primary.director.ifBlank { enriched.director },
-        genre = primary.genre.ifBlank { enriched.genre },
-        duration = primary.duration.ifBlank { enriched.duration },
-        releaseDate = primary.releaseDate.ifBlank { enriched.releaseDate },
-        rating = primary.rating.ifBlank { enriched.rating },
-        backdropUrl = primary.backdropUrl ?: enriched.backdropUrl,
-        ageRating = primary.ageRating.ifBlank { enriched.ageRating },
-        trailerUrl = primary.trailerUrl ?: enriched.trailerUrl,
+        plot = cleanPrimary.plot.ifBlank { cleanEnriched.plot },
+        cast = (cleanPrimary.cast + cleanEnriched.cast).distinctBy { it.lowercase() },
+        director = cleanPrimary.director.ifBlank { cleanEnriched.director },
+        genre = cleanPrimary.genre.ifBlank { cleanEnriched.genre },
+        duration = cleanPrimary.duration.ifBlank { cleanEnriched.duration },
+        releaseDate = cleanPrimary.releaseDate.ifBlank { cleanEnriched.releaseDate },
+        rating = cleanPrimary.rating.ifBlank { cleanEnriched.rating },
+        backdropUrl = cleanPrimary.backdropUrl ?: cleanEnriched.backdropUrl,
+        ageRating = cleanPrimary.ageRating.ifBlank { cleanEnriched.ageRating },
+        trailerUrl = cleanPrimary.trailerUrl ?: cleanEnriched.trailerUrl,
     )
 }
