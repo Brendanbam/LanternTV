@@ -25,9 +25,68 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+
+internal const val MULTI_VIEW_MAX_RETRIES = 4
+internal val MULTI_VIEW_RETRY_BACKOFF_MS = longArrayOf(2_000L, 4_000L, 8_000L, 15_000L)
+internal const val MULTI_VIEW_TARGET_BUFFER_BYTES = 20 * 1024 * 1024
+
+/**
+ * Capped exponential-backoff retry state machine for the secondary Multi-View player.
+ */
+internal class MultiViewRetryPolicy(
+    val maxRetries: Int = MULTI_VIEW_MAX_RETRIES,
+    val backoffMs: LongArray = MULTI_VIEW_RETRY_BACKOFF_MS,
+) {
+    var attempts by mutableIntStateOf(0)
+        private set
+    var inError by mutableStateOf(false)
+        private set
+    var exhausted by mutableStateOf(false)
+        private set
+
+    fun nextDelayMs(): Long? {
+        if (attempts >= maxRetries) return null
+        return backoffMs[attempts.coerceAtMost(backoffMs.lastIndex)]
+    }
+
+    fun onError(): Long? {
+        inError = true
+        val delayMs = nextDelayMs()
+        if (delayMs == null) {
+            exhausted = true
+            return null
+        }
+        exhausted = false
+        return delayMs
+    }
+
+    fun beginRetry(): Boolean {
+        if (attempts >= maxRetries) {
+            exhausted = true
+            return false
+        }
+        attempts++
+        inError = false
+        exhausted = false
+        return true
+    }
+
+    fun onReady() {
+        attempts = 0
+        inError = false
+        exhausted = false
+    }
+
+    fun resetForManualRetry() {
+        attempts = 0
+        inError = false
+        exhausted = false
+    }
+}
 
 /**
  * Dual-screen Multi-View player for watching two live channels or games side-by-side
@@ -45,52 +104,61 @@ fun Main.MultiViewOverlay(onClose: () -> Unit) {
         }
     var secondChannel by remember { mutableStateOf(multiViewSecondChannel ?: fallbackSecond) }
     var audioOnRight by remember { mutableStateOf(false) }
-    var secondError by remember(secondChannel.id) { mutableStateOf(false) }
+    val lifecycleGuard = remember { PlayerLifecycleGuard() }
+    val retryPolicy = remember(secondChannel.id, secondChannel.url) { MultiViewRetryPolicy() }
+    var preparedToken by remember { mutableLongStateOf(0L) }
     var secondRetryTick by remember { mutableIntStateOf(0) }
+    var surfaceEpoch by remember { mutableIntStateOf(0) }
 
     val secondPlayer = remember {
+        val renderers = DefaultRenderersFactory(ctx).setEnableDecoderFallback(true)
         val load =
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15_000, 45_000, 2_000, 4_000)
+                .setTargetBufferBytes(MULTI_VIEW_TARGET_BUFFER_BYTES)
                 .build()
-        ExoPlayer.Builder(ctx)
-            .setLoadControl(load)
-            .build()
-            .apply {
-                setAudioAttributes(AudioAttributes.DEFAULT, false)
-                setHandleAudioBecomingNoisy(true)
-                repeatMode = Player.REPEAT_MODE_ONE
-            }
+        lifecycleGuard.registerPlayer(
+            ExoPlayer.Builder(ctx, renderers)
+                .setLoadControl(load)
+                .build()
+                .apply {
+                    setAudioAttributes(AudioAttributes.DEFAULT, false)
+                    setHandleAudioBecomingNoisy(true)
+                    repeatMode = Player.REPEAT_MODE_ONE
+                }
+        )
     }
 
     LaunchedEffect(inPipMode) {
         if (inPipMode) onClose()
     }
 
-    DisposableEffect(secondPlayer) {
-        val listener =
-            object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    secondError = true
-                }
-
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_READY) secondError = false
-                }
-            }
-        secondPlayer.addListener(listener)
-        onDispose { secondPlayer.removeListener(listener) }
-    }
-
-    LaunchedEffect(secondError) {
-        if (secondError) {
-            delay(3500)
+    LaunchedEffect(
+        retryPolicy,
+        retryPolicy.inError,
+        retryPolicy.attempts,
+        secondChannel.id,
+        secondChannel.url,
+    ) {
+        if (!retryPolicy.inError || retryPolicy.exhausted) return@LaunchedEffect
+        val token = preparedToken
+        if (!lifecycleGuard.isCurrent(token)) return@LaunchedEffect
+        val delayMs = retryPolicy.nextDelayMs()
+        if (delayMs == null) {
+            retryPolicy.onError()
+            return@LaunchedEffect
+        }
+        delay(delayMs)
+        if (!lifecycleGuard.isCurrent(token)) return@LaunchedEffect
+        if (retryPolicy.beginRetry()) {
             secondRetryTick++
         }
     }
 
     LaunchedEffect(secondChannel.id, secondChannel.url, secondRetryTick) {
         multiViewSecondChannel = secondChannel
+        val token = lifecycleGuard.beginSession()
+        preparedToken = token
         if (secondChannel.url.isNotBlank()) {
             val item =
                 MediaItem.Builder()
@@ -109,15 +177,40 @@ fun Main.MultiViewOverlay(onClose: () -> Unit) {
     }
 
     DisposableEffect(lifecycleOwner, secondPlayer) {
+        val listener =
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    if (!lifecycleGuard.isCurrent(preparedToken)) return
+                    retryPolicy.onError()
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (!lifecycleGuard.isCurrent(preparedToken)) return
+                    if (playbackState == Player.STATE_READY) retryPolicy.onReady()
+                }
+            }
+        secondPlayer.addListener(listener)
+
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_STOP -> {
+                        lifecycleGuard.beginSession()
                         secondPlayer.playWhenReady = false
                         secondPlayer.stop()
+                        secondPlayer.clearVideoSurface()
+                        p.player?.volume = 1f
                     }
                     Lifecycle.Event.ON_START -> {
-                        if (secondChannel.url.isNotBlank()) {
+                        surfaceEpoch++
+                        p.player?.volume = if (audioOnRight) 0f else 1f
+                        secondPlayer.volume = if (audioOnRight) 1f else 0f
+                        if (
+                            secondChannel.url.isNotBlank() &&
+                                secondPlayer.mediaItemCount > 0 &&
+                                !retryPolicy.exhausted
+                        ) {
+                            preparedToken = lifecycleGuard.beginSession()
                             secondPlayer.prepare()
                             secondPlayer.playWhenReady = true
                         }
@@ -128,8 +221,10 @@ fun Main.MultiViewOverlay(onClose: () -> Unit) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            p.player?.volume = 1f
-            secondPlayer.release()
+            lifecycleGuard.beginSession()
+            lifecycleGuard.safeRelease(secondPlayer, listener) {
+                p.player?.volume = 1f
+            }
         }
     }
 
@@ -239,6 +334,19 @@ fun Main.MultiViewOverlay(onClose: () -> Unit) {
                         B("Exit") { onClose() }
                     }
                 }
+                val secondErrorText =
+                    when {
+                        retryPolicy.exhausted -> "Stream unavailable"
+                        retryPolicy.inError -> "Reconnecting stream…"
+                        else -> null
+                    }
+                val secondOnRetry: (() -> Unit)? =
+                    if (retryPolicy.exhausted) {
+                        {
+                            retryPolicy.resetForManualRetry()
+                            secondRetryTick++
+                        }
+                    } else null
                 if (sideBySide) {
                     Row(
                         Modifier.weight(1f).fillMaxWidth(),
@@ -261,7 +369,8 @@ fun Main.MultiViewOverlay(onClose: () -> Unit) {
                             title = scrubbedChannel(secondChannel).title,
                             player = secondPlayer,
                             audioActive = audioOnRight,
-                            errorText = if (secondError) "Reconnecting stream…" else null,
+                            errorText = secondErrorText,
+                            surfaceEpoch = surfaceEpoch,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             onFocusAudio = { audioOnRight = true },
                             onSwap = { swapChannelFor = "right" },
@@ -270,6 +379,7 @@ fun Main.MultiViewOverlay(onClose: () -> Unit) {
                                 onClose()
                                 tune(chosen)
                             },
+                            onRetry = secondOnRetry,
                         )
                     }
                 } else {
@@ -294,7 +404,8 @@ fun Main.MultiViewOverlay(onClose: () -> Unit) {
                             title = scrubbedChannel(secondChannel).title,
                             player = secondPlayer,
                             audioActive = audioOnRight,
-                            errorText = if (secondError) "Reconnecting stream…" else null,
+                            errorText = secondErrorText,
+                            surfaceEpoch = surfaceEpoch,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             onFocusAudio = { audioOnRight = true },
                             onSwap = { swapChannelFor = "right" },
@@ -303,6 +414,7 @@ fun Main.MultiViewOverlay(onClose: () -> Unit) {
                                 onClose()
                                 tune(chosen)
                             },
+                            onRetry = secondOnRetry,
                         )
                     }
                 }
@@ -317,10 +429,12 @@ private fun MultiViewPane(
     player: ExoPlayer?,
     audioActive: Boolean,
     errorText: String?,
+    surfaceEpoch: Int = 0,
     modifier: Modifier = Modifier,
     onFocusAudio: () -> Unit,
     onSwap: () -> Unit,
     onExpand: () -> Unit,
+    onRetry: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(16.dp)
     Box(
@@ -343,18 +457,33 @@ private fun MultiViewPane(
                     }
                 },
                 modifier = Modifier.matchParentSize(),
-                update = { v -> if (v.player !== player) v.player = player },
-                onRelease = { it.player = null },
+                update = { v ->
+                    if (v.player !== player || v.tag != surfaceEpoch) {
+                        v.player = null
+                        v.player = player
+                        v.tag = surfaceEpoch
+                    }
+                },
+                onRelease = {
+                    it.player = null
+                    it.tag = null
+                },
             )
         }
         if (errorText != null) {
-            Box(
+            Column(
                 Modifier.align(Alignment.Center)
-                    .clip(pill)
-                    .background(obsidian.copy(alpha = 0.85f))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .clip(if (onRetry != null) roundLg else pill)
+                    .background(obsidian.copy(alpha = 0.88f))
+                    .border(1.dp, glassBorder, if (onRetry != null) roundLg else pill)
+                    .padding(horizontal = 16.dp, vertical = if (onRetry != null) 12.dp else 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 T(errorText, 13, true, amberHighlight)
+                if (onRetry != null) {
+                    Chip("Retry", selected = true, accent = true) { onRetry() }
+                }
             }
         }
         Row(
