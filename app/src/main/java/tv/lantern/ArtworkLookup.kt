@@ -9,19 +9,23 @@ internal data class ArtworkMatch(val imageUrl: String, val creditUrl: String, va
 
 internal data class ArtworkQuery(val title: String, val year: Int?, val series: Boolean)
 
-private val catalogYear = Regex("""\s*\(((?:18|19|20)\d{2})\)(?:\s*\([A-Z]{2,3}\))*\s*$""")
-private val regionSuffix = Regex("""(?:\s+\([A-Z]{2,3}\))+$""")
+private val seasonEpisodeTailRegex = Regex("""(?i)\s+(?:S\d{2}(?:\s*E\d{1,2})?|S\d{1,2}\s*E\d{1,2}|\d{1,2}x\d{2})\b.*$""")
 
 internal fun Item.artworkQuery(): ArtworkQuery? {
     if (local || live) return null
-    val label = if (show.isBlank()) displayTitle else displayShow
-    val year = catalogYear.find(label)
-    val title =
-        if (year != null) label.substring(0, year.range.first).trim()
-        else label.replace(regionSuffix, "").trim()
-    return title
+    val explicitSeries = show.isNotBlank()
+    val rawLabel = if (explicitSeries) show else title
+    val cleaned = cleanVodTitle(rawLabel, fallbackYear = releaseYear)
+    val epMatch = seasonEpisodeTailRegex.find(cleaned.title)
+    val queryTitle =
+        if (epMatch != null && epMatch.range.first > 0) {
+            cleaned.title.substring(0, epMatch.range.first).trim()
+        } else {
+            cleaned.title
+        }
+    return queryTitle
         .takeIf { it.any(Char::isLetterOrDigit) }
-        ?.let { ArtworkQuery(it, year?.groupValues?.get(1)?.toInt(), show.isNotBlank()) }
+        ?.let { ArtworkQuery(it, cleaned.year, explicitSeries || epMatch != null) }
 }
 
 private fun urlPart(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
