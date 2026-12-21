@@ -4,8 +4,6 @@ import android.util.JsonReader
 import android.util.JsonToken
 import java.io.*
 import java.security.MessageDigest
-import java.time.*
-import java.time.format.DateTimeFormatter
 import javax.xml.parsers.SAXParserFactory
 import org.json.JSONException
 import org.xml.sax.Attributes
@@ -666,86 +664,15 @@ data class Program(
         get() = if (subtitle.isBlank() || subtitle == name) name else "$name · $subtitle"
 }
 
-private val xmltvFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss Z")
-
-private fun digits2(s: String, idx: Int): Int {
-    val a = s[idx] - '0'
-    val b = s[idx + 1] - '0'
-    return if (a in 0..9 && b in 0..9) a * 10 + b else -1
-}
-
-private fun digits4(s: String, idx: Int): Int {
-    val a = digits2(s, idx)
-    val b = digits2(s, idx + 2)
-    return if (a >= 0 && b >= 0) a * 100 + b else -1
-}
-
-private fun maxDaysInMonth(year: Int, month: Int): Int =
-    when (month) {
-        1, 3, 5, 7, 8, 10, 12 -> 31
-        4, 6, 9, 11 -> 30
-        2 -> if ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)) 29 else 28
-        else -> 0
-    }
+private val xmltvFormatter = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss Z")
 
 internal fun parseXmltvTime(raw: String?): Long? {
+    parseEpgTimestamp(raw)?.let { return it }
     if (raw == null) return null
-    var start = 0
-    var end = raw.length
-    while (start < end && raw[start] <= ' ') start++
-    while (end > start && raw[end - 1] <= ' ') end--
-    val len = end - start
-    if (len == 14 || (len == 20 && raw[start + 14] == ' ')) {
-        val year = digits4(raw, start)
-        val month = digits2(raw, start + 4)
-        val day = digits2(raw, start + 6)
-        val hour = digits2(raw, start + 8)
-        val minute = digits2(raw, start + 10)
-        val second = digits2(raw, start + 12)
-        if (
-            year >= 0 &&
-                month in 1..12 &&
-                day in 1..maxDaysInMonth(year, month) &&
-                hour in 0..23 &&
-                minute in 0..59 &&
-                second in 0..59
-        ) {
-            val offsetSeconds =
-                if (len == 14) 0
-                else {
-                    val signChar = raw[start + 15]
-                    val sign = if (signChar == '+') 1 else if (signChar == '-') -1 else 0
-                    val offH = digits2(raw, start + 16)
-                    val offM = digits2(raw, start + 18)
-                    if (
-                        sign == 0 ||
-                            offH !in 0..18 ||
-                            offM !in 0..59 ||
-                            (offH == 18 && offM > 0)
-                    ) {
-                        Int.MIN_VALUE
-                    } else {
-                        sign * (offH * 3600 + offM * 60)
-                    }
-                }
-            if (offsetSeconds != Int.MIN_VALUE) {
-                var y = year
-                if (month <= 2) y -= 1
-                val era = (if (y >= 0) y else y - 399) / 400
-                val yoe = y - era * 400
-                val doy = (153 * (month + (if (month > 2) -3 else 9)) + 2) / 5 + day - 1
-                val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-                val epochDay = era * 146097L + doe - 719468L
-                val epochSecond =
-                    epochDay * 86400L + hour * 3600L + minute * 60L + second - offsetSeconds
-                return epochSecond * 1000L
-            }
-        }
-    }
     return runCatching {
             val trimmed = raw.trim()
             val normalized = if (trimmed.length == 14) "$trimmed +0000" else trimmed
-            OffsetDateTime.parse(normalized, xmltvFormatter).toInstant().toEpochMilli()
+            java.time.OffsetDateTime.parse(normalized, xmltvFormatter).toInstant().toEpochMilli()
         }
         .getOrNull()
 }

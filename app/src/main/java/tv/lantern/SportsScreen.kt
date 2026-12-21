@@ -125,18 +125,19 @@ private fun Main.WeeklyScheduleSection(demo: Boolean, selectedLeague: String) {
         }
     }
 
+    val prefsSnapshot = remember(p.revision) { p.prefs.all }
     val filtered =
-        remember(dayMatches, selectedLeague, p.revision) {
+        remember(dayMatches, selectedLeague, prefsSnapshot) {
             dayMatches
                 .filter { m ->
                     when (selectedLeague) {
                         "All", "Live" -> true
-                        "My Teams" -> m.sides.any { p.flag("team:" + it.name) }
+                        "My Teams" -> isFavoriteMatch(m, prefsSnapshot)
                         else -> m.league == selectedLeague
                     }
                 }
                 .sortedWith(
-                    compareByDescending<Match> { m -> m.sides.any { p.flag("team:" + it.name) } }
+                    compareByDescending<Match> { isFavoriteMatch(it, prefsSnapshot) }
                         .thenBy { it.start }
                 )
         }
@@ -178,7 +179,6 @@ private fun Main.WeeklyScheduleSection(demo: Boolean, selectedLeague: String) {
             val uniqueFiltered = remember(filtered) {
                 filtered.distinctBy { "${it.league}|${it.eventId}|${it.name}|${it.start}" }
             }
-            val prefsSnapshot = remember(p.revision) { p.prefs.all }
             LazyRow(
                 contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -189,7 +189,7 @@ private fun Main.WeeklyScheduleSection(demo: Boolean, selectedLeague: String) {
                     contentType = { "scheduleCard" },
                 ) { m ->
                     val net = m.networks.joinToString(" / ")
-                    val isFavTeam = m.sides.any { (prefsSnapshot["team:" + it.name] as? Boolean) == true }
+                    val isFavTeam = isFavoriteMatch(m, prefsSnapshot)
                     Column(
                         modifier =
                             Modifier.width(if (wideCard) 360.dp else 304.dp)
@@ -350,20 +350,21 @@ private fun Main.SportsLiveSection(
         }
     }
 
+    val prefsSnapshot = remember(p.revision) { p.prefs.all }
     val sorted =
-        remember(matches, selectedLeague, hidden, p.revision) {
+        remember(matches, selectedLeague, hidden, prefsSnapshot) {
             matches
                 .filter { m ->
                     when (selectedLeague) {
                         "All" -> true
                         "Live" -> m.live
-                        "My Teams" -> m.sides.any { p.flag("team:" + it.name) }
+                        "My Teams" -> isFavoriteMatch(m, prefsSnapshot)
                         else -> m.league == selectedLeague
                     }
                 }
                 .sortedWith(
-                    compareByDescending<Match> { m -> m.sides.any { p.flag("team:" + it.name) } }
-                            .thenByDescending { it.live }
+                    compareByDescending<Match> { isFavoriteMatch(it, prefsSnapshot) }
+                        .thenByDescending { it.live }
                         .thenByDescending { !hidden && it.close }
                         .thenBy { it.state == "post" }
                         .thenBy { it.start }
@@ -413,7 +414,6 @@ private fun Main.SportsLiveSection(
             val uniqueSorted = remember(sorted) {
                 sorted.distinctBy { "${it.league}|${it.eventId}|${it.name}|${it.start}" }
             }
-            val prefsSnapshot = remember(p.revision) { p.prefs.all }
             LazyRow(
                 contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -446,7 +446,7 @@ private fun Main.SportsLiveSection(
                         else if (m.eventId != "" && m.league in leagues) onOpenStats(m)
                         else teamPicker = m
                     }
-                    val isFavTeam = m.sides.any { (prefsSnapshot["team:" + it.name] as? Boolean) == true }
+                    val isFavTeam = isFavoriteMatch(m, prefsSnapshot)
                     val scoreKey = "${m.league}|${m.eventId}|${m.name}"
                     val scoresHidden = hidden && revealed[scoreKey] != true
                     val sideScores = m.sides.map { it.points.toIntOrNull() }
@@ -489,6 +489,9 @@ private fun Main.SportsLiveSection(
                             ) {
                                 if (m.live) {
                                     LiveBroadcastBadge()
+                                    if (m.league.isNotBlank() && m.league != "Demo") {
+                                        MicroBadge(m.league)
+                                    }
                                     T(m.detail, 13, true, cream.copy(alpha = 0.92f), lines = 1)
                                 } else {
                                     Box(
@@ -672,15 +675,18 @@ fun Main.OpenSports(wide: Boolean) {
         remember(listings, clock) {
             listings.filter { it.program.start > clock && it.sport }
         }
+    val prefsSnapshot = remember(p.revision) { p.prefs.all }
     val sportsChannels =
-        remember(channels) {
-            channels.filter {
-                sportsPattern.containsMatchIn(it.genre + " " + it.title + " " + it.now)
-            }
+        remember(channels, p.revision) {
+            healthSweeper
+                .filterAndOrderChannels(channels, p.mirrorHealth)
+                .filter {
+                    sportsPattern.containsMatchIn(it.genre + " " + it.title + " " + it.now)
+                }
         }
     val favoriteGame =
-        remember(board, p.revision) {
-            board.firstOrNull { g -> g.live && g.sides.any { p.flag("team:" + it.name) } }
+        remember(board, prefsSnapshot) {
+            board.firstOrNull { g -> g.live && isFavoriteMatch(g, prefsSnapshot) }
         }
     val gameSpot =
         remember(now, favoriteGame) {
@@ -762,7 +768,33 @@ fun Main.OpenSports(wide: Boolean) {
         // Live Sports Channels On Now
         if (sportsChannels.isNotEmpty()) {
             item(key = "sports-channels", contentType = "channelShelf") {
-                val uniqueSportsChannels = remember(sportsChannels) { sportsChannels.distinctBy { it.id } }
+                val taggedSportsChannels =
+                    remember(sportsChannels, programs, clock / 60000L, prefsSnapshot) {
+                        sportsChannels
+                            .distinctBy { it.id }
+                            .map { ch ->
+                                val nowNext = nowAndNext(ch)
+                                val nowTitle = if (nowNext.nowTitle == "No guide") ch.now else nowNext.nowTitle
+                                val matchup =
+                                    parseSportsMatchup(
+                                        channelTitle = ch.title,
+                                        programTitle = nowTitle,
+                                        programDescription = ch.description,
+                                        channelCategory = ch.genre,
+                                    )
+                                val isFav =
+                                    matchup != null &&
+                                        (matchup.isFavoriteMatch ||
+                                            isFavoriteTeam(matchup.awayTeam, matchup.league, prefsSnapshot) ||
+                                            isFavoriteTeam(matchup.homeTeam, matchup.league, prefsSnapshot))
+                                Triple(ch, nowNext, matchup to isFav)
+                            }
+                            .sortedWith(
+                                compareByDescending<Triple<Item, NowNextInfo, Pair<ParsedSportsMatchup?, Boolean>>> {
+                                    it.third.second
+                                }.thenByDescending { it.third.first != null }
+                            )
+                    }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     T("Sports Channels", 20, true, cream)
                     LazyRow(
@@ -770,15 +802,20 @@ fun Main.OpenSports(wide: Boolean) {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(
-                            uniqueSportsChannels,
-                            key = { ch -> ch.id },
+                            taggedSportsChannels,
+                            key = { (ch, _, _) -> ch.id },
                             contentType = { "sportsChannelCard" },
-                        ) { ch ->
-                            val chScrub = scrubbedChannel(ch)
-                            val (nowProg, _) = schedule(ch)
+                        ) { (ch, nowNext, matchupPair) ->
+                            val (matchup, isFavSportsCh) = matchupPair
+                            val chCleaned = cleanedChannel(ch)
+                            val brokenImg =
+                                ch.artworkUrl.isNullOrBlank() ||
+                                    healthSweeper.isImageKnownBroken(ch.artworkUrl)
+                            val nowProg = nowNext.nowTitle
                             GlassCard(
-                                modifier = Modifier.width(if (wide) 232.dp else 192.dp),
+                                modifier = Modifier.width(if (wide) 248.dp else 208.dp),
                                 shape = round,
+                                selected = isFavSportsCh,
                                 hairline = true,
                                 onClick = { tune(ch) },
                             ) {
@@ -791,25 +828,59 @@ fun Main.OpenSports(wide: Boolean) {
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        val brand = chCleaned.brandInfo
                                         Box(
                                             Modifier.size(34.dp)
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .background(glassLight),
+                                                .background(
+                                                    if (brand != null && brokenImg)
+                                                        Brush.linearGradient(
+                                                            listOf(
+                                                                brand.accentColor.copy(alpha = 0.8f),
+                                                                brand.secondaryColor,
+                                                            )
+                                                        )
+                                                    else Brush.linearGradient(listOf(glassLight, glassLight))
+                                                ),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            if (ch.artworkUrl != null) Logo(ch.artworkUrl, 28)
-                                            else T(chScrub.title.take(3).uppercase(), 12, true, cream, lines = 1)
+                                            if (!brokenImg) {
+                                                Logo(ch.artworkUrl, 28)
+                                            } else {
+                                                val monogram =
+                                                    brand?.monogram ?: chCleaned.displayTitle.take(3).uppercase()
+                                                T(monogram, 11, true, cream, lines = 1)
+                                            }
                                         }
-                                        chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (isFavSportsCh) {
+                                                T("★", 13, true, amber, lines = 1)
+                                            }
+                                            if (matchup != null) {
+                                                MicroBadge(matchup.league, accent = true)
+                                            } else {
+                                                chCleaned.qualityBadges.firstOrNull()?.let {
+                                                    MicroBadge(it, accent = true)
+                                                }
+                                            }
+                                        }
                                     }
-                                    T(chScrub.title, 15, true, cream, lines = 1)
+                                    T(chCleaned.displayTitle, 15, true, cream, lines = 1)
                                     T(
-                                        if (nowProg == "No guide") "Live sports broadcast" else nowProg,
+                                        when {
+                                            matchup != null -> "${matchup.awayTeam} at ${matchup.homeTeam}"
+                                            nowProg == "No guide" -> "Live sports broadcast"
+                                            else -> nowProg
+                                        },
                                         13,
-                                        false,
-                                        textSecondary,
+                                        matchup != null,
+                                        if (isFavSportsCh) amberHighlight else textSecondary,
                                         lines = 2,
                                     )
+                                    T("▶  Watch Live", 12, true, amber, lines = 1)
                                 }
                             }
                         }

@@ -43,13 +43,24 @@ private fun guideMonogram(title: String): String {
 @Composable
 private fun GuideChannelBadge(
     channel: Item,
-    cleanTitle: String,
+    cleaned: CleanedChannel,
+    brokenImage: Boolean,
     active: Boolean,
     sizeDp: Int = 40,
 ) {
+    val cleanTitle = cleaned.displayTitle
+    val brand = cleaned.brandInfo
+    val showLogo = !channel.artworkUrl.isNullOrBlank() && !brokenImage
     val seed = kotlin.math.abs(cleanTitle.hashCode()) % 4
     val bgBrush =
         when {
+            brand != null && !showLogo ->
+                Brush.linearGradient(
+                    listOf(
+                        brand.accentColor.copy(alpha = if (active) 0.95f else 0.78f),
+                        brand.secondaryColor,
+                    )
+                )
             active ->
                 Brush.linearGradient(listOf(Color(0xFF33230E), Color(0xFF17130D)))
             seed == 0 ->
@@ -68,19 +79,29 @@ private fun GuideChannelBadge(
             .background(bgBrush)
             .border(
                 0.75.dp,
-                if (active) amber.copy(alpha = 0.65f) else glassBorder,
+                when {
+                    active -> amber.copy(alpha = 0.65f)
+                    brand != null && !showLogo -> brand.accentColor.copy(alpha = 0.55f)
+                    else -> glassBorder
+                },
                 shape,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (!channel.artworkUrl.isNullOrBlank()) {
+        if (showLogo) {
             Logo(channel.artworkUrl, sizeDp - 10)
         } else {
+            val label = brand?.monogram ?: guideMonogram(cleanTitle)
             T(
-                guideMonogram(cleanTitle),
-                if (sizeDp >= 40) 13 else 11,
+                label,
+                when {
+                    label.length >= 4 && sizeDp < 40 -> 10
+                    label.length >= 4 -> 11
+                    sizeDp >= 40 -> 13
+                    else -> 11
+                },
                 true,
-                if (active) amberHighlight else cream,
+                if (active && brand == null) amberHighlight else cream,
                 lines = 1,
             )
         }
@@ -108,9 +129,13 @@ fun Main.TvGuideGrid(
     val windowEnd = windowStart + windowMs
     val timeFmt = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
 
+    val orderedChannels =
+        remember(channelList, p.revision) {
+            healthSweeper.filterAndOrderChannels(channelList, p.mirrorHealth)
+        }
     val filtered =
-        remember(channelList, q, selectedCategory, p.revision) {
-            channelList.filter { ch ->
+        remember(orderedChannels, q, selectedCategory, p.revision) {
+            orderedChannels.filter { ch ->
                 val catMatch =
                     when (selectedCategory) {
                         "All" -> true
@@ -119,7 +144,7 @@ fun Main.TvGuideGrid(
                     }
                 val queryMatch =
                     q.isBlank() ||
-                        scrubbedChannel(ch).title.contains(q, true) ||
+                        cleanedChannel(ch).displayTitle.contains(q, true) ||
                         ch.title.contains(q, true) ||
                         ch.now.contains(q, true)
                 catMatch && queryMatch
@@ -335,15 +360,18 @@ fun Main.TvGuideGrid(
                                 key = { ch -> ch.id },
                                 contentType = { if (compact) "guideChannelCompact" else "guideChannelRow" },
                             ) { ch ->
-                                val chScrub = scrubbedChannel(ch)
+                                val chCleaned = remember(ch.id, p.revision) { cleanedChannel(ch) }
+                                val brokenImage =
+                                    ch.artworkUrl?.let { healthSweeper.isImageKnownBroken(it) } == true
                                 val tuned = p.current.id == ch.id
                                 val starred = (prefsSnapshot["star" + ch.id] as? Boolean) == true
-                                val epgList =
+                                val timelineSlots =
                                     remember(ch.channel, programs, windowStart, windowEnd) {
-                                        programs[ch.channel]
-                                            .orEmpty()
-                                            .filter { it.stop > windowStart && it.start < windowEnd }
-                                            .sortedBy { it.start }
+                                        buildGuideTimelineSlots(
+                                            programs[ch.channel].orEmpty(),
+                                            windowStart,
+                                            windowEnd,
+                                        )
                                     }
                                 if (compact) {
                                     Column(
@@ -362,22 +390,20 @@ fun Main.TvGuideGrid(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            GuideChannelBadge(ch, chScrub.title, tuned, sizeDp = 38)
+                                            GuideChannelBadge(ch, chCleaned, brokenImage, tuned, sizeDp = 38)
                                             Column(Modifier.weight(1f)) {
-                                                T(chScrub.title, 16, true, cream, lines = 1)
+                                                T(chCleaned.displayTitle, 16, true, cream, lines = 1)
                                                 if (starred) T("★ Favorite", 11, true, amber, lines = 1)
                                             }
                                             T("Watch live", 14, true, amberHighlight, lines = 1)
                                         }
-                                        if (epgList.isEmpty()) {
-                                            T("Schedule unavailable", 14, false, textSecondary)
-                                        }
-                                        epgList.forEach { prog ->
-                                            val current = now in prog.start until prog.stop
+                                        timelineSlots.forEach { slot ->
+                                            val prog = slot.program
+                                            val current = !slot.isPlaceholder && now in slot.startMs until slot.endMs
                                             val progFrac =
                                                 if (current) {
-                                                    ((now - prog.start).toFloat() /
-                                                        (prog.stop - prog.start).coerceAtLeast(1L).toFloat())
+                                                    ((now - slot.startMs).toFloat() /
+                                                        slot.durationMs.coerceAtLeast(1L).toFloat())
                                                         .coerceIn(0f, 1f)
                                                 } else null
                                             Column(
@@ -387,11 +413,15 @@ fun Main.TvGuideGrid(
                                                         selected = current,
                                                         showIdleBorder = true,
                                                         backgroundColor =
-                                                            if (current) amber.copy(alpha = 0.14f)
-                                                            else glassLight,
+                                                            when {
+                                                                current -> amber.copy(alpha = 0.14f)
+                                                                slot.isPlaceholder -> Color(0x990B101A)
+                                                                else -> glassLight
+                                                            },
                                                         onClick = {
-                                                            if (prog.start > System.currentTimeMillis()) upcoming = ch to prog
-                                                            else {
+                                                            if (!slot.isPlaceholder && prog != null && prog.start > System.currentTimeMillis()) {
+                                                                upcoming = ch to prog
+                                                            } else {
                                                                 onClose()
                                                                 tune(ch)
                                                             }
@@ -400,10 +430,20 @@ fun Main.TvGuideGrid(
                                                     .padding(12.dp),
                                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
-                                                T(prog.label, 16, true, cream, lines = 2)
-                                                val span = "${timeFmt.format(Date(prog.start))} – ${timeFmt.format(Date(prog.stop))}"
                                                 T(
-                                                    if (current) "Now  ·  $span" else span,
+                                                    slot.label,
+                                                    16,
+                                                    !slot.isPlaceholder,
+                                                    if (slot.isPlaceholder) textSecondary else cream,
+                                                    lines = 2,
+                                                )
+                                                val span = "${timeFmt.format(Date(slot.startMs))} – ${timeFmt.format(Date(slot.endMs))}"
+                                                T(
+                                                    when {
+                                                        current -> "Now  ·  $span"
+                                                        slot.isPlaceholder -> "$span  ·  Tap to watch live"
+                                                        else -> span
+                                                    },
                                                     13,
                                                     current,
                                                     if (current) amberHighlight else textSecondary,
@@ -460,13 +500,13 @@ fun Main.TvGuideGrid(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             ) {
-                                                GuideChannelBadge(ch, chScrub.title, tuned, sizeDp = 42)
+                                                GuideChannelBadge(ch, chCleaned, brokenImage, tuned, sizeDp = 42)
                                                 Column(
                                                     Modifier.weight(1f),
                                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                                 ) {
-                                                    T(chScrub.title, 15, true, cream, lines = 1)
-                                                    val badge = chScrub.badges.firstOrNull()
+                                                    T(chCleaned.displayTitle, 15, true, cream, lines = 1)
+                                                    val badge = chCleaned.qualityBadges.firstOrNull()
                                                     if (badge != null) {
                                                         T(badge, 11, true, amberHighlight, lines = 1)
                                                     } else if (tuned) {
@@ -504,140 +544,109 @@ fun Main.TvGuideGrid(
                                                 )
                                             }
 
-                                            if (epgList.isEmpty()) {
-                                                Box(
-                                                    Modifier.fillMaxSize()
-                                                        .cinemaFocusable(
-                                                            shape = RoundedCornerShape(12.dp),
-                                                            backgroundColor = Color(0xCC0E1420),
-                                                            showIdleBorder = true,
-                                                            onClick = {
-                                                                onClose()
-                                                                tune(ch)
-                                                            },
-                                                        )
-                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                                    contentAlignment = Alignment.CenterStart,
-                                                ) {
-                                                    Row(
-                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        MicroBadge("LIVE", live = true)
-                                                        T(chScrub.title, 16, true, cream, lines = 1)
-                                                        T("·  Tap to watch live", 13, false, textSecondary, lines = 1)
-                                                    }
-                                                }
-                                            } else {
-                                                Row(Modifier.fillMaxSize()) {
-                                                    var cursorMs = windowStart
-                                                    epgList.forEach { prog ->
-                                                        val s = prog.start.coerceAtLeast(cursorMs)
-                                                        val e = prog.stop.coerceAtMost(windowEnd)
-                                                        if (s > cursorMs) {
-                                                            val gapFrac = (s - cursorMs).toFloat() / windowMs.toFloat()
-                                                            if (gapFrac > 0.005f) {
-                                                                Spacer(Modifier.weight(gapFrac))
-                                                            }
-                                                        }
-                                                        val durFrac = ((e - s).toFloat() / windowMs.toFloat()).coerceAtLeast(0.04f)
-                                                        val isNow = now in prog.start until prog.stop
-                                                        val progFrac =
-                                                            if (isNow) {
-                                                                ((now - prog.start).toFloat() /
-                                                                    (prog.stop - prog.start).coerceAtLeast(1L).toFloat())
-                                                                    .coerceIn(0f, 1f)
-                                                            } else null
-                                                        val reminded =
-                                                            !isNow && GameReminderManager.isReminded(p, prog.label, prog.start)
-                                                        Box(
-                                                            Modifier.weight(durFrac)
-                                                                .fillMaxHeight()
-                                                                .padding(end = 6.dp)
-                                                                .cinemaFocusable(
-                                                                    shape = RoundedCornerShape(12.dp),
-                                                                    selected = isNow,
-                                                                    showIdleBorder = true,
-                                                                    backgroundColor =
-                                                                        if (isNow) Color(0xD622190D)
-                                                                        else Color(0xD00D131F),
-                                                                    onClick = {
-                                                                        if (prog.start > System.currentTimeMillis()) upcoming = ch to prog
-                                                                        else {
-                                                                            onClose()
-                                                                            tune(ch)
-                                                                        }
+                                            Row(Modifier.fillMaxSize()) {
+                                                timelineSlots.forEach { slot ->
+                                                    val prog = slot.program
+                                                    val isNow = !slot.isPlaceholder && now in slot.startMs until slot.endMs
+                                                    val progFrac =
+                                                        if (isNow) {
+                                                            ((now - slot.startMs).toFloat() /
+                                                                slot.durationMs.coerceAtLeast(1L).toFloat())
+                                                                .coerceIn(0f, 1f)
+                                                        } else null
+                                                    val reminded =
+                                                        !isNow && !slot.isPlaceholder && prog != null &&
+                                                            GameReminderManager.isReminded(p, prog.label, prog.start)
+                                                    Box(
+                                                        Modifier.weight(slot.weightFraction.coerceAtLeast(0.01f))
+                                                            .fillMaxHeight()
+                                                            .padding(end = 6.dp)
+                                                            .cinemaFocusable(
+                                                                shape = RoundedCornerShape(12.dp),
+                                                                selected = isNow,
+                                                                showIdleBorder = true,
+                                                                backgroundColor =
+                                                                    when {
+                                                                        isNow -> Color(0xD622190D)
+                                                                        slot.isPlaceholder -> Color(0x990B101A)
+                                                                        else -> Color(0xD00D131F)
                                                                     },
-                                                                )
-                                                                .then(
-                                                                    if (isNow) {
-                                                                        Modifier.border(
-                                                                            1.dp,
-                                                                            amber.copy(alpha = 0.55f),
-                                                                            RoundedCornerShape(12.dp),
-                                                                        )
-                                                                    } else Modifier
-                                                                )
-                                                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                                                        ) {
-                                                            Column(
-                                                                Modifier.fillMaxSize(),
-                                                                verticalArrangement = Arrangement.SpaceBetween,
-                                                            ) {
-                                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                                    Row(
-                                                                        verticalAlignment = Alignment.CenterVertically,
-                                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                                    ) {
-                                                                        if (isNow) {
-                                                                            Box(
-                                                                                Modifier.size(7.dp)
-                                                                                    .clip(CircleShape)
-                                                                                    .background(amber)
-                                                                            )
-                                                                        }
-                                                                        T(
-                                                                            prog.label,
-                                                                            16,
-                                                                            true,
-                                                                            if (isNow) cream else Color(0xFFD6DFEB),
-                                                                            Modifier.weight(1f),
-                                                                            lines = 1,
-                                                                        )
-                                                                        if (reminded) {
-                                                                            MicroBadge("REMINDER", accent = true)
-                                                                        }
+                                                                onClick = {
+                                                                    if (!slot.isPlaceholder && prog != null && prog.start > System.currentTimeMillis()) {
+                                                                        upcoming = ch to prog
+                                                                    } else {
+                                                                        onClose()
+                                                                        tune(ch)
                                                                     }
-                                                                    T(
-                                                                        "${timeFmt.format(Date(prog.start))} – ${timeFmt.format(Date(prog.stop))}",
-                                                                        13,
-                                                                        false,
-                                                                        if (isNow) amberHighlight else textSecondary,
-                                                                        lines = 1,
+                                                                },
+                                                            )
+                                                            .then(
+                                                                if (isNow) {
+                                                                    Modifier.border(
+                                                                        1.dp,
+                                                                        amber.copy(alpha = 0.55f),
+                                                                        RoundedCornerShape(12.dp),
                                                                     )
-                                                                }
-                                                                if (progFrac != null) {
-                                                                    Box(
-                                                                        Modifier.fillMaxWidth()
-                                                                            .height(4.dp)
-                                                                            .clip(pill)
-                                                                            .background(glassLight)
-                                                                    ) {
+                                                                } else Modifier
+                                                            )
+                                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                    ) {
+                                                        Column(
+                                                            Modifier.fillMaxSize(),
+                                                            verticalArrangement = Arrangement.SpaceBetween,
+                                                        ) {
+                                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                                ) {
+                                                                    if (isNow) {
                                                                         Box(
-                                                                            Modifier.fillMaxHeight()
-                                                                                .fillMaxWidth(progFrac)
-                                                                                .clip(pill)
+                                                                            Modifier.size(7.dp)
+                                                                                .clip(CircleShape)
                                                                                 .background(amber)
                                                                         )
                                                                     }
+                                                                    T(
+                                                                        slot.label,
+                                                                        if (slot.isPlaceholder) 14 else 16,
+                                                                        !slot.isPlaceholder,
+                                                                        when {
+                                                                            isNow -> cream
+                                                                            slot.isPlaceholder -> textSecondary
+                                                                            else -> Color(0xFFD6DFEB)
+                                                                        },
+                                                                        Modifier.weight(1f),
+                                                                        lines = 1,
+                                                                    )
+                                                                    if (reminded) {
+                                                                        MicroBadge("REMINDER", accent = true)
+                                                                    }
+                                                                }
+                                                                T(
+                                                                    "${timeFmt.format(Date(slot.startMs))} – ${timeFmt.format(Date(slot.endMs))}",
+                                                                    13,
+                                                                    false,
+                                                                    if (isNow) amberHighlight else textSecondary,
+                                                                    lines = 1,
+                                                                )
+                                                            }
+                                                            if (progFrac != null) {
+                                                                Box(
+                                                                    Modifier.fillMaxWidth()
+                                                                        .height(4.dp)
+                                                                        .clip(pill)
+                                                                        .background(glassLight)
+                                                                ) {
+                                                                    Box(
+                                                                        Modifier.fillMaxHeight()
+                                                                            .fillMaxWidth(progFrac)
+                                                                            .clip(pill)
+                                                                            .background(amber)
+                                                                    )
                                                                 }
                                                             }
                                                         }
-                                                        cursorMs = e
-                                                    }
-                                                    if (cursorMs < windowEnd) {
-                                                        val tailFrac = (windowEnd - cursorMs).toFloat() / windowMs.toFloat()
-                                                        if (tailFrac > 0.005f) Spacer(Modifier.weight(tailFrac))
                                                     }
                                                 }
                                             }

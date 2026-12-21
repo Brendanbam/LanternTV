@@ -149,6 +149,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
     var channelsProvider: () -> List<Item> = { emptyList() }
     val triedFailoverIds = mutableSetOf<String>()
     val mirrorHealth = MirrorHealth(ctx)
+    var healthSweeper: ChannelHealthSweeper? = null
     var detectedQuality by mutableStateOf("")
     var detectedFps by mutableIntStateOf(0)
     var detectedHdr by mutableStateOf(false)
@@ -401,7 +402,11 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                     when (state) {
                         Player.STATE_IDLE -> Unit
                         Player.STATE_READY -> {
+                            val firstReady = !started
                             started = true
+                            if (firstReady && current.live && !current.local && !testMode) {
+                                healthSweeper?.markStreamHealthy(current.id, current.url)
+                            }
                             bufferSince = 0
                             status = ""
                             readySince = SystemClock.elapsedRealtime()
@@ -522,7 +527,12 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                             position = p.currentPosition
                         }
                         releasePlayerOnly()
-                        if (current.live) mirrorHealth.recordFailure(current.id)
+                        if (current.live) {
+                            mirrorHealth.recordFailure(current.id)
+                            if (!current.local && !testMode) {
+                                healthSweeper?.markStreamDead(current.id, current.url)
+                            }
+                        }
                         if (current.live && flag("autoFailover", true)) {
                             triedFailoverIds.add(current.id)
                             failoverManager.triedIds.addAll(triedFailoverIds)
@@ -654,6 +664,9 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                 }
                 if (current.live && playing && readySince > 0L && now - readySince >= 60_000L && now - lastHealthyMarkAt >= 60_000L) {
                     mirrorHealth.recordSuccess(current.id)
+                    if (!current.local && !testMode) {
+                        healthSweeper?.markStreamHealthy(current.id, current.url)
+                    }
                     lastHealthyMarkAt = now
                 }
                 if (flag("autoBuffer", true) && plan.level > 0 && playing && now - readySince > 300_000L) {

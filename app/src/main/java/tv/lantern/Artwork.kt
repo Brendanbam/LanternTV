@@ -13,7 +13,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -440,27 +442,70 @@ fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
                     contentScale = ContentScale.Crop,
                 )
             } else {
-                val paletteSeed = kotlin.math.abs(m.id.hashCode()) % 4
-                val gradientColors =
-                    when (paletteSeed) {
-                        0 -> listOf(Color(0xFF1F160C), surfaceElevated, obsidian)
-                        1 -> listOf(Color(0xFF0B1C2E), surfaceElevated, obsidian)
-                        2 -> listOf(Color(0xFF1A102B), surfaceElevated, obsidian)
-                        else -> listOf(Color(0xFF141B29), surfaceElevated, obsidian)
+                val fallback =
+                    remember(m.id, cleanTitle) {
+                        buildFallbackVodVisual(m, cleanTitle)
                     }
+                val label =
+                    cleanTitle.ifBlank {
+                        cleanVodTitle(m.displayShow.ifBlank { m.displayTitle }, m.releaseYear).title
+                    }.ifBlank { m.displayShow.ifBlank { m.displayTitle } }
                 Box(
                     Modifier.matchParentSize()
-                        .background(Brush.linearGradient(gradientColors))
+                        .background(Brush.linearGradient(fallback.gradientColors))
                         .background(
                             Brush.linearGradient(
-                                listOf(glassLight, Color.Transparent, Color(0x0AFFFFFF))
+                                listOf(
+                                    fallback.accentColor.copy(alpha = 0.14f),
+                                    Color.Transparent,
+                                    Color(0x0AFFFFFF),
+                                )
                             )
                         )
-                        .padding(12.dp),
-                    contentAlignment = Alignment.Center,
+                        .padding(10.dp),
                 ) {
-                    val label = cleanTitle.ifBlank { m.displayShow.ifBlank { m.displayTitle } }
-                    T(label.uppercase(), 16, true, cream.copy(alpha = 0.92f), lines = 3)
+                    Row(
+                        Modifier.fillMaxWidth().align(Alignment.TopStart),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(fallback.accentColor.copy(alpha = 0.22f))
+                                .border(0.75.dp, fallback.accentColor.copy(alpha = 0.50f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            T(fallback.monogram, 11, true, fallback.accentColor, lines = 1)
+                        }
+                        if (fallback.badge.isNotBlank()) {
+                            Box(
+                                Modifier.clip(RoundedCornerShape(6.dp))
+                                    .background(obsidian.copy(alpha = 0.65f))
+                                    .border(0.5.dp, glassBorder, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                T(fallback.badge, 10, true, cream.copy(alpha = 0.90f), lines = 1)
+                            }
+                        }
+                    }
+                    T(
+                        label,
+                        15,
+                        true,
+                        cream.copy(alpha = 0.94f),
+                        Modifier.align(Alignment.Center).padding(horizontal = 2.dp),
+                        lines = 3,
+                    )
+                    if (fallback.genreTag.isNotBlank()) {
+                        T(
+                            fallback.genreTag.uppercase(),
+                            10,
+                            true,
+                            fallback.accentColor.copy(alpha = 0.88f),
+                            Modifier.align(Alignment.BottomStart),
+                            lines = 1,
+                        )
+                    }
                 }
             }
         }

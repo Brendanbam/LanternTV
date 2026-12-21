@@ -810,11 +810,19 @@ fun LanternIcon(size: Dp = 38.dp) {
     }
 }
 
-fun Main.schedule(m: Item): Pair<String, String> {
+fun Main.nowAndNext(m: Item): NowNextInfo {
     val list = if (m.local) emptyList() else programs[m.channel].orEmpty()
-    return (list.firstOrNull { clock >= it.start && clock < it.stop }?.label
-        ?: m.now.ifEmpty { "No guide" }) to
-        (list.firstOrNull { it.start > clock }?.label ?: m.next.ifEmpty { "—" })
+    return computeNowAndNext(
+        programs = list,
+        nowMs = clock,
+        fallbackNow = m.now.ifEmpty { "No guide" },
+        fallbackNext = m.next.ifEmpty { "—" },
+    )
+}
+
+fun Main.schedule(m: Item): Pair<String, String> {
+    val info = nowAndNext(m)
+    return info.nowTitle to info.upNextTitle
 }
 
 @Composable
@@ -825,7 +833,11 @@ fun Main.Live(wide: Boolean) {
     var showGuideGrid by remember { mutableStateOf(false) }
     var managingLiveCats by remember { mutableStateOf(false) }
     var liveCatSearch by remember(pickingLiveCategory) { mutableStateOf("") }
-    if (showGuideGrid) TvGuideGrid(channels) { showGuideGrid = false }
+    val orderedChannels =
+        remember(channels, p.revision) {
+            healthSweeper.filterAndOrderChannels(channels, p.mirrorHealth)
+        }
+    if (showGuideGrid) TvGuideGrid(orderedChannels) { showGuideGrid = false }
     if (managingLiveCats) {
         CategoryManagerDialog("live", "Live TV", liveQuickCategories) { managingLiveCats = false }
     }
@@ -864,13 +876,25 @@ fun Main.Live(wide: Boolean) {
     @Composable
     fun channelTile(
         channel: Item,
-        cleanTitle: String,
+        cleaned: CleanedChannel,
         sizeDp: Int = 46,
         active: Boolean = false,
     ) {
+        val cleanTitle = cleaned.displayTitle
+        val brand = cleaned.brandInfo
+        val brokenArt =
+            channel.artworkUrl.isNullOrBlank() ||
+                healthSweeper.isImageKnownBroken(channel.artworkUrl)
         val seed = kotlin.math.abs(cleanTitle.hashCode()) % 4
         val tileBrush =
             when {
+                brand != null && brokenArt ->
+                    Brush.linearGradient(
+                        listOf(
+                            brand.accentColor.copy(alpha = if (active) 0.95f else 0.78f),
+                            brand.secondaryColor,
+                        )
+                    )
                 active -> Brush.linearGradient(listOf(Color(0xFF34240F), Color(0xFF17130D)))
                 seed == 0 -> Brush.linearGradient(listOf(Color(0xFF241C14), Color(0xFF111521)))
                 seed == 1 -> Brush.linearGradient(listOf(Color(0xFF132438), Color(0xFF0E1420)))
@@ -884,19 +908,29 @@ fun Main.Live(wide: Boolean) {
                 .background(tileBrush)
                 .border(
                     0.75.dp,
-                    if (active) amber.copy(alpha = 0.7f) else glassBorder,
+                    when {
+                        active -> amber.copy(alpha = 0.7f)
+                        brand != null && brokenArt -> brand.accentColor.copy(alpha = 0.55f)
+                        else -> glassBorder
+                    },
                     tileShape,
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (!channel.artworkUrl.isNullOrBlank()) {
+            if (!brokenArt) {
                 Logo(channel.artworkUrl, sizeDp - 12)
             } else {
+                val label = brand?.monogram ?: channelMonogram(cleanTitle)
                 T(
-                    channelMonogram(cleanTitle),
-                    if (sizeDp >= 44) 14 else 12,
+                    label,
+                    when {
+                        label.length >= 4 && sizeDp < 44 -> 10
+                        label.length >= 4 -> 11
+                        sizeDp >= 44 -> 14
+                        else -> 12
+                    },
                     true,
-                    if (active) amberHighlight else cream,
+                    if (active && brand == null) amberHighlight else cream,
                     lines = 1,
                 )
             }
@@ -1015,17 +1049,19 @@ fun Main.Live(wide: Boolean) {
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     fun playerStage(mod: Modifier) {
-        val chScrub = scrubbedChannel(current)
+        val chCleaned = cleanedChannel(current)
+        val stageBadges =
+            (chCleaned.qualityBadges + listOfNotNull(chCleaned.regionBadge.takeIf { it.isNotBlank() }))
+                .distinct()
+                .take(2)
         val prevCh = channels.find { it.id == p.text("previous") }
-        val (now, next) = schedule(current)
-        val running = programs[current.channel]?.firstOrNull { clock in it.start until it.stop }
+        val nowNext = nowAndNext(current)
+        val now = nowNext.nowTitle
+        val next = nowNext.upNextTitle
+        val running = nowNext.currentProgram
         val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
         val times = running?.let { "${time.format(java.util.Date(it.start))} – ${time.format(java.util.Date(it.stop))}" }
-        val progFrac =
-            running?.let {
-                ((clock - it.start).toFloat() / (it.stop - it.start).coerceAtLeast(1L).toFloat())
-                    .coerceIn(0f, 1f)
-            }
+        val progFrac = if (nowNext.isLiveProgram) nowNext.progressFraction else null
 
         Column(mod, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // 16:9 Live Video Stage
@@ -1059,21 +1095,21 @@ fun Main.Live(wide: Boolean) {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        channelTile(current, chScrub.title, sizeDp = if (wide) 48 else 42, active = true)
+                        channelTile(current, chCleaned, sizeDp = if (wide) 48 else 42, active = true)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 MicroBadge("LIVE", live = true)
-                                T(chScrub.title, 14, true, amberHighlight, lines = 1)
-                                chScrub.badges.take(2).forEach { MicroBadge(it, accent = true) }
+                                T(chCleaned.displayTitle, 14, true, amberHighlight, lines = 1)
+                                stageBadges.forEach { MicroBadge(it, accent = true) }
                                 if (times != null) {
                                     T("·  $times", 13, false, textSecondary, lines = 1)
                                 }
                             }
                             T(
-                                if (now == "No guide") chScrub.title else now.trim(),
+                                if (now == "No guide") chCleaned.displayTitle else now.trim(),
                                 if (wide) 22 else 17,
                                 true,
                                 cream,
@@ -1129,8 +1165,8 @@ fun Main.Live(wide: Boolean) {
                             T("UP NEXT", 12, true, amberHighlight, lines = 1)
                             T(nextTitle, 14, false, cream, Modifier.weight(1f), lines = 1)
                             if (prevCh != null) {
-                                val prevScrub = scrubbedChannel(prevCh)
-                                T("Prev: ${prevScrub.title}", 12, true, textSecondary, lines = 1)
+                                val prevClean = cleanedChannel(prevCh)
+                                T("Prev: ${prevClean.displayTitle}", 12, true, textSecondary, lines = 1)
                             }
                         }
                         if (LocalConfiguration.current.screenWidthDp >= 560 && fontScale <= 1.2f) {
@@ -1184,7 +1220,7 @@ fun Main.Live(wide: Boolean) {
                             modifier = Modifier.weight(1f),
                         ) {
                             MicroBadge("LIVE", live = true)
-                            T(chScrub.title, 15, true, cream, Modifier.weight(1f, false), lines = 1)
+                            T(chCleaned.displayTitle, 15, true, cream, Modifier.weight(1f, false), lines = 1)
                             if ("live" in sectionsLoading) {
                                 T("Refreshing channel lineup…", 13, false, textSecondary, lines = 1)
                             } else if ("live" in catalogErrors) {
@@ -1194,8 +1230,8 @@ fun Main.Live(wide: Boolean) {
                             }
                         }
                         if (prevCh != null) {
-                            val prevScrub = scrubbedChannel(prevCh)
-                            T("Prev: ${prevScrub.title}", 13, true, amberHighlight, lines = 1)
+                            val prevClean = cleanedChannel(prevCh)
+                            T("Prev: ${prevClean.displayTitle}", 13, true, amberHighlight, lines = 1)
                         }
                     }
                 }
@@ -1219,11 +1255,12 @@ fun Main.Live(wide: Boolean) {
                 val category = providerCategory.ifBlank { filter.takeUnless { it == "All" }.orEmpty() }
                 val prefsSnapshot = remember(p.revision) { p.prefs.all }
                 val rows =
-                    remember(channels, fav, channelSearch, filter, providerCategory, prefsSnapshot) {
+                    remember(orderedChannels, fav, channelSearch, filter, providerCategory, prefsSnapshot, cleanOn) {
                         val q = channelSearch.trim()
-                        channels.filter {
+                        orderedChannels.filter {
                             (!fav || (prefsSnapshot["star" + it.id] as? Boolean) == true) &&
                                 (q.isEmpty() ||
+                                    cleanedChannel(it).displayTitle.contains(q, true) ||
                                     it.title.contains(q, true) ||
                                     it.genre.contains(q, true) ||
                                     it.now.contains(q, true)) &&
@@ -1362,19 +1399,12 @@ fun Main.Live(wide: Boolean) {
                     ) {
                         items(rows, key = { it.id }, contentType = { "channelRow" }) { m ->
                             val active = current.id == m.id
-                            val (now, next) = remember(m.id, programs, clock / 60000) { schedule(m) }
-                            val running =
-                                remember(m.id, programs, clock / 60000) {
-                                    programs[m.channel]?.firstOrNull { clock in it.start until it.stop }
-                                }
-                            val rowProgFrac =
-                                running?.let {
-                                    ((clock - it.start).toFloat() /
-                                        (it.stop - it.start).coerceAtLeast(1L).toFloat())
-                                        .coerceIn(0f, 1f)
-                                }
+                            val nowNext = remember(m.id, programs, clock / 60000) { nowAndNext(m) }
+                            val now = nowNext.nowTitle
+                            val next = nowNext.upNextTitle
+                            val rowProgFrac = if (nowNext.isLiveProgram) nowNext.progressFraction else null
                             val star = (prefsSnapshot["star" + m.id] as? Boolean) == true
-                            val chScrub = remember(m.id, cleanOn) { scrubbedChannel(m) }
+                            val chCleaned = remember(m.id, cleanOn) { cleanedChannel(m) }
                             Row(
                                 Modifier.fillMaxWidth()
                                     .cinemaFocusable(
@@ -1394,7 +1424,7 @@ fun Main.Live(wide: Boolean) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                channelTile(m, chScrub.title, sizeDp = 46, active = active)
+                                channelTile(m, chCleaned, sizeDp = 46, active = active)
                                 Column(
                                     Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1404,14 +1434,14 @@ fun Main.Live(wide: Boolean) {
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         T(
-                                            chScrub.title,
+                                            chCleaned.displayTitle,
                                             16,
                                             true,
                                             cream,
                                             Modifier.weight(1f, false),
                                             lines = 1,
                                         )
-                                        chScrub.badges.firstOrNull()?.let { MicroBadge(it, accent = true) }
+                                        chCleaned.qualityBadges.take(2).forEach { MicroBadge(it, accent = true) }
                                     }
                                     if (now == "No guide") {
                                         Row(
@@ -1498,7 +1528,18 @@ fun Main.Hero(
     vodDetails: VodDetails? = null,
     previewSeries: Boolean = false,
 ) {
+    val cleanOn = p.flag("cleanTitles", true)
     val clean = scrubbed(m)
+    val vodClean =
+        remember(m.id, cleanOn) {
+            if (cleanOn && !m.live) {
+                cleanVodTitle(
+                    if (previewSeries || m.show.isNotBlank()) m.show.ifBlank { m.title } else m.title,
+                    fallbackYear = m.releaseYear,
+                )
+            } else null
+        }
+    val heroTitle = vodClean?.title?.ifBlank { null } ?: if (previewSeries) m.displayShow else clean.title
     val fullBleedTop = series || details
     val wideHero = LocalConfiguration.current.screenWidthDp >= 600
     val heroHPad = if (wideHero) 24.dp else 16.dp
@@ -1611,7 +1652,13 @@ fun Main.Hero(
                     verticalArrangement = Arrangement.spacedBy(if (fullBleedTop) 10.dp else 7.dp),
                 ) {
                     val ratingStr = formatRating(vodDetails?.rating?.ifBlank { m.rating } ?: m.rating)
-                    val qualityBadges = clean.badges.filter { it == "4K" || it == "UHD" || it == "HDR" }.take(2)
+                    val qualityBadges =
+                        (vodClean?.qualityBadges.orEmpty() + clean.badges)
+                            .distinct()
+                            .filter {
+                                it == "4K" || it == "UHD" || it == "HDR" || it == "HDR10" || it == "DV" || it == "1080p"
+                            }
+                            .take(2)
                     if (!series && !details) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1635,7 +1682,7 @@ fun Main.Hero(
                     }
 
                     T(
-                        if (previewSeries) m.displayShow else clean.title,
+                        heroTitle,
                         if (fullBleedTop) (if (wideHero) 44 else 32) else (if (wideHero) 34 else 26),
                         true,
                         cream,
@@ -1649,8 +1696,10 @@ fun Main.Hero(
                     if (series || details) {
                         val yearStr =
                             vodDetails?.releaseDate?.takeIf { it.isNotBlank() }?.take(4)
+                                ?: vodClean?.year?.toString()
                                 ?: m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
-                        val durationStr = vodDetails?.duration?.ifBlank { m.duration } ?: m.duration
+                        val rawDur = vodDetails?.duration?.ifBlank { m.duration } ?: m.duration
+                        val durationStr = formatRuntime(rawDur).ifBlank { rawDur }
                         val genreStr = vodDetails?.genre?.ifBlank { m.genre } ?: m.genre
                         val hasMetaPills =
                             yearStr.isNotBlank() ||
@@ -1679,10 +1728,11 @@ fun Main.Hero(
                         }
                     }
 
-                    val desc =
+                    val rawDesc =
                         vodDetails?.plot?.ifBlank { null }
                             ?: if (series || previewSeries || details) m.description.ifEmpty { m.genre }
                             else m.description.ifEmpty { if (p.progress(m) > 0) "Resume where you left off" else m.genre }
+                    val desc = cleanSynopsis(rawDesc)
                     if (desc.isNotBlank()) {
                         T(
                             desc,
@@ -1745,7 +1795,7 @@ fun Main.Hero(
                             .clip(roundLg)
                             .border(0.75.dp, glassBorder, roundLg)
                     ) {
-                        LibraryArtwork(m, 2f / 3f, clean.title)
+                        LibraryArtwork(m, 2f / 3f, heroTitle)
                     }
                 }
             }
@@ -1814,7 +1864,7 @@ private fun AboutAndCastSection(
     hPad: Dp,
     onActorClick: ((String) -> Unit)? = null,
 ) {
-    val plot = details?.plot?.ifBlank { fallbackPlot } ?: fallbackPlot
+    val plot = cleanSynopsis(details?.plot?.ifBlank { fallbackPlot } ?: fallbackPlot)
     val director = details?.director.orEmpty()
     val cast = details?.cast.orEmpty()
     if (plot.isBlank() && director.isBlank() && cast.isEmpty()) return
@@ -2287,14 +2337,31 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                 ) {
                     chunk.forEach { m ->
                         val clean = remember(m.id, cleanOn) { scrubbed(m) }
-                        val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }
+                        val vodClean =
+                            remember(m.id, cleanOn) {
+                                if (cleanOn) {
+                                    cleanVodTitle(
+                                        if (series) m.displayShow else m.title,
+                                        fallbackYear = m.releaseYear,
+                                    )
+                                } else null
+                            }
+                        val cardTitle =
+                            vodClean?.title?.ifBlank { null } ?: if (series) m.displayShow else clean.title
+                        val qualityBadge =
+                            (vodClean?.qualityBadges.orEmpty() + clean.badges).firstOrNull {
+                                it == "4K" || it == "UHD" || it == "HDR" || it == "HDR10" || it == "DV"
+                            }
                         val ratingStr = remember(m.id, m.rating) { formatRating(m.rating) }
                         val metaLine =
-                            remember(m.id, m.rating, m.releaseYear, m.genre) {
-                                val yearStr = m.releaseYear.takeIf { it > 0 }?.toString().orEmpty()
+                            remember(m.id, m.rating, m.releaseYear, m.duration, m.genre, vodClean) {
+                                val yearStr =
+                                    (vodClean?.year ?: m.releaseYear.takeIf { it > 0 })?.toString().orEmpty()
+                                val runtimeStr = formatRuntime(m.duration)
                                 val primary =
                                     listOfNotNull(
                                         yearStr.takeIf { it.isNotBlank() },
+                                        runtimeStr.takeIf { it.isNotBlank() },
                                         ratingStr.takeIf { it.isNotBlank() }?.let { "★ $it" },
                                     ).joinToString(" · ")
                                 primary.ifBlank { m.genre }
@@ -2320,7 +2387,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                                         onClick = { if (series) openSeries(m) else detail = m },
                                     )
                             ) {
-                                LibraryArtwork(m, 2f / 3f, if (series) m.displayShow else clean.title)
+                                LibraryArtwork(m, 2f / 3f, cardTitle)
                                 if (isWatched || progressRatio > 0f) {
                                     Box(
                                         Modifier.align(Alignment.BottomCenter)
@@ -2360,7 +2427,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                                 }
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                T(if (series) m.displayShow else clean.title, 15, true, cream, lines = 1)
+                                T(cardTitle, 15, true, cream, lines = 1)
                                 if (metaLine.isNotBlank()) {
                                     T(metaLine, 13, false, textSecondary, lines = 1)
                                 }

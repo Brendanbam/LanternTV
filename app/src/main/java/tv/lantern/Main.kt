@@ -21,6 +21,8 @@ class Main : ComponentActivity() {
     var scoreNote by mutableStateOf("Checking scores…")
     lateinit var p: Playback
     lateinit var libraryState: LibraryState
+    val healthSweeper: ChannelHealthSweeper by lazy { ChannelHealthSweeper(applicationContext) }
+    private var lastSweptChannels: List<Item> = emptyList()
     var vodCategories by mutableStateOf<Map<String, List<VodCategory>>>(emptyMap())
     var selectedVodCategories by mutableStateOf<Map<String, VodCategory>>(emptyMap())
     var refreshingCatalog by mutableStateOf<String?>(null)
@@ -527,6 +529,13 @@ class Main : ComponentActivity() {
         }
     }
 
+    internal fun triggerBackgroundHealthSweep(list: List<Item> = channels) {
+        if (Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) return
+        val webChannels = list.filter { it.live && !it.local && isWebAddress(it.url.trim()) }
+        if (webChannels.isEmpty()) return
+        healthSweeper.sweepInBackground(webChannels, lifecycleScope)
+    }
+
     fun liveChannel() {
         if (channels.isEmpty()) return
         val targetId = p.text("channel")
@@ -639,6 +648,7 @@ class Main : ComponentActivity() {
         kind = state?.getString("kind").orEmpty()
         p = Playback(this, lifecycleScope)
         p.channelsProvider = { channels }
+        p.healthSweeper = healthSweeper
         libraryState = LibraryState(p)
         p.onStarted = { m -> libraryState.started(m, provider?.account) }
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
@@ -650,6 +660,10 @@ class Main : ComponentActivity() {
                 indexedChannels = snapshotChannels
                 indexedCatalog = snapshotCatalog
                 catalogIndex = built
+                if (snapshotChannels !== lastSweptChannels) {
+                    lastSweptChannels = snapshotChannels
+                    triggerBackgroundHealthSweep(snapshotChannels)
+                }
             }
             Lantern()
         }

@@ -344,7 +344,20 @@ fun Main.scoreFeed(): List<Match> {
             ),
         )
     LaunchedEffect(Unit) { ensureScorePolling() }
-    return liveMatches
+    val prefsSnapshot = remember(p.revision) { p.prefs.all }
+    val orderedChannels =
+        remember(channels, p.revision) {
+            healthSweeper.filterAndOrderChannels(channels, p.mirrorHealth)
+        }
+    return remember(liveMatches, orderedChannels, programs, clock / 60000L, prefsSnapshot) {
+        enrichAndRankSportsMatches(
+            espnMatches = liveMatches,
+            channels = orderedChannels,
+            programs = programs,
+            nowMs = clock,
+            prefs = prefsSnapshot,
+        )
+    }
 }
 
 @Composable
@@ -368,20 +381,21 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
     teamDetail?.let { (lg, tName, tLogo) ->
         TeamDetailDialog(lg, tName, tLogo) { teamDetail = null }
     }
+    val prefsSnapshot = remember(p.revision) { p.prefs.all }
     val sorted =
-        remember(matches, mode, hidden, selected, p.revision) {
+        remember(matches, mode, hidden, selected, prefsSnapshot) {
             matches
                 .filter { m ->
                     when (mode) {
                         "Live" -> m.live
-                        "My teams" -> m.sides.any { p.flag("team:" + it.name) }
+                        "My teams" -> isFavoriteMatch(m, prefsSnapshot)
                         "All" -> true
                         else -> m.league == mode
                     }
                 }
                 .sortedWith(
-                    compareByDescending<Match> { it.live }
-                        .thenByDescending { m -> m.sides.any { p.flag("team:" + it.name) } }
+                    compareByDescending<Match> { isFavoriteMatch(it, prefsSnapshot) }
+                        .thenByDescending { it.live }
                         .thenByDescending { !hidden && it.close }
                         .thenBy { it.state == "post" }
                         .thenBy { it.start }
@@ -476,7 +490,6 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
         val uniqueSorted = remember(sorted) {
             sorted.distinctBy { "${it.league}|${it.eventId}|${it.name}|${it.start}" }
         }
-        val prefsSnapshot = remember(p.revision) { p.prefs.all }
         LazyRow(
             contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -508,7 +521,7 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                     } else if (m.state == "pre") remind(m.name, net, m.start, m.start + 10800000)
                     else if (m.eventId != "" && m.league in leagues) box = m else selected = m
                 }
-                val isFavTeam = m.sides.any { (prefsSnapshot["team:" + it.name] as? Boolean) == true }
+                val isFavTeam = isFavoriteMatch(m, prefsSnapshot)
                 val scoreKey = "${m.league}|${m.eventId}|${m.name}"
                 val scoresHidden = hidden && revealed[scoreKey] != true
                 val isReminded = m.state == "pre" && GameReminderManager.isReminded(p, m.name, m.start)
@@ -546,6 +559,9 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                         ) {
                             if (m.live) {
                                 LiveBroadcastBadge()
+                                if (m.league.isNotBlank() && m.league != "Demo") {
+                                    MicroBadge(m.league)
+                                }
                                 T(m.detail, 12, true, cream.copy(alpha = 0.92f), lines = 1)
                             } else {
                                 Box(
