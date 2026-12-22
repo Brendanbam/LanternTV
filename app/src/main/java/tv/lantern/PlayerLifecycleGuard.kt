@@ -84,8 +84,17 @@ class PlayerLifecycleGuard {
                 getJob()?.cancel()
                 val launched =
                     scope.launch(start = CoroutineStart.LAZY) {
-                        if (!isCurrent(token)) return@launch
-                        block(token)
+                        val self = coroutineContext[Job]
+                        try {
+                            if (!isCurrent(token)) return@launch
+                            block(token)
+                        } finally {
+                            synchronized(jobLock) {
+                                if (getJob() === self) {
+                                    setJob(null)
+                                }
+                            }
+                        }
                     }
                 setJob(launched)
                 launched

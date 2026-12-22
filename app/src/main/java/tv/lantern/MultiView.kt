@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,8 +25,6 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
@@ -111,12 +110,16 @@ fun Main.MultiViewOverlay(onClose: () -> Unit) {
     var surfaceEpoch by remember { mutableIntStateOf(0) }
 
     val secondPlayer = remember {
-        val renderers = DefaultRenderersFactory(ctx).setEnableDecoderFallback(true)
+        val renderers = buildRenderersFactory(ctx)
         val load =
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 45_000, 2_000, 4_000)
-                .setTargetBufferBytes(MULTI_VIEW_TARGET_BUFFER_BYTES)
-                .build()
+            buildLoadControl(
+                resolveBufferProfile(
+                    isLive = true,
+                    plan = BufferPlan(),
+                    lowRam = isLowRamTvDevice(ctx),
+                    multiView = true,
+                )
+            )
         lifecycleGuard.registerPlayer(
             ExoPlayer.Builder(ctx, renderers)
                 .setLoadControl(load)
@@ -260,19 +263,25 @@ fun Main.MultiViewOverlay(onClose: () -> Unit) {
                     val list =
                         remember(channels, q) {
                             channels
+                                .asSequence()
                                 .filter {
                                     it.live &&
                                         it.url.isNotBlank() &&
                                         (q.isBlank() || it.title.contains(q, true))
                                 }
+                                .distinctBy { it.id }
                                 .take(80)
+                                .toList()
                         }
                     LazyColumn(
                         Modifier.heightIn(max = 360.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(list.size, key = { idx -> list[idx].id }) { idx ->
-                            val ch = list[idx]
+                        items(
+                            list,
+                            key = { ch -> ch.id },
+                            contentType = { "multiViewSwapChannel" },
+                        ) { ch ->
                             val sc = scrubbedChannel(ch)
                             Box(
                                 Modifier.fillMaxWidth()

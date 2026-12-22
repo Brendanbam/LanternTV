@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -54,8 +55,9 @@ internal object ArtworkCache {
     private val images =
         object :
             LruCache<String, Bitmap>(
-                minOf(96 * 1024 * 1024, (Runtime.getRuntime().maxMemory() / 5).toInt())
-                    .coerceAtLeast(24 * 1024 * 1024)
+                (Runtime.getRuntime().maxMemory() / 5L)
+                    .coerceIn(24L * 1024L * 1024L, 96L * 1024L * 1024L)
+                    .toInt()
             ) {
             override fun sizeOf(key: String, value: Bitmap): Int =
                 if (value.isRecycled) 1 else value.allocationByteCount.coerceAtLeast(1)
@@ -541,13 +543,15 @@ fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
     }
 }
 
-private val accentCache = LruCache<Int, Color>(64)
+private val accentCache = LruCache<Int, Pair<WeakReference<Bitmap>, Color>>(64)
 
 fun extractDominantAccent(bitmap: Bitmap?): Color {
     if (bitmap == null || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return amber
     if (android.os.Build.VERSION.SDK_INT >= 26 && bitmap.config == Bitmap.Config.HARDWARE) return amber
     val key = System.identityHashCode(bitmap)
-    accentCache.get(key)?.let { return it }
+    accentCache.get(key)?.let { (ref, color) ->
+        if (ref.get() === bitmap) return color
+    }
     val w = bitmap.width
     val h = bitmap.height
     var bestScore = -1f
@@ -579,6 +583,6 @@ fun extractDominantAccent(bitmap: Bitmap?): Color {
             }
             .isSuccess
     if (!ok) return amber
-    accentCache.put(key, bestColor)
+    accentCache.put(key, WeakReference(bitmap) to bestColor)
     return bestColor
 }

@@ -42,7 +42,7 @@ object GuideSync {
     }
 
     fun schedule(c: Context) {
-        val scheduler = c.getSystemService(JobScheduler::class.java)
+        val scheduler = c.getSystemService(JobScheduler::class.java) ?: return
         if (scheduler.getPendingJob(802) == null)
             scheduler.schedule(
                 JobInfo.Builder(802, ComponentName(c, GuideJob::class.java))
@@ -130,11 +130,13 @@ object GuideSync {
 }
 
 class GuideJob : JobService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var task: Job? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
+        task?.cancel()
         task =
-            CoroutineScope(Dispatchers.Main).launch {
+            serviceScope.launch {
                 val retry =
                     runCatching {
                             withContext(Dispatchers.IO) { GuideSync.refresh(applicationContext) }
@@ -148,6 +150,14 @@ class GuideJob : JobService() {
 
     override fun onStopJob(params: JobParameters): Boolean {
         task?.cancel()
+        task = null
         return true
+    }
+
+    override fun onDestroy() {
+        task?.cancel()
+        task = null
+        serviceScope.cancel()
+        super.onDestroy()
     }
 }

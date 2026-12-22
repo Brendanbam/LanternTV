@@ -59,7 +59,7 @@ class LibraryState(private val playback: Playback) {
             .put("episode", m.episode)
             .put("seriesId", m.seriesId.ifEmpty { m.parentSeriesId })
             .put("english", m.englishVod)
-        val host = java.net.URI(account.base).host
+        val host = runCatching { java.net.URI(account.base).host }.getOrNull()
         m.artworkUrl?.let { url ->
             val uri = runCatching { java.net.URI(url) }.getOrNull()
             if (
@@ -109,6 +109,8 @@ class LibraryState(private val playback: Playback) {
     }
 
     fun bookmarks(catalog: List<Item>, account: Account?): List<Item> {
+        val recs = records("myList", account)
+        if (recs.isEmpty()) return emptyList()
         val byId = catalog.associateBy(Item::id)
         val byShow =
             catalog
@@ -116,16 +118,20 @@ class LibraryState(private val playback: Playback) {
                 .filter { it.show.isNotBlank() }
                 .distinctBy(Item::seriesKey)
                 .associateBy(::bookKey)
-        return records("myList", account).mapNotNull {
+        return recs.mapNotNull {
             byShow[it.savedKey()] ?: runCatching { resolve(it, byId, account) }.getOrNull()
         }
     }
 
     fun continuing(catalog: List<Item>, account: Account?): List<Item> {
-        val byId = catalog.associateBy(Item::id)
+        val recentRecs = records("recentVod", account)
         val recent =
-            records("recentVod", account).mapNotNull {
-                runCatching { resolve(it, byId, account) }.getOrNull()
+            if (recentRecs.isEmpty()) emptyList()
+            else {
+                val byId = catalog.associateBy(Item::id)
+                recentRecs.mapNotNull {
+                    runCatching { resolve(it, byId, account) }.getOrNull()
+                }
             }
         return (recent.asSequence() + catalog.asSequence())
             .filter {
