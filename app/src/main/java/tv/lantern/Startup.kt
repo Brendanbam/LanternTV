@@ -50,10 +50,15 @@ private suspend fun <T> boundedRead(ms: Long, dispatcher: CoroutineDispatcher, r
 @OptIn(ExperimentalCoroutinesApi::class)
 private val foregroundReaders = Dispatchers.IO.limitedParallelism(2)
 
-internal suspend fun <T> providerRead(timeoutMs: Long = 35_000L, read: () -> T): T {
+internal suspend fun <T> providerRead(
+    timeoutMs: Long = 35_000L,
+    onRetry: () -> Unit = {},
+    read: () -> T,
+): T {
     try {
         return boundedRead(timeoutMs, foregroundReaders, read)
     } catch (_: SocketTimeoutException) {
+        onRetry()
         delay(750)
         return boundedRead(timeoutMs, foregroundReaders, read)
     }

@@ -126,6 +126,22 @@ private data class RestoreCache(
     val guide: Map<String, List<Program>>,
 )
 
+// Allow the 10s connect and 25s response budgets before the outer deadline.
+private suspend fun Main.checkAccount(api: Xtream) {
+    providerRead(38_000L, onRetry = { loginStatus = "Account check timed out. Retrying once…" }) {
+        api.authenticate()
+    }
+}
+
+private fun accountProblem(error: Throwable): String =
+    when (error) {
+        is AccountConnectTimeout -> "Couldn’t connect to the provider. Check the server address, port and Wi-Fi."
+        is AccountResponseTimeout -> "Connected, but the provider didn’t finish answering the account check. Try again later."
+        is java.net.SocketTimeoutException -> "Account check timed out twice. Check your provider and Wi-Fi."
+        is java.net.UnknownHostException -> "Can’t find the provider. Check the server name and Wi-Fi."
+        else -> problem(error)
+    }
+
 fun Main.connect(
     account: Account?,
     persist: Boolean,
@@ -266,8 +282,9 @@ fun Main.connect(
                         liveChannel()
                     }
 
-                    providerRead(18_000L) { api.authenticate() }
+                    checkAccount(api)
                     if (provider !== api) return@launch
+                    loginStatus = ""
                     if (!hasCache) sectionsLoading = emptySet()
 
                     loadSection(api, "live")
@@ -286,7 +303,7 @@ fun Main.connect(
                 } catch (e: Exception) {
                     if (activeApi != null && provider !== activeApi) return@launch
                     if (activeApi != null && !hasCache) sectionsLoading = emptySet()
-                    loginStatus = problem(e)
+                    loginStatus = accountProblem(e)
                     if (initialized && sheet.isBlank()) p.notice = loginStatus
                     if (e is Rejected) p.release()
                     if (e is Rejected || !hasCache) {
@@ -304,11 +321,9 @@ fun Main.connect(
     }
     lifecycleScope.launch(bgExceptionHandler) {
         try {
-            val api =
-                boundedRead(18000) {
-                    val resolved = account ?: Vault.read(applicationContext)
-                    xtreamFactory(resolved, includeUntaggedVod).apply { authenticate() }
-                }
+            val resolved = account ?: withContext(Dispatchers.IO) { Vault.read(applicationContext) }
+            val api = xtreamFactory(resolved, includeUntaggedVod)
+            checkAccount(api)
             if (onlyTest) {
                 loginStatus = "Connection successful. Tap Sign in to load your library."
                 return@launch
@@ -384,7 +399,7 @@ fun Main.connect(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            loginStatus = problem(e)
+            loginStatus = accountProblem(e)
             if (initialized && sheet.isBlank()) p.notice = loginStatus
         } finally {
             connecting = false

@@ -161,10 +161,15 @@ private class BoundedCancelableInputStream(
     }
 }
 
+internal class AccountConnectTimeout : java.net.SocketTimeoutException()
+internal class AccountResponseTimeout : java.net.SocketTimeoutException()
+
 private inline fun <T> openHttpStream(address: String, block: (InputStream) -> T): T {
     val handle = currentRead.get()
     handle?.checkActive()
     val action = address.substringAfter("&action=", "").substringBefore('&')
+    val accountCheck = action.isEmpty() && address.contains("/player_api.php?")
+    var connected = false
     val onDemandListing = action == "get_vod_streams" || action == "get_series"
     val conn = URL(address).openConnection() as HttpURLConnection
     val workerConns = activeWorkerConnections.get()
@@ -176,9 +181,18 @@ private inline fun <T> openHttpStream(address: String, block: (InputStream) -> T
         conn.connectTimeout = 10000
         conn.readTimeout = if (onDemandListing) 65000 else 25000
         conn.useCaches = false
+        if (accountCheck) {
+            conn.connect()
+            connected = true
+            handle?.checkActive()
+        }
         if (conn.responseCode in listOf(401, 403)) throw Rejected()
         if (conn.responseCode != 200) throw ProviderHttp(conn.responseCode)
         return BoundedCancelableInputStream(conn.inputStream, handle).use(block)
+    } catch (timeout: java.net.SocketTimeoutException) {
+        if (!accountCheck) throw timeout
+        if (!connected) throw AccountConnectTimeout()
+        throw AccountResponseTimeout()
     } finally {
         workerConns?.remove(conn)
         if (workerConns == null) handle?.connection = null

@@ -268,6 +268,40 @@ class EdgeCaseStressAuditTest {
     }
 
     @Test
+    fun manualAccountChecksRecoverOnceAndDistinguishConnectionFromResponseTimeouts() {
+        val account = Account.parse("https://example.invalid", "", "user", "pass")
+        val ctrl = Robolectric.buildActivity(Main::class.java).setup()
+        val activity = ctrl.get()
+        try {
+            idleUntil { activity.initialized }
+            var attempts = 0
+            activity.xtreamFactory = { acc, untagged ->
+                Xtream(acc, untagged) {
+                    if (++attempts == 1) throw AccountConnectTimeout()
+                    """{"user_info":{"auth":1,"status":"Active"}}"""
+                }
+            }
+            activity.connect(account, persist = false, onlyTest = true)
+            idleUntil { !activity.connecting }
+            assertEquals(2, attempts)
+            assertTrue(activity.loginStatus.contains("Connection successful"))
+            assertNull(activity.provider)
+
+            attempts = 0
+            activity.xtreamFactory = { acc, untagged ->
+                Xtream(acc, untagged) { attempts++; throw AccountResponseTimeout() }
+            }
+            activity.connect(account, persist = false)
+            idleUntil { !activity.connecting }
+            assertEquals(2, attempts)
+            assertTrue(activity.loginStatus.contains("Connected, but"))
+            assertNull(activity.provider)
+        } finally {
+            ctrl.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun scenario1_signInReportsHttp404AndReleasesCachedPlayerOnRejectedRestore() {
         val account = Account.parse("https://example.invalid", "", "user", "pass")
         // 1) Test connect() with HTTP 404 surfaces HTTP 404 rather than generic Wi-Fi error
