@@ -12,6 +12,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -442,6 +444,8 @@ class SportsHubOverhaulTest {
                     eventId = "401672002",
                 )
             )
+        // Keep the empty polling stub from replacing the populated board during taps.
+        main.p.foreground = false
         main.scoreNote = "Updated just now"
 
         composeRule.setContent {
@@ -468,7 +472,7 @@ class SportsHubOverhaulTest {
             composeRule.onAllNodesWithText("Detroit Red Wings", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
         composeRule.onNodeWithTag("scoreboard-list").performScrollToNode(hasText("Canadiens", substring = true))
-        composeRule.onAllNodesWithText("Canadiens", substring = true).onFirst().performClick()
+        composeRule.onAllNodesWithText("Canadiens", substring = true).onFirst().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Feeds").performClick()
         assertTrue(

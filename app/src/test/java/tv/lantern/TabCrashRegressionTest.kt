@@ -540,6 +540,8 @@ class TabCrashRegressionTest {
                     eventId = "401585099",
                 )
             )
+        // Keep the empty polling stub from replacing the populated board during taps.
+        main.p.foreground = false
         main.scoreNote = "Updated just now"
 
         composeRule.setContent {

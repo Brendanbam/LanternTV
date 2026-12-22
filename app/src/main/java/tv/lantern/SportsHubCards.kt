@@ -1004,7 +1004,7 @@ fun ScheduleMatchCard(
 
     Column(
         modifier =
-            Modifier.width(if (wide) 340.dp else 296.dp)
+            Modifier.fillMaxWidth()
                 .clip(roundLg)
                 .background(scheduleCardBrush)
                 .border(
@@ -1020,33 +1020,16 @@ fun ScheduleMatchCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                Modifier.weight(1f).padding(end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Box(
-                    Modifier.clip(pill)
-                        .background(glassLight)
-                        .border(0.75.dp, glassBorder, pill)
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    T(match.league, 11, true, textSecondary, lines = 1)
-                }
-                T(startText, 13, true, cream.copy(alpha = 0.90f), lines = 1)
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (shortNet.isNotBlank()) ShortNetworkPill(shortNet)
-                if (match.sides.isNotEmpty()) {
-                    FavoriteStarPill(isFavorite = isFavorite, onClick = onToggleFavorite)
+            T(match.league, 14, true, amber, lines = 1)
+            T("   ·   " + startText, 15, true, cream, Modifier.weight(1f), lines = 1)
+            if (shortNet.isNotBlank()) T(shortNet, 13, true, textSecondary, lines = 1)
+            if (match.sides.isNotEmpty()) {
+                Box(Modifier.size(48.dp).clickable(onClickLabel = "Manage favorite teams", onClick = onToggleFavorite),
+                    contentAlignment = Alignment.Center) {
+                    T(if (isFavorite) "★" else "☆", 22, true, if (isFavorite) amber else cream)
                 }
             }
         }
-
-        HorizontalDivider(thickness = 0.75.dp, color = Color(0x16FFFFFF))
 
         if (match.sides.isEmpty()) {
             T(match.name, 16, true, cream, lines = 2)
@@ -1066,7 +1049,7 @@ fun ScheduleMatchCard(
         }
 
         Box(
-            Modifier.fillMaxWidth()
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .cinemaFocusable(
                     shape = pill,
                     selected = isReminded,

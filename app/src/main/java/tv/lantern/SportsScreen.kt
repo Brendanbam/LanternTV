@@ -268,8 +268,11 @@ private fun Main.WeeklyScheduleSection(
             }
         } else {
             val uniqueFiltered = remember(filtered) { filtered.distinctBy(::matchStableKey) }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val across = minOf(uniqueFiltered.size, if (maxWidth >= 1160.dp) 3 else if (maxWidth >= 760.dp) 2 else 1)
+            val slot = (maxWidth - 14.dp * (across - 1)) / across
             LazyRow(
-                contentPadding = PaddingValues(vertical = 4.dp, horizontal = 6.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(
@@ -280,6 +283,7 @@ private fun Main.WeeklyScheduleSection(
                     val net = m.networks.joinToString(" / ")
                     val isFavTeam = isFavoriteMatch(m, prefsSnapshot)
                     val schedReminded = GameReminderManager.isReminded(p, m.name, m.start)
+                    Box(Modifier.width(slot)) {
                     ScheduleMatchCard(
                         match = m,
                         wide = wide,
@@ -290,7 +294,9 @@ private fun Main.WeeklyScheduleSection(
                             remind(m.name, net.ifBlank { m.league }, m.start, m.start + 10800000)
                         },
                     )
+                    }
                 }
+            }
             }
         }
     }
@@ -669,6 +675,7 @@ fun Main.OpenSports(wide: Boolean) {
             B("Close", true, Modifier.fillMaxWidth()) { options = false }
         }
     }
+    val starred = remember(spotlightGames) { spotlightGames.mapTo(mutableSetOf(), ::matchStableKey) }
     val games = remember(spotlightGames, uiState.filteredMatches) {
         (spotlightGames + uiState.filteredMatches.map { it.match }).distinctBy(::matchStableKey)
     }
@@ -676,7 +683,7 @@ fun Main.OpenSports(wide: Boolean) {
     val feature = games.find { matchStableKey(it) == selectedKey } ?: games.firstOrNull()
     val scale = LocalDensity.current.fontScale
     val split = wide && LocalConfiguration.current.screenWidthDp >= 900 && scale <= 1.23f
-    val stageHeight = if (split) 328.dp else 300.dp
+    val stageHeight = if (split) (68 + minOf(4, maxOf(3, games.size)) * (73 + 44 * (scale - 1f).coerceAtLeast(0f))).dp else 300.dp
     val useLarge = LocalConfiguration.current.screenWidthDp >= 600 && scale <= 1.3f
     fun scoreId(m: Match) = "${m.league}|${m.eventId}|${m.name}"
     fun masked(m: Match) = hidden && revealed[scoreId(m)] != true
@@ -688,7 +695,7 @@ fun Main.OpenSports(wide: Boolean) {
     ) {
         item(key = "sports-filters") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                Row(Modifier.weight(1f).padding(end = 10.dp).horizontalScroll(rememberScrollState())) {
                     uiState.availableLeagues.forEach { league ->
                         SportsTab(league, selectedLeague == league) { sportsHubEngine.selectLeague(league) }
                     }
@@ -699,7 +706,7 @@ fun Main.OpenSports(wide: Boolean) {
         }
         item(key = "sports-board") {
             if (feature == null) {
-                if (uiState.scoreNote == "Checking scores…") Skeleton()
+                if (uiState.scoreNote.startsWith("Checking scores")) Skeleton()
                 else Column(Modifier.fillMaxWidth().clip(roundLg).background(boardInk).padding(22.dp),
                     verticalArrangement = gap) {
                     T(when {
@@ -716,7 +723,7 @@ fun Main.OpenSports(wide: Boolean) {
                 }
             } else {
                 @Composable fun stage(mod: Modifier) {
-                    MatchStage(feature, useLarge, isFavoriteMatch(feature, prefsSnapshot), masked(feature),
+                    MatchStage(feature, useLarge, matchStableKey(feature) in starred, masked(feature),
                         liveFeedsByMatch[matchStableKey(feature)].orEmpty(),
                         { revealed[scoreId(feature)] = true }, { openChannelPicker(feature) },
                         { teamPicker = feature }, { openStats(feature) }, mod.heightIn(min = stageHeight))
@@ -733,7 +740,7 @@ fun Main.OpenSports(wide: Boolean) {
                             LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("scoreboard-list")) {
                                 items(games, key = ::matchStableKey) { game ->
                                     ScoreLine(game, matchStableKey(game) == matchStableKey(feature), masked(game),
-                                        isFavoriteMatch(game, prefsSnapshot)) { selectedKey = matchStableKey(game) }
+                                        matchStableKey(game) in starred) { selectedKey = matchStableKey(game) }
                                 }
                             }
                         }
