@@ -38,8 +38,8 @@ internal fun trailerSource(raw: String): TrailerSource? {
     val address = raw.trim()
     if (youtubeId.matches(address)) return TrailerSource(videoId = address)
     if (!isWebAddress(address)) return null
-    val uri = URI(address)
-    val host = uri.host.lowercase().removePrefix("www.").removePrefix("m.")
+    val uri = runCatching { URI(address) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
     val path = uri.path.trim('/')
     val id = when (host) {
         "youtu.be" -> path.substringBefore('/')

@@ -149,6 +149,16 @@ fun Main.Finder(close: () -> Unit) {
                         m.sides.any { it.name.contains(query, true) || it.short.contains(query, true) }
                 }.take(8)
         }
+    val liveAirings by
+        produceState(emptyList<Airing>(), list, guide, now / 60000, matchingGames.isNotEmpty()) {
+            if (matchingGames.isEmpty()) value = emptyList()
+            else {
+                value =
+                    withContext(Dispatchers.Default) {
+                        events(list, guide, now).filter { it.program.start <= now && it.program.stop > now }
+                    }
+            }
+        }
     val hits by
         key(query, scope) {
             produceState<List<Hit>?>(null, list, guide, catalog, now / 60000, credits, actorMode, prior, cached) {
@@ -256,7 +266,7 @@ fun Main.Finder(close: () -> Unit) {
                                         selected = m.live,
                                         onClick = {
                                             close()
-                                            val ch = matchGameChannels(m, emptyList(), channels).firstOrNull()
+                                            val ch = matchGameChannels(m, liveAirings, channels).firstOrNull()
                                             if (ch != null) tune(ch) else go(SPORTS_PAGE)
                                         },
                                     ) {
@@ -339,9 +349,14 @@ fun Main.Finder(close: () -> Unit) {
                                                     }
                                                 T(sub, 14, false, textSecondary, lines = 2)
                                             }
+                                            val reminded = upcoming && GameReminderManager.isReminded(p, pr!!.label, pr.start)
                                             MicroBadge(
-                                                if (upcoming) "Remind me"
-                                                else if (ch.live) "▶ Live" else "Details",
+                                                when {
+                                                    reminded -> "✓ Reminded"
+                                                    upcoming -> "Remind me"
+                                                    ch.live -> "▶ Live"
+                                                    else -> "Details"
+                                                },
                                                 accent = true,
                                             )
                                         }
@@ -359,6 +374,19 @@ fun Main.Finder(close: () -> Unit) {
 fun Main.Surf(close: () -> Unit) {
     var mode by remember { mutableStateOf("Recent") }
     val liveGames = remember(liveMatches) { liveMatches.filter { it.live } }
+    val liveAirings by
+        produceState(emptyList<Airing>(), channels, programs, clock / 60000, mode, liveGames.isNotEmpty()) {
+            if (mode != "Live Games" || liveGames.isEmpty()) value = emptyList()
+            else {
+                val list = channels
+                val guide = programs
+                val time = clock
+                value =
+                    withContext(Dispatchers.Default) {
+                        events(list, guide, time).filter { it.program.start <= time && it.program.stop > time }
+                    }
+            }
+        }
     val rows =
         remember(mode, channels, p.revision) {
             when (mode) {
@@ -403,7 +431,7 @@ fun Main.Surf(close: () -> Unit) {
                                 shape = round,
                                 onClick = {
                                     close()
-                                    val ch = matchGameChannels(g, emptyList(), channels).firstOrNull()
+                                    val ch = matchGameChannels(g, liveAirings, channels).firstOrNull()
                                     if (ch != null) tune(ch) else go(SPORTS_PAGE)
                                 },
                             ) {

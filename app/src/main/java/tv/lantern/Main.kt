@@ -102,8 +102,12 @@ class Main : ComponentActivity() {
     }
 
     fun currentAppVersion(): String =
-        runCatching { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
-            .getOrDefault("2.18")
+        runCatching {
+                packageManager.getPackageInfo(packageName, 0).versionName
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "2.47"
+            }
+            .getOrDefault("2.47")
 
     fun checkUpdates(manual: Boolean = false) {
         if (checkingUpdate) return
@@ -115,6 +119,7 @@ class Main : ComponentActivity() {
                 val result = runCatching { withContext(Dispatchers.IO) { AppUpdater.checkForUpdate(currentVer) } }
                 result.onSuccess { release ->
                     if (release != null) {
+                        if (availableUpdate?.tag != release.tag) downloadedApk = null
                         availableUpdate = release
                         updateDismissed = false
                         if (manual) showUpdateDialog = true
@@ -307,15 +312,15 @@ class Main : ComponentActivity() {
         if (!initialized) return
         if (connecting || "live" in sectionsLoading) return
         pendingReminder = null
+        val netParts = net.split('/').map { it.trim() }.filter { it.isNotEmpty() }
         val matchCh =
             channels.firstOrNull { it.live && it.title.equals(net, true) }
                 ?: channels.firstOrNull { ch ->
-                ch.live && (net.isNotBlank() && ch.title.contains(net.substringBefore(" /").trim(), true))
-            }
+                    ch.live && netParts.any { part -> ch.title.contains(part, true) }
+                }
         if (matchCh != null) tune(matchCh)
         else {
-            page = SPORTS_PAGE
-            p.save("page", SPORTS_PAGE.toString())
+            go(SPORTS_PAGE)
             p.notice = "Game starting soon: $title"
         }
     }
@@ -604,6 +609,10 @@ class Main : ComponentActivity() {
     fun watch(m: Item, from: Long = p.progress(m), cast: Boolean = false) {
         if (p.destination.isNotEmpty()) {
             p.notice = "Use Back to tablet before changing programs."
+            return
+        }
+        if (m.url.isBlank()) {
+            p.notice = "Stream unavailable for this title."
             return
         }
         p.start(m, from)

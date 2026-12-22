@@ -108,17 +108,23 @@ class Television(val pb: Playback) : TvRoute, SessionManagerListener<CastSession
     fun connectManualIp(rawIp: String, onFound: (NetworkReceiver) -> Unit) {
         val ip = rawIp.trim()
         if (ip.isEmpty()) return
+        networkScanJob?.cancel()
         scanningNetwork = true
-        pb.scope.launch {
-            val found = withContext(Dispatchers.IO) { UniversalCast.probeManualIp(ip) }
-            scanningNetwork = false
-            if (found != null) {
-                networkReceivers = (listOf(found) + networkReceivers).distinctBy { it.id }
-                onFound(found)
-            } else {
-                pb.notice = "No TV found at $ip. Check Wi-Fi and IP."
+        networkScanJob =
+            pb.scope.launch {
+                try {
+                    val found = withContext(Dispatchers.IO) { UniversalCast.probeManualIp(ip) }
+                    if (!isActive) return@launch
+                    if (found != null) {
+                        networkReceivers = (listOf(found) + networkReceivers).distinctBy { it.id }
+                        onFound(found)
+                    } else {
+                        pb.notice = "No TV found at $ip. Check Wi-Fi and IP."
+                    }
+                } finally {
+                    if (isActive) scanningNetwork = false
+                }
             }
-        }
     }
 
     private fun mimeFor(m: Item): String =
