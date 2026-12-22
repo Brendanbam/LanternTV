@@ -23,6 +23,7 @@ private data class TeamRosterEntry(
     val league: String,
     val canonical: String,
     val abbrev: String,
+    val shortNickname: String,
     val aliases: Set<String>,
 )
 
@@ -63,6 +64,34 @@ private fun normalizeSportToken(raw: String): String {
         .trim()
 }
 
+private val multiWordNicknames =
+    setOf(
+        "Blue Jackets",
+        "Red Wings",
+        "Maple Leafs",
+        "Golden Knights",
+        "Hockey Club",
+        "Trail Blazers",
+        "Red Sox",
+        "White Sox",
+        "Blue Jays",
+        "Crimson Tide",
+        "Fighting Irish",
+        "Nittany Lions",
+        "Blue Devils",
+        "Tar Heels",
+        "Golden Eagles",
+        "Fighting Illini",
+        "Red Storm",
+    )
+
+private fun deriveShortNickname(canonical: String): String {
+    for (mw in multiWordNicknames) {
+        if (canonical.endsWith(mw, ignoreCase = true)) return mw
+    }
+    return canonical.substringAfterLast(' ').ifBlank { canonical }
+}
+
 private fun teamEntry(
     league: String,
     canonical: String,
@@ -71,18 +100,27 @@ private fun teamEntry(
 ): TeamRosterEntry {
     val normCanon = normalizeSportToken(canonical)
     val normAbbrev = normalizeSportToken(abbrev)
+    val shortNickname = deriveShortNickname(canonical)
+    val normShortNick = normalizeSportToken(shortNickname)
     val parts = normCanon.split(' ')
     val nickname = parts.lastOrNull().orEmpty()
     val aliases = buildSet {
         add(normCanon)
         add(normAbbrev)
+        if (normShortNick.length >= 3) add(normShortNick)
         if (nickname.length >= 3) add(nickname)
         for (a in extraAliases) {
             val na = normalizeSportToken(a)
             if (na.isNotEmpty()) add(na)
         }
     }
-    return TeamRosterEntry(league = league, canonical = canonical, abbrev = abbrev, aliases = aliases)
+    return TeamRosterEntry(
+        league = league,
+        canonical = canonical,
+        abbrev = abbrev,
+        shortNickname = shortNickname,
+        aliases = aliases,
+    )
 }
 
 private val knownTeams: List<TeamRosterEntry> = buildList {
@@ -116,7 +154,7 @@ private val knownTeams: List<TeamRosterEntry> = buildList {
     add(teamEntry("NFL", "Pittsburgh Steelers", "PIT", "pittsburgh"))
     add(teamEntry("NFL", "San Francisco 49ers", "SF", "sf 49ers", "niners", "san francisco"))
     add(teamEntry("NFL", "Seattle Seahawks", "SEA", "seattle"))
-    add(teamEntry("NFL", "Tampa Bay Buccaneers", "TB", "bucs", "tb buccaneers", "tampa bay"))
+    add(teamEntry("NFL", "Tampa Bay Buccaneers", "TB", "bucs", "tb buccaneers", "tampa bay", "tampa"))
     add(teamEntry("NFL", "Tennessee Titans", "TEN", "tennessee"))
     add(teamEntry("NFL", "Washington Commanders", "WSH", "was", "washington"))
 
@@ -145,13 +183,13 @@ private val knownTeams: List<TeamRosterEntry> = buildList {
     add(teamEntry("NHL", "Pittsburgh Penguins", "PIT", "pens", "pittsburgh"))
     add(teamEntry("NHL", "San Jose Sharks", "SJS", "sj", "sj sharks", "san jose"))
     add(teamEntry("NHL", "Seattle Kraken", "SEA", "seattle"))
-    add(teamEntry("NHL", "St. Louis Blues", "STL", "st louis", "saint louis blues"))
-    add(teamEntry("NHL", "Tampa Bay Lightning", "TBL", "tb", "bolts", "tb lightning", "tampa bay"))
+    add(teamEntry("NHL", "St. Louis Blues", "STL", "st louis", "saint louis", "saint louis blues"))
+    add(teamEntry("NHL", "Tampa Bay Lightning", "TBL", "tb", "bolts", "tb lightning", "tampa bay", "tampa"))
     add(teamEntry("NHL", "Toronto Maple Leafs", "TOR", "maple leafs", "leafs", "toronto"))
-    add(teamEntry("NHL", "Utah Hockey Club", "UTA", "utah", "utah mammoth", "arizona coyotes", "coyotes"))
+    add(teamEntry("NHL", "Utah Hockey Club", "UTA", "utah", "utah mammoth", "mammoth", "arizona coyotes", "coyotes"))
     add(teamEntry("NHL", "Vancouver Canucks", "VAN", "nucks", "vancouver"))
-    add(teamEntry("NHL", "Vegas Golden Knights", "VGK", "golden knights", "vegas"))
-    add(teamEntry("NHL", "Washington Capitals", "WSH", "caps", "washington"))
+    add(teamEntry("NHL", "Vegas Golden Knights", "VGK", "golden knights", "knights", "vegas", "las vegas"))
+    add(teamEntry("NHL", "Washington Capitals", "WSH", "was", "caps", "washington"))
     add(teamEntry("NHL", "Winnipeg Jets", "WPG", "winnipeg"))
 
     // NBA (30)
@@ -172,7 +210,7 @@ private val knownTeams: List<TeamRosterEntry> = buildList {
     add(teamEntry("NBA", "Memphis Grizzlies", "MEM", "grizz", "memphis"))
     add(teamEntry("NBA", "Miami Heat", "MIA", "miami"))
     add(teamEntry("NBA", "Milwaukee Bucks", "MIL", "milwaukee"))
-    add(teamEntry("NBA", "Minnesota Timberwolves", "MIN", "wolves", "t wolves", "minnesota"))
+    add(teamEntry("NBA", "Minnesota Timberwolves", "MIN", "wolves", "t wolves", "twolves", "minnesota"))
     add(teamEntry("NBA", "New Orleans Pelicans", "NOP", "no", "pels", "new orleans"))
     add(teamEntry("NBA", "New York Knicks", "NYK", "ny knicks"))
     add(teamEntry("NBA", "Oklahoma City Thunder", "OKC", "okc thunder", "oklahoma city"))
@@ -184,7 +222,7 @@ private val knownTeams: List<TeamRosterEntry> = buildList {
     add(teamEntry("NBA", "San Antonio Spurs", "SAS", "sa", "san antonio"))
     add(teamEntry("NBA", "Toronto Raptors", "TOR", "raps", "toronto"))
     add(teamEntry("NBA", "Utah Jazz", "UTA", "utah"))
-    add(teamEntry("NBA", "Washington Wizards", "WSH", "washington"))
+    add(teamEntry("NBA", "Washington Wizards", "WSH", "was", "washington"))
 
     // MLB (30)
     add(teamEntry("MLB", "Arizona Diamondbacks", "ARI", "d backs", "dbacks", "diamondbacks", "arizona"))
@@ -212,11 +250,11 @@ private val knownTeams: List<TeamRosterEntry> = buildList {
     add(teamEntry("MLB", "San Diego Padres", "SD", "sd padres", "san diego"))
     add(teamEntry("MLB", "San Francisco Giants", "SF", "sf giants", "san francisco"))
     add(teamEntry("MLB", "Seattle Mariners", "SEA", "seattle", "m s"))
-    add(teamEntry("MLB", "St. Louis Cardinals", "STL", "st louis"))
-    add(teamEntry("MLB", "Tampa Bay Rays", "TB", "tb rays", "tampa bay"))
+    add(teamEntry("MLB", "St. Louis Cardinals", "STL", "st louis", "saint louis"))
+    add(teamEntry("MLB", "Tampa Bay Rays", "TB", "tb rays", "tampa bay", "tampa"))
     add(teamEntry("MLB", "Texas Rangers", "TEX", "texas"))
     add(teamEntry("MLB", "Toronto Blue Jays", "TOR", "blue jays", "jays", "toronto"))
-    add(teamEntry("MLB", "Washington Nationals", "WSH", "nats", "washington"))
+    add(teamEntry("MLB", "Washington Nationals", "WSH", "was", "nats", "washington"))
 
     // Major NCAAF / NCAAM programs (stored under NCAAF or NCAAM as primary, matched across college leagues)
     add(teamEntry("NCAAF", "Michigan Wolverines", "MICH", "michigan", "u of m"))
@@ -392,6 +430,12 @@ private val sportHintPatterns: List<Pair<String, Regex>> = listOf(
 
 private val primarySeparatorRegex = Regex("""(?i)\s+(?:@|vs\.?|v\.?)\s+""")
 private val atSeparatorRegex = Regex("""(?i)\s+at\s+""")
+private val trailingBalancedTagRegex = Regex("""\s*(?:\([^()]*\)|\[[^\[\]]*\])\s*$""")
+private val trailingUnclosedTagRegex = Regex("""\s*(?:\([^()]*|\[[^\[\]]*)$""")
+private val trailingBroadcastSuffixRegex =
+    Regex(
+        """(?i)\s*(?:[-/|]\s*(?:home|away|visitor|national|local|french|spanish|alternate|alt)\b(?:\s+(?:feed|broadcast|stream))?|[-/|]\s*[^-|/]{1,48}\b(?:broadcast|feed|stream)\b(?:\s*\.\.\.)?|\|.*)$"""
+    )
 private val trailingQualityTagsRegex =
     Regex(
         """(?i)\s*(?:\[(?:live|hd|fhd|uhd|sd|4k|2160p|1080p|720p|480p|60fps|hevc|raw|vip|backup|us|ca|uk|en)[^\]]*\]|\((?:live|hd|fhd|uhd|sd|4k|2160p|1080p|720p|480p|60fps|hevc|raw|vip|backup|espn\+?|fox|cbs|nbc|abc|tnt|tbs|fs1|fs2|tsn\d*|rds|nesn|msg|usa|secn|accn|btn)\)|(?:\b(?:2160p|1080p|720p|480p|4k|uhd|fhd|hd|sd|60fps|hevc|live)\b))+\s*$"""
@@ -400,11 +444,11 @@ private val trailingTimeOrNetworkRegex =
     Regex(
         """(?i)\s*(?:[-|:]\s*)?(?:\(\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s*(?:et|est|edt|ct|cst|cdt|pt|pst|pdt|mt|mst|mdt))?\s*\)|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s*(?:et|est|edt|ct|cst|cdt|pt|pst|pdt|mt|mst|mdt))?|\bon\s+(?:espn\+?|fox|cbs|nbc|abc|tnt|tbs|fs1|fs2|tsn\d*|rds)\b)\s*$"""
     )
-private val leadingBracketPrefixRegex = Regex("""^\s*(?:\[[^\]]{1,24}\]|\([^)]{1,24}\))\s*""")
-private val leadingRegionPrefixRegex = Regex("""(?i)^\s*(?:us|usa|ca|can|uk|en|eng)\s*[|:/-]\s*""")
+private val leadingBracketPrefixRegex = Regex("""^\s*(?:\[[^\]]{1,64}\]|\([^)]{1,64}\))\s*""")
+private val leadingRegionPrefixRegex = Regex("""(?i)^\s*(?:us|usa|ca|can|uk|en|eng|vip|ppv|raw)\s*(?:[|:/-]\s*|(?=[(\[]))""")
 private val leadingPackagePrefixRegex =
     Regex(
-        """(?i)^\s*(?:ppv|espn\+?|fox\s+sports|nbc\s+sports|cbs\s+sports|nfl\s+sunday\s+ticket|nhl\s+center\s+ice|nba\s+league\s+pass|mlb\s+extra\s+innings|nfl|nhl|nba|mlb|ncaaf|ncaam|ncaab|cfb|cbb|ncaa\s+football|ncaa\s+basketball|college\s+football|college\s+basketball|nhl\s+hockey|nba\s+basketball|nfl\s+football|mlb\s+baseball)\b(?:\s+\d{1,3})?\s*(?:[|:/·-]+|\s+)"""
+        """(?i)^\s*(?:(?:ppv|espn\+?|fox\s+sports|nbc\s+sports|cbs\s+sports|nfl\s+sunday\s+ticket|nhl\s+center\s+ice|nba\s+league\s+pass|mlb\s+extra\s+innings|nfl|nhl|nba|mlb|ncaaf|ncaam|ncaab|cfb|cbb|ncaa\s+football|ncaa\s+basketball|college\s+football|college\s+basketball|nhl\s+hockey|nba\s+basketball|nfl\s+football|mlb\s+baseball)(?:\s+\d{1,3})?(?:\s*[|:/·-]+|\s+)|(?:ice\s+hockey|pro\s+basketball|pro\s+football|hockey|basketball|baseball|football|vip|sports)\s*[|:/·-]+\s*)"""
     )
 private val leadingChannelNumberRegex = Regex("""^\s*(?:ch(?:annel)?\s*)?#?\d{1,4}\s*(?:[|:/·-]+|\s+(?=(?:mon|tue|wed|thu|fri|sat|sun|today|tonight|live)\b))""")
 private val leadingDayTimeRegex =
@@ -414,7 +458,7 @@ private val leadingDayTimeRegex =
 private val leadingDayOnlyRegex =
     Regex("""(?i)^\s*(?:mon|monday|tue|tuesday|wed|wednesday|thu|thursday|fri|friday|sat|saturday|sun|sunday|today|tonight)\s*[:|/-]?\s*""")
 private val seedPrefixRegex = Regex("""(?i)^\s*(?:#\d{1,2}|\(\d{1,2}\)|no\.?\s*\d{1,2})\s+""")
-private val trailingPunctRegex = Regex("""[\s.,;:|/-]+$""")
+private val trailingPunctRegex = Regex("""[\s.,;:|/@-]+$""")
 private val leadingPunctRegex = Regex("""^[\s.,;:|/-]+""")
 
 private fun detectExplicitLeague(vararg texts: String): String? {
@@ -438,13 +482,18 @@ private fun detectSportHint(vararg texts: String): String? {
 private fun stripNoiseSide(raw: String, isLeft: Boolean): String {
     var s = raw.trim()
     if (s.isEmpty()) return ""
-    // Remove trailing quality/network/time tags iteratively
-    repeat(4) {
-        val next = s
+    // Remove trailing balanced/unclosed tags, quality, network, and time suffixes iteratively.
+    // Broadcast/pipe suffix stripping only applies on the right side (left side uses `|` as prefix delimiter).
+    repeat(6) {
+        var next = s
+            .replace(trailingUnclosedTagRegex, "")
+            .replace(trailingBalancedTagRegex, "")
             .replace(trailingQualityTagsRegex, "")
             .replace(trailingTimeOrNetworkRegex, "")
-            .replace(trailingPunctRegex, "")
-            .trim()
+        if (!isLeft) {
+            next = next.replace(trailingBroadcastSuffixRegex, "")
+        }
+        next = next.replace(trailingPunctRegex, "").trim()
         if (next == s) return@repeat
         s = next
     }
@@ -478,7 +527,7 @@ private fun stripNoiseSide(raw: String, isLeft: Boolean): String {
             s = next
         }
     } else {
-        // Also strip seed prefix on right side (e.g. "#2 North Carolina")
+        // Also strip seed prefix and leading punctuation on right side (e.g. "#2 North Carolina")
         s = s.replace(seedPrefixRegex, "").replace(leadingPunctRegex, "").trim()
     }
     return s.replace(multiSpaceRegex, " ").trim()
@@ -489,6 +538,17 @@ private fun findTrailingKnownTeam(rawSide: String, leagueHint: String?): TeamRos
     if (tokens.isEmpty()) return null
     for (len in minOf(4, tokens.size) downTo 1) {
         val candidate = tokens.subList(tokens.size - len, tokens.size).joinToString(" ")
+        val matches = resolveTeams(candidate, leagueHint)
+        if (matches.size == 1) return matches.first()
+    }
+    return null
+}
+
+private fun findLeadingKnownTeam(rawSide: String, leagueHint: String?): TeamRosterEntry? {
+    val tokens = normalizeSportToken(rawSide).split(' ').filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return null
+    for (len in minOf(4, tokens.size) downTo 1) {
+        val candidate = tokens.subList(0, len).joinToString(" ")
         val matches = resolveTeams(candidate, leagueHint)
         if (matches.size == 1) return matches.first()
     }
@@ -533,7 +593,14 @@ private fun resolveMatchupPair(
     if (leftMatches.isEmpty()) {
         findTrailingKnownTeam(leftClean, explicitLeague)?.let { leftMatches = listOf(it) }
     }
-    val rightMatches = resolveTeams(rightClean, explicitLeague)
+    val rightLeagueHint = explicitLeague ?: leftMatches.singleOrNull()?.league
+    var rightMatches = resolveTeams(rightClean, explicitLeague)
+    if (rightMatches.isEmpty()) {
+        findLeadingKnownTeam(rightClean, rightLeagueHint)?.let { rightMatches = listOf(it) }
+    }
+    if (leftMatches.isEmpty() && explicitLeague == null && rightMatches.size == 1) {
+        findTrailingKnownTeam(leftClean, rightMatches.single().league)?.let { leftMatches = listOf(it) }
+    }
 
     // Determine resolved league and entries
     val resolvedLeague: String
@@ -611,14 +678,34 @@ private fun resolveMatchupPair(
     )
 }
 
+private fun isInsideBrackets(s: String, index: Int): Boolean {
+    var parenDepth = 0
+    var bracketDepth = 0
+    for (i in 0 until index) {
+        when (s[i]) {
+            '(' -> parenDepth++
+            ')' -> if (parenDepth > 0) parenDepth--
+            '[' -> bracketDepth++
+            ']' -> if (bracketDepth > 0) bracketDepth--
+        }
+    }
+    return parenDepth > 0 || bracketDepth > 0
+}
+
+private fun findMatchupSeparator(candidate: String): MatchResult? {
+    val primary = primarySeparatorRegex.findAll(candidate).firstOrNull { !isInsideBrackets(candidate, it.range.first) }
+    if (primary != null) return primary
+    return atSeparatorRegex.findAll(candidate).lastOrNull { !isInsideBrackets(candidate, it.range.first) }
+}
+
 private fun splitCandidateMatchup(candidate: String): Pair<String, String>? {
-    val primary = primarySeparatorRegex.find(candidate)
+    val primary = primarySeparatorRegex.findAll(candidate).firstOrNull { !isInsideBrackets(candidate, it.range.first) }
     if (primary != null) {
         val left = candidate.substring(0, primary.range.first)
         val right = candidate.substring(primary.range.last + 1)
         return left to right
     }
-    val atMatches = atSeparatorRegex.findAll(candidate).toList()
+    val atMatches = atSeparatorRegex.findAll(candidate).filter { !isInsideBrackets(candidate, it.range.first) }.toList()
     for (m in atMatches.asReversed()) {
         val left = candidate.substring(0, m.range.first)
         val right = candidate.substring(m.range.last + 1)
@@ -663,43 +750,318 @@ fun parseSportsMatchup(
     return null
 }
 
-private fun matchTeamSignatures(match: Match): Set<String> {
-    val sigs = mutableSetOf<String>()
-    val league = match.league.takeIf { it.isNotBlank() }
-    for (side in match.sides) {
-        val resolved = resolveTeams(side.name, league).ifEmpty {
-            if (side.short.isNotBlank()) resolveTeams(side.short, league) else emptyList()
+private val barePrefixNoiseSet =
+    setOf(
+        "us", "usa", "ca", "can", "uk", "en", "eng",
+        "vip", "ppv", "raw", "live", "hd", "fhd", "uhd", "sd", "4k", "60fps", "hevc",
+        "sports", "sport", "hockey", "ice hockey", "basketball", "pro basketball",
+        "baseball", "football", "pro football", "backup", "stream", "feed",
+    )
+
+private val regionOrLeagueCodeSet =
+    setOf("us", "usa", "ca", "can", "uk", "en", "eng", "nfl", "nhl", "nba", "mlb", "ncaaf", "ncaam", "ncaab", "ppv")
+
+private val leadingRegionParenRegex =
+    Regex("""(?i)^\s*(?:us|usa|ca|can|uk|en|eng|vip|raw)\s+(?=[(\[])""")
+
+private val leadingChannelNumDashRegex =
+    Regex("""^\s*(?:ch(?:annel)?\s*)?#?(\d{1,3})\s*(?:[-·:/]+|\s+(?=(?:mon|tue|wed|thu|fri|sat|sun|today|tonight|live)\b))""")
+
+private val leadingLeagueDashRegex =
+    Regex("""(?i)^\s*(ppv|nfl|nhl|nba|mlb|ncaaf|ncaam|ncaab|cfb|cbb|espn\+?\s*\d*)(?:\s+(\d{1,3}))?\s*[-·]+\s+""")
+
+private val knownNetworkTagRegex =
+    Regex(
+        """(?i)(?<![a-z0-9])(espn\+\s*\d+|espn\+|espn\s*2|espn\s*u|espn\s*news|espn|tsn\s*\d+|tsn|rds\s*\d*|tva\s*sports?\s*\d*|sportsnet\s*(?:one|1|360|east|west|ontario|pacific|\+)?|sn\s*(?:1|360|w|o|p|e)?|fs1|fs2|fox\s+sports\s*\d*|cbssn|cbs\s+sports(?:\s+network)?|nbc\s+sports(?:\s+[a-z]+)?|nbcs[a-z]{1,3}|nba\s*tv|nhl\s*(?:network|net)|nfl\s*(?:network|net)|mlb\s*(?:network|net)|fanduel\s+sports(?:\s+[a-z]+)?|fdsn|bally\s+sports(?:\s+[a-z]+)?|spectrum\s+sports(?:net)?|nesn\+?|msg\+?\s*\d*|yes(?:\s+network)?|masn\d*|marquee\s*sports|altitude\d*|root\s+sports|big\s+ten(?:\s+network)?|btn|secn|sec\s+network|accn|acc\s+network|usa(?:\s+network)?|tnt|tbs|trutv|abc|cbs|nbc|fox(?:\s+\d+)?|peacock|prime\s+video|apple\s*tv\+?|dazn|paramount\+?|sky\s+sports(?:\s+[a-z]+)?|bein\s+sports)(?![a-z0-9])"""
+    )
+
+private val colonSpaceRegex = Regex(""":\s+""")
+
+private fun unwrapOuterBrackets(raw: String): String {
+    var s = raw.trim()
+    while (s.length >= 2 && ((s.startsWith('(') && s.endsWith(')')) || (s.startsWith('[') && s.endsWith(']')))) {
+        s = s.substring(1, s.length - 1).trim()
+    }
+    return s
+}
+
+private fun cleanNetworkCandidate(raw: String): String {
+    var s = raw.trim()
+    s = s.replace(leadingRegionParenRegex, "").trim()
+    s = unwrapOuterBrackets(s)
+    s = s.replace(trailingQualityTagsRegex, "").replace(trailingPunctRegex, "").trim()
+    s = unwrapOuterBrackets(s)
+    return s.replace(multiSpaceRegex, " ").trim()
+}
+
+private fun capNetworkTag(tag: String): String {
+    val clean = tag.replace(multiSpaceRegex, " ").trim()
+    if (clean.length <= 26) return clean
+    val cut = clean.take(24)
+    val lastSpace = cut.lastIndexOf(' ')
+    return (if (lastSpace >= 8) cut.substring(0, lastSpace) else cut).trim()
+}
+
+/**
+ * Extracts a short broadcast network/channel tag (e.g. "ESPN+ 322", "NHL 05", "TSN 4") from a
+ * raw IPTV channel title, never returning a giant 70-char raw matchup string.
+ */
+fun extractNetworkTag(channelTitle: String): String {
+    val raw = channelTitle.trim()
+    if (raw.isEmpty()) return ""
+
+    val sepMatch = findMatchupSeparator(raw)
+    if (sepMatch == null) {
+        val noRegion = raw.replace(leadingRegionPrefixRegex, "").trim()
+        val cleaned = cleanNetworkCandidate(noRegion).replace("|", " ").replace(multiSpaceRegex, " ").trim()
+        if (cleaned.isNotEmpty() && cleaned.lowercase() !in barePrefixNoiseSet) {
+            if (cleaned.length <= 26) return cleaned
+            knownNetworkTagRegex.find(cleaned)?.let { return capNetworkTag(it.value) }
+            return capNetworkTag(cleaned)
         }
-        if (resolved.isNotEmpty()) {
-            resolved.forEach { sigs += normalizeSportToken(it.canonical) }
-        } else {
-            val norm = normalizeSportToken(side.name)
-            if (norm.isNotEmpty()) sigs += norm
+        return ""
+    }
+
+    val prefix = raw.substring(0, sepMatch.range.first).trim()
+    val pipeParts = prefix.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+
+    // 1. Inspect pipe segments before the team segment (e.g. "US (ESPN+ 322) | Hockey: Canadiens")
+    for (i in 0 until (pipeParts.size - 1).coerceAtLeast(0)) {
+        val seg = cleanNetworkCandidate(pipeParts[i])
+        if (seg.isEmpty()) continue
+        if (seg.lowercase() in regionOrLeagueCodeSet) {
+            val nextSeg = pipeParts.getOrNull(i + 1).orEmpty()
+            val numMatch = leadingChannelNumDashRegex.find(nextSeg)
+            if (numMatch != null) {
+                return capNetworkTag("$seg ${numMatch.groupValues[1]}")
+            }
+        }
+        if (seg.lowercase() !in barePrefixNoiseSet) {
+            return capNetworkTag(seg)
         }
     }
-    return sigs
+
+    // 2. Inspect colon/bracket/dash prefix in the segment right before the matchup
+    val lastSeg = pipeParts.lastOrNull() ?: prefix
+    val colonMatch = colonSpaceRegex.findAll(lastSeg).firstOrNull { m ->
+        val before = lastSeg.substring(0, m.range.first)
+        before.any { it.isLetter() }
+    }
+    if (colonMatch != null) {
+        val colonPrefix = cleanNetworkCandidate(lastSeg.substring(0, colonMatch.range.first))
+        val afterColon = lastSeg.substring(colonMatch.range.last + 1).trim()
+        if (colonPrefix.lowercase() in regionOrLeagueCodeSet) {
+            val numMatch = leadingChannelNumDashRegex.find(afterColon)
+            if (numMatch != null) {
+                return capNetworkTag("$colonPrefix ${numMatch.groupValues[1]}")
+            }
+        }
+        if (colonPrefix.isNotEmpty() && colonPrefix.lowercase() !in barePrefixNoiseSet) {
+            return capNetworkTag(colonPrefix)
+        }
+    }
+
+    // 3. Leading bracketed/parenthesized tag after optional region (e.g. "US (ESPN+ 322) Canadiens vs ...")
+    val afterRegion = lastSeg.replace(leadingRegionParenRegex, "").trim()
+    val leadingTagMatch = leadingBracketPrefixRegex.find(afterRegion)
+    if (leadingTagMatch != null) {
+        val tag = cleanNetworkCandidate(leadingTagMatch.value)
+        if (tag.isNotEmpty() && tag.lowercase() !in barePrefixNoiseSet) {
+            return capNetworkTag(tag)
+        }
+    }
+
+    // 4. Leading league/network dash prefix (e.g. "NBA - Lakers @ Celtics")
+    val leagueDash = leadingLeagueDashRegex.find(lastSeg)
+    if (leagueDash != null) {
+        val main = leagueDash.groupValues[1].trim()
+        val num = leagueDash.groupValues[2].trim()
+        val combined = if (num.isNotEmpty()) "$main $num" else main
+        if (combined.lowercase() !in barePrefixNoiseSet) {
+            return capNetworkTag(combined)
+        }
+    }
+
+    // 5. Known network tag in prefix or inside parenthetical/bracketed tags anywhere in title
+    knownNetworkTagRegex.find(prefix)?.let { return capNetworkTag(it.value) }
+    val groupRegex = Regex("""\(([^()]*)\)|\[([^\[\]]*)\]""")
+    for (m in groupRegex.findAll(raw)) {
+        val inner = m.groupValues[1].ifBlank { m.groupValues[2] }
+        knownNetworkTagRegex.find(inner)?.let { return capNetworkTag(it.value) }
+    }
+
+    return ""
+}
+
+private val balancedGroupContentRegex = Regex("""\(([^()]*)\)|\[([^\[\]]*)\]""")
+private val unclosedGroupContentRegex = Regex("""(?:\(([^()]*)|\[([^\[\]]*))$""")
+private val homeFeedKeywordRegex = Regex("""(?i)\bhome\b""")
+private val awayFeedKeywordRegex = Regex("""(?i)\b(?:away|visitor)\b""")
+private val nationalFeedKeywordRegex = Regex("""(?i)\bnational\b""")
+private val frenchFeedKeywordRegex = Regex("""(?i)\b(?:french|fr|francais|rds|tva\s*sports?)\b""")
+private val spanishFeedKeywordRegex = Regex("""(?i)\b(?:spanish|es|espanol|deportes|tudn|univision|telemundo)\b""")
+private val altFeedKeywordRegex = Regex("""(?i)\b(?:alternate|alternative|alt|skycam|manningcast|command\s+center)\b""")
+private val genericCityOrCollegeWords =
+    setOf("state", "city", "tech", "club", "united", "college", "university", "north", "south", "east", "west", "saint")
+
+private fun teamShortAndTokens(teamName: String): Pair<String, Set<String>> {
+    val normInput = normalizeSportToken(teamName)
+    if (normInput.isEmpty()) return "" to emptySet()
+    val exactMatches = knownTeams.filter { normalizeSportToken(it.canonical) == normInput }
+    val entries = exactMatches.ifEmpty { resolveTeams(teamName, null) }
+    if (entries.isNotEmpty()) {
+        val shortNames = entries.map { it.shortNickname }.distinct()
+        val shortLabel = if (shortNames.size == 1) shortNames.first() else teamName.trim()
+        val tokens = buildSet {
+            add(normInput)
+            for (e in entries) {
+                addAll(e.aliases)
+                add(normalizeSportToken(e.shortNickname))
+            }
+        }
+        return shortLabel to tokens
+    }
+    val tokens = buildSet {
+        add(normInput)
+        normInput.split(' ')
+            .filter { it.length >= 4 && it !in genericCityOrCollegeWords }
+            .forEach(::add)
+    }
+    return teamName.trim() to tokens
+}
+
+private fun containsAnyToken(normText: String, tokens: Set<String>): Boolean {
+    if (normText.isEmpty() || tokens.isEmpty()) return false
+    val padded = " $normText "
+    return tokens.any { t -> t.length >= 2 && " $t " in padded }
+}
+
+private fun classifyFeedHint(
+    hintText: String,
+    awayShort: String,
+    homeShort: String,
+    awayOnlyTokens: Set<String>,
+    homeOnlyTokens: Set<String>,
+): String? {
+    val clean = hintText.trim()
+    if (clean.isEmpty()) return null
+    val norm = normalizeSportToken(clean)
+    if (norm.isEmpty()) return null
+
+    val awayHit = containsAnyToken(norm, awayOnlyTokens)
+    val homeHit = containsAnyToken(norm, homeOnlyTokens)
+    if (awayHit && !homeHit && awayShort.isNotBlank()) return "$awayShort Feed"
+    if (homeHit && !awayHit && homeShort.isNotBlank()) return "$homeShort Feed"
+
+    return when {
+        homeFeedKeywordRegex.containsMatchIn(norm) -> "Home Feed"
+        awayFeedKeywordRegex.containsMatchIn(norm) -> "Away Feed"
+        nationalFeedKeywordRegex.containsMatchIn(norm) -> "National Feed"
+        frenchFeedKeywordRegex.containsMatchIn(norm) -> "French Feed"
+        spanishFeedKeywordRegex.containsMatchIn(norm) -> "Spanish Feed"
+        altFeedKeywordRegex.containsMatchIn(norm) -> "Alternate Feed"
+        else -> null
+    }
+}
+
+/**
+ * Extracts a concise human-readable broadcast feed label (e.g. "Blue Jackets Feed",
+ * "Canadiens Feed", "Home Feed", "Away Feed", or "Feed 1") from [channelTitle].
+ */
+fun extractFeedLabel(
+    channelTitle: String,
+    awayTeam: String,
+    homeTeam: String,
+    fallbackIndex: Int,
+): String {
+    val (awayShort, awayTokens) = teamShortAndTokens(awayTeam)
+    val (homeShort, homeTokens) = teamShortAndTokens(homeTeam)
+    val awayOnly = awayTokens - homeTokens
+    val homeOnly = homeTokens - awayTokens
+
+    val hintGroups = buildList {
+        for (m in balancedGroupContentRegex.findAll(channelTitle)) {
+            add(m.groupValues[1].ifBlank { m.groupValues[2] })
+        }
+        val unclosed = unclosedGroupContentRegex.find(channelTitle)
+        if (unclosed != null) {
+            add(unclosed.groupValues[1].ifBlank { unclosed.groupValues[2] })
+        }
+    }
+
+    // Prefer trailing parenthetical/bracketed broadcast tags first
+    for (hint in hintGroups.asReversed()) {
+        classifyFeedHint(hint, awayShort, homeShort, awayOnly, homeOnly)?.let { return it }
+    }
+
+    val sepMatch = findMatchupSeparator(channelTitle)
+    if (sepMatch != null) {
+        val rightPart = channelTitle.substring(sepMatch.range.last + 1)
+        val suffixMatch = Regex("""[-/|]\s*(.+)$""").find(rightPart)
+        if (suffixMatch != null) {
+            classifyFeedHint(suffixMatch.groupValues[1], awayShort, homeShort, awayOnly, homeOnly)?.let { return it }
+        }
+    } else {
+        // Single-team / RSN channel without matchup in title (e.g. "Bally Sports Detroit", "RDS 2")
+        classifyFeedHint(channelTitle, awayShort, homeShort, awayOnly, homeOnly)?.let { return it }
+    }
+
+    return "Feed ${fallbackIndex.coerceAtLeast(0) + 1}"
+}
+
+private val saintTokenRegex = Regex("""\bst\b""")
+
+private fun normalizeUnrecognizedTeam(raw: String): String =
+    normalizeSportToken(raw).replace(saintTokenRegex, "saint")
+
+private fun sideKeys(side: Side, league: String?): Set<String> {
+    val keys = mutableSetOf<String>()
+    val resolved = resolveTeams(side.name, league).ifEmpty {
+        if (side.short.isNotBlank()) resolveTeams(side.short, league) else emptyList()
+    }
+    for (entry in resolved) {
+        keys += normalizeSportToken(entry.canonical)
+    }
+    val normName = normalizeUnrecognizedTeam(side.name)
+    if (normName.isNotEmpty()) keys += normName
+    return keys
+}
+
+private fun unrecognizedSideMatches(a: Side, b: Side): Boolean {
+    val na = normalizeUnrecognizedTeam(a.name)
+    val nb = normalizeUnrecognizedTeam(b.name)
+    if (na.isEmpty() || nb.isEmpty()) return false
+    if (na == nb) return true
+
+    val (shorter, longer) = if (na.length <= nb.length) na to nb else nb to na
+    if (shorter.length >= 4 && shorter !in genericCityOrCollegeWords) {
+        if (longer.startsWith("$shorter ") || longer.endsWith(" $shorter")) return true
+    }
+    if (a.short.isNotBlank() && b.short.isNotBlank() && a.short.equals(b.short, ignoreCase = true)) {
+        val firstA = na.substringBefore(' ')
+        val firstB = nb.substringBefore(' ')
+        if (firstA == firstB && firstA.length >= 3) return true
+    }
+    return false
+}
+
+private fun sidesMatch(side: Side, sideLeague: String?, otherSides: List<Side>, otherLeague: String?): Boolean {
+    val keys = sideKeys(side, sideLeague)
+    return otherSides.any { other ->
+        val otherKeys = sideKeys(other, otherLeague)
+        keys.any { it in otherKeys } || unrecognizedSideMatches(side, other)
+    }
 }
 
 private fun sameMatchup(a: Match, b: Match): Boolean {
-    if (a.league.isNotBlank() && b.league.isNotBlank() && !a.league.equals(b.league, ignoreCase = true)) {
+    if (a.league.isNotBlank() && b.league.isNotBlank() && !leaguesCompatible(a.league, b.league)) {
         return false
     }
-    val sigA = matchTeamSignatures(a)
-    val sigB = matchTeamSignatures(b)
-    if (sigA.size < 2 || sigB.size < 2) return false
-    // Check that each side of A overlaps with sigB and vice versa
-    val aSidesMatch = a.sides.all { side ->
-        val league = a.league.takeIf { it.isNotBlank() }
-        val keys = (resolveTeams(side.name, league).map { normalizeSportToken(it.canonical) } +
-            normalizeSportToken(side.name)).toSet()
-        keys.any { it in sigB }
-    }
-    val bSidesMatch = b.sides.all { side ->
-        val league = b.league.takeIf { it.isNotBlank() }
-        val keys = (resolveTeams(side.name, league).map { normalizeSportToken(it.canonical) } +
-            normalizeSportToken(side.name)).toSet()
-        keys.any { it in sigA }
-    }
+    if (a.sides.size < 2 || b.sides.size < 2) return false
+    val leagueA = a.league.takeIf { it.isNotBlank() }
+    val leagueB = b.league.takeIf { it.isNotBlank() }
+    val aSidesMatch = a.sides.all { sidesMatch(it, leagueA, b.sides, leagueB) }
+    val bSidesMatch = b.sides.all { sidesMatch(it, leagueB, a.sides, leagueA) }
     return aSidesMatch && bSidesMatch
 }
 
@@ -750,7 +1112,9 @@ fun enrichAndRankSportsMatches(
     }
 
     val enrichedExisting = espnMatches.toMutableList()
-    val synthesizedByKey = linkedMapOf<String, MutableList<LiveChannelGame>>()
+    val matchedByEspnIdx = linkedMapOf<Int, MutableList<LiveChannelGame>>()
+    val synthesizedGroups = mutableListOf<Pair<Match, MutableList<LiveChannelGame>>>()
+    val synthesizedIndexByKey = linkedMapOf<String, Int>()
 
     for (entry in detected) {
         val p = entry.parsed
@@ -762,33 +1126,66 @@ fun enrichAndRankSportsMatches(
                 state = "in",
                 detail = "LIVE",
                 start = entry.program?.start ?: nowMs,
-                networks = listOf(entry.channel.title),
+                networks = emptyList(),
             )
-        val existingIdx = enrichedExisting.indexOfFirst { sameMatchup(it, candidateMatch) }
+        val liveIdx = enrichedExisting.indexOfFirst { it.live && sameMatchup(it, candidateMatch) }
+        val existingIdx =
+            if (liveIdx >= 0) liveIdx else enrichedExisting.indexOfFirst { sameMatchup(it, candidateMatch) }
         if (existingIdx >= 0) {
-            val existing = enrichedExisting[existingIdx]
-            if (existing.live &&
-                entry.channel.title.trim().length >= 2 &&
-                entry.channel.title !in existing.networks &&
-                matchGameChannels(existing, emptyList(), listOf(entry.channel)).isEmpty()
-            ) {
-                enrichedExisting[existingIdx] =
-                    existing.copy(networks = (existing.networks + entry.channel.title).distinct())
+            if (enrichedExisting[existingIdx].live) {
+                matchedByEspnIdx.getOrPut(existingIdx) { mutableListOf() }.add(entry)
             }
         } else {
             val pairSorted =
                 listOf(normalizeSportToken(p.awayTeam), normalizeSportToken(p.homeTeam)).sorted()
             val key = "${p.league}|${pairSorted[0]}|${pairSorted[1]}"
-            synthesizedByKey.getOrPut(key) { mutableListOf() }.add(entry)
+            val existingSynthIdx =
+                synthesizedIndexByKey[key]
+                    ?: synthesizedGroups.indexOfFirst { (rep, _) -> sameMatchup(rep, candidateMatch) }
+                        .takeIf { it >= 0 }
+            if (existingSynthIdx != null) {
+                synthesizedGroups[existingSynthIdx].second.add(entry)
+            } else {
+                synthesizedIndexByKey[key] = synthesizedGroups.size
+                synthesizedGroups += candidateMatch to mutableListOf(entry)
+            }
         }
     }
 
+    for ((idx, group) in matchedByEspnIdx) {
+        val existing = enrichedExisting[idx]
+        val deduped = group.distinctBy { it.channel.id }
+        val awayTeam = existing.sides.getOrNull(0)?.name?.takeIf { it.isNotBlank() } ?: deduped.first().parsed.awayTeam
+        val homeTeam = existing.sides.getOrNull(1)?.name?.takeIf { it.isNotBlank() } ?: deduped.first().parsed.homeTeam
+        val newFeeds =
+            deduped.mapIndexed { feedIdx, entry ->
+                BroadcastFeed(
+                    channel = entry.channel,
+                    feedLabel = extractFeedLabel(entry.channel.title, awayTeam, homeTeam, existing.feeds.size + feedIdx),
+                    networkTag = extractNetworkTag(entry.channel.title),
+                )
+            }
+        val mergedFeeds = (existing.feeds + newFeeds).distinctBy { it.channel.id }
+        val cleanTags = newFeeds.map { it.networkTag }.filter { it.isNotBlank() }
+        val mergedNetworks = (existing.networks + cleanTags).filter { it.isNotBlank() }.distinct()
+        enrichedExisting[idx] = existing.copy(networks = mergedNetworks, feeds = mergedFeeds)
+    }
+
     val synthesizedMatches =
-        synthesizedByKey.values.map { group ->
-            val first = group.first()
+        synthesizedGroups.map { (_, group) ->
+            val deduped = group.distinctBy { it.channel.id }
+            val first = deduped.first()
             val p = first.parsed
-            val startMs = group.mapNotNull { it.program?.start }.minOrNull() ?: nowMs
-            val channelTitles = group.map { it.channel.title }.filter { it.isNotBlank() }.distinct()
+            val startMs = deduped.mapNotNull { it.program?.start }.minOrNull() ?: nowMs
+            val feeds =
+                deduped.mapIndexed { feedIdx, entry ->
+                    BroadcastFeed(
+                        channel = entry.channel,
+                        feedLabel = extractFeedLabel(entry.channel.title, p.awayTeam, p.homeTeam, feedIdx),
+                        networkTag = extractNetworkTag(entry.channel.title),
+                    )
+                }
+            val networkTags = feeds.map { it.networkTag }.filter { it.isNotBlank() }.distinct()
             Match(
                 league = p.league,
                 name = "${p.awayTeam} at ${p.homeTeam}",
@@ -796,8 +1193,9 @@ fun enrichAndRankSportsMatches(
                 state = "in",
                 detail = "LIVE",
                 start = startMs,
-                networks = channelTitles,
+                networks = networkTags,
                 eventId = "",
+                feeds = feeds,
             )
         }
 

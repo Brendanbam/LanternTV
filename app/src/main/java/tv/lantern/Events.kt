@@ -11,6 +11,13 @@ data class Side(
     val short: String,
     val logo: String = "",
     val points: String = "",
+    val record: String = "",
+)
+
+data class BroadcastFeed(
+    val channel: Item,
+    val feedLabel: String,
+    val networkTag: String,
 )
 
 data class Match(
@@ -22,6 +29,7 @@ data class Match(
     val start: Long,
     val networks: List<String>,
     val eventId: String = "",
+    val feeds: List<BroadcastFeed> = emptyList(),
 ) {
     val live
         get() = state == "in"
@@ -107,7 +115,8 @@ private fun parseCompetitorSide(row: JSONObject, includeScore: Boolean): Side? {
     val abbr = team.cleanField("abbreviation")
     val logo = team.cleanField("logo").takeIf(::isWebAddress).orEmpty()
     val score = if (includeScore) row.cleanField("score") else ""
-    return Side(displayName, abbr, logo, score)
+    val record = row.rows("records").firstOrNull()?.cleanField("summary").orEmpty()
+    return Side(displayName, abbr, logo, score, record)
 }
 
 private fun parseBroadcastNetworks(c: JSONObject): List<String> {
@@ -292,6 +301,11 @@ fun matchGameChannels(game: Match, now: List<Airing>, channels: List<Item>): Lis
             verified(game, it) || (game.league == "Demo" && it.channel.title == "Sports One")
         }.map { it.channel }
     addAll(tier1)
+
+    // Pre-attached broadcast feeds from sports matchup enrichment
+    if (game.feeds.isNotEmpty()) {
+        addAll(game.feeds.map { it.channel })
+    }
 
     // 2. Both teams appear in channel title or channel.now (e.g. "NHL 04: Sharks vs Canucks")
     val teams = teamTerms(game)
