@@ -461,8 +461,13 @@ private fun Main.SportsLiveSection(
                     val statusSubtitle =
                         if (m.state == "pre" && m.start > clock) {
                             val minutes = (m.start - clock + 59999) / 60000
-                            if (minutes < 60) "In ${minutes}m · ${m.detail}"
-                            else "In ${minutes / 60}h ${minutes % 60}m · ${m.detail}"
+                            val countdown =
+                                when {
+                                    minutes < 60 -> "in ${minutes}m"
+                                    minutes % 60L == 0L -> "in ${minutes / 60}h"
+                                    else -> "in ${minutes / 60}h ${minutes % 60}m"
+                                }
+                            "${m.detail} · $countdown"
                         } else m.detail
                     Column(
                         modifier =

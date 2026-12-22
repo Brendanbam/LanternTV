@@ -125,6 +125,8 @@ fun AmbientLanternBackdrop(
 
 private val cinemaFocusRingBrush =
     Brush.linearGradient(colors = listOf(amberHighlight, amber, amberHighlight))
+private val cinemaAmberFocusRingBrush =
+    Brush.linearGradient(colors = listOf(cream, amberHighlight, cream))
 private val cinemaSelectedBorderBrush = SolidColor(Color(0x47FFFFFF))
 private val cinemaIdleBorderBrush = SolidColor(glassBorder)
 private val cinemaFocusGlowOuter = amber.copy(alpha = 0.16f)
@@ -185,7 +187,12 @@ fun Modifier.cinemaFocusable(
         .then(if (backgroundColor != Color.Unspecified) Modifier.background(backgroundColor, shape) else Modifier)
         .then(
             when {
-                focused -> Modifier.border(2.5.dp, cinemaFocusRingBrush, shape)
+                focused ->
+                    Modifier.border(
+                        2.5.dp,
+                        if (backgroundColor == amber) cinemaAmberFocusRingBrush else cinemaFocusRingBrush,
+                        shape,
+                    )
                 selected -> Modifier.border(1.dp, cinemaSelectedBorderBrush, shape)
                 showIdleBorder -> Modifier.border(1.dp, cinemaIdleBorderBrush, shape)
                 else -> Modifier
@@ -515,6 +522,19 @@ fun CinemaIcon(
                 drawArc(tint, -90f, 180f, false, Offset(w * 0.66f, h * 0.20f), Size(w * 0.20f, h * 0.24f), style = stroke)
                 drawLine(tint, Offset(w * 0.50f, h * 0.56f), Offset(w * 0.50f, h * 0.78f), strokeWidth = stroke.width, cap = StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.32f, h * 0.80f), Offset(w * 0.68f, h * 0.80f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            }
+            "captions" -> {
+                drawRoundRect(
+                    tint,
+                    topLeft = Offset(w * 0.12f, h * 0.20f),
+                    size = Size(w * 0.76f, h * 0.60f),
+                    cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.26f, h * 0.42f), Offset(w * 0.52f, h * 0.42f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.62f, h * 0.42f), Offset(w * 0.74f, h * 0.42f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.26f, h * 0.58f), Offset(w * 0.40f, h * 0.58f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.50f, h * 0.58f), Offset(w * 0.74f, h * 0.58f), strokeWidth = stroke.width, cap = StrokeCap.Round)
             }
         }
     }

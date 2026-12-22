@@ -322,10 +322,12 @@ fun Main.TvGuideGrid(
                                     for (slot in 0 until 4) {
                                         val t = windowStart + slot * slotMs
                                         val isCurrentSlot = windowOffsetHours == 0 && slot == 0
+                                        val shiftSlotLabel = isCurrentSlot && nowFraction != null && nowFraction < 0.15f
                                         Box(
                                             Modifier.weight(1f)
                                                 .border(0.5.dp, glassBorder)
-                                                .padding(horizontal = 10.dp, vertical = 10.dp)
+                                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                            contentAlignment = if (shiftSlotLabel) Alignment.CenterEnd else Alignment.CenterStart,
                                         ) {
                                             T(
                                                 timeFmt.format(Date(t)),
