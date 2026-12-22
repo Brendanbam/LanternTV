@@ -4,7 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +28,7 @@ data class TeamStanding(
     val losses: String,
     val pctOrPts: String,
     val streak: String,
+    val otl: String = "",
 )
 
 data class StandingGroup(
@@ -62,6 +63,7 @@ fun parseStandings(root: JSONObject): List<StandingGroup> {
                         losses = stat("losses", "L").ifBlank { "–" },
                         pctOrPts = stat("winPercent", "PCT", "points", "PTS").ifBlank { "–" },
                         streak = stat("streak", "STRK").ifBlank { "–" },
+                        otl = stat("otLosses", "overtimeLosses", "OTL", "OT"),
                     )
                 }
             if (rows.isNotEmpty()) groups += StandingGroup(title, rows)
@@ -129,19 +131,25 @@ fun Main.StandingsDialog(
                     error -> T("Standings unavailable for $league right now.", 15, false, textSecondary)
                     groups.isEmpty() -> T("No standings posted yet for $league.", 15, false, textSecondary)
                     else -> {
+                        val isNhl = league == "NHL"
                         val wideCols = LocalConfiguration.current.screenWidthDp >= 520
                         val colScale =
                             if (wideCols) LocalDensity.current.fontScale.coerceIn(1f, 1.45f)
                             else 1f
-                        val wColWidth = 42.dp * colScale
-                        val pctColWidth = 68.dp * colScale
-                        val strkColWidth = 50.dp * colScale
+                        val wColWidth = (if (isNhl) (if (wideCols) 38.dp else 32.dp) else 42.dp) * colScale
+                        val otlColWidth = (if (wideCols) 42.dp else 36.dp) * colScale
+                        val pctColWidth = (if (isNhl) (if (wideCols) 48.dp else 40.dp) else 68.dp) * colScale
+                        val strkColWidth = (if (isNhl) (if (wideCols) 48.dp else 42.dp) else 50.dp) * colScale
+                        val prefsSnapshot = remember(p.revision) { p.prefs.all }
                         LazyColumn(
                             Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             groups.forEachIndexed { gIdx, grp ->
-                                item(key = "hdr-$gIdx-${grp.title}") {
+                                item(
+                                    key = "hdr-$gIdx-${grp.title}",
+                                    contentType = "standingHeader",
+                                ) {
                                     Row(
                                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -150,13 +158,20 @@ fun Main.StandingsDialog(
                                         T(grp.title.uppercase(), 12, true, amberHighlight, Modifier.weight(1f), lines = 1)
                                         T("W", 12, true, textMuted, Modifier.width(wColWidth), lines = 1)
                                         T("L", 12, true, textMuted, Modifier.width(wColWidth), lines = 1)
-                                        T("PCT/PTS", 12, true, textMuted, Modifier.width(pctColWidth), lines = 1)
+                                        if (isNhl) {
+                                            T("OTL", 12, true, textMuted, Modifier.width(otlColWidth), lines = 1)
+                                        }
+                                        T(if (isNhl) "PTS" else "PCT/PTS", 12, true, textMuted, Modifier.width(pctColWidth), lines = 1)
                                         T("STRK", 12, true, textMuted, Modifier.width(strkColWidth), lines = 1)
                                     }
                                 }
-                                itemsIndexed(grp.teams, key = { i, t -> "row-$gIdx-$i-${t.teamName}" }) { _, tm ->
-                                    val favKey = "team:" + tm.teamName
-                                    val followed = p.flag(favKey)
+                                val uniqueTeams = grp.teams.distinctBy { "${it.teamName}|${it.abbrev}" }
+                                items(
+                                    uniqueTeams,
+                                    key = { t -> "row-$gIdx-${t.teamName}-${t.abbrev}" },
+                                    contentType = { "standingRow" },
+                                ) { tm ->
+                                    val followed = isFavoriteTeam(tm.teamName, league, prefsSnapshot)
                                     Row(
                                         Modifier.fillMaxWidth()
                                             .cinemaFocusable(
@@ -164,7 +179,7 @@ fun Main.StandingsDialog(
                                                 selected = followed,
                                                 showIdleBorder = true,
                                                 backgroundColor = if (followed) amber.copy(alpha = 0.12f) else Color(0xFF141A26),
-                                                onClick = { p.save(favKey, !followed) },
+                                                onClick = { toggleFavoriteTeam(p, tm.teamName, followed) },
                                             )
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -174,7 +189,7 @@ fun Main.StandingsDialog(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            Logo(tm.logo, 26)
+                                            TeamBadge(tm.logo, tm.abbrev, tm.teamName, size = 26.dp)
                                             T(
                                                 (if (followed) "★ " else "") + tm.teamName,
                                                 15,
@@ -185,7 +200,10 @@ fun Main.StandingsDialog(
                                         }
                                         T(tm.wins, 14, true, cream, Modifier.width(wColWidth), lines = 1)
                                         T(tm.losses, 14, false, textSecondary, Modifier.width(wColWidth), lines = 1)
-                                        T(tm.pctOrPts, 14, false, textSecondary, Modifier.width(pctColWidth), lines = 1)
+                                        if (isNhl) {
+                                            T(tm.otl.ifBlank { "–" }, 14, false, textSecondary, Modifier.width(otlColWidth), lines = 1)
+                                        }
+                                        T(tm.pctOrPts, 14, isNhl, if (isNhl) cream else textSecondary, Modifier.width(pctColWidth), lines = 1)
                                         T(tm.streak, 13, true, amberHighlight, Modifier.width(strkColWidth), lines = 1)
                                     }
                                 }
@@ -207,8 +225,8 @@ fun Main.TeamDetailDialog(
 ) {
     var standing by remember(league, teamName) { mutableStateOf<TeamStanding?>(null) }
     var loading by remember(league, teamName) { mutableStateOf(true) }
-    val favKey = "team:$teamName"
-    val followed = p.flag(favKey)
+    val prefsSnapshot = remember(p.revision) { p.prefs.all }
+    val followed = isFavoriteTeam(teamName, league, prefsSnapshot)
     val appCtx = LocalContext.current.applicationContext
 
     LaunchedEffect(league, teamName) {
@@ -252,7 +270,7 @@ fun Main.TeamDetailDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Logo(teamLogo ?: standing?.logo, 44)
+                    TeamBadge(teamLogo ?: standing?.logo, standing?.abbrev.orEmpty(), teamName, size = 44.dp)
                     Column(Modifier.weight(1f)) {
                         T(teamName, 20, true, cream, lines = 2)
                         T(league, 13, true, amberHighlight)
@@ -263,18 +281,21 @@ fun Main.TeamDetailDialog(
                     T("Loading team record…", 14, false, textSecondary)
                 } else {
                     standing?.let { st ->
+                        val recordText =
+                            if (league == "NHL" && st.otl.isNotBlank()) "${st.wins}-${st.losses}-${st.otl}"
+                            else "${st.wins}-${st.losses}"
                         Row(
-                        Modifier.fillMaxWidth()
-                            .clip(round)
-                            .background(Color(0xFF141A26))
-                            .border(0.75.dp, glassBorder, round)
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column { T("RECORD", 11, true, textMuted); T("${st.wins}-${st.losses}", 17, true, cream) }
-                        Column { T("PCT / PTS", 11, true, textMuted); T(st.pctOrPts, 17, true, cream) }
-                        Column { T("STREAK", 11, true, textMuted); T(st.streak, 17, true, amberHighlight) }
-                    }
+                            Modifier.fillMaxWidth()
+                                .clip(round)
+                                .background(Color(0xFF141A26))
+                                .border(0.75.dp, glassBorder, round)
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column { T("RECORD", 11, true, textMuted); T(recordText, 17, true, cream) }
+                            Column { T(if (league == "NHL") "PTS" else "PCT / PTS", 11, true, textMuted); T(st.pctOrPts, 17, true, cream) }
+                            Column { T("STREAK", 11, true, textMuted); T(st.streak, 17, true, amberHighlight) }
+                        }
                     }
                 }
                 if (upcoming.isNotEmpty()) {
@@ -298,7 +319,7 @@ fun Main.TeamDetailDialog(
                     followed,
                     Modifier.fillMaxWidth(),
                 ) {
-                    p.save(favKey, !followed)
+                    toggleFavoriteTeam(p, teamName, followed)
                 }
             }
         }

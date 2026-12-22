@@ -4,11 +4,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,7 +23,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.*
@@ -47,6 +54,7 @@ data class TeamSummary(
     val score: String,
     val logo: String?,
     val stats: Map<String, String> = emptyMap(),
+    val linescores: List<String> = emptyList(),
 )
 
 data class PlayerStatLine(
@@ -64,6 +72,7 @@ data class ShotEvent(
     val teamIndex: Int,
     val text: String,
     val period: String,
+    val id: Int = 0,
 )
 
 data class PlayEvent(
@@ -74,6 +83,7 @@ data class PlayEvent(
     val awayScore: Int,
     val homeScore: Int,
     val teamIndex: Int,
+    val id: Int = 0,
 )
 
 data class GameStats(
@@ -87,6 +97,8 @@ data class GameStats(
     val shots: List<ShotEvent> = emptyList(),
     val plays: List<PlayEvent> = emptyList(),
     val winProb: List<Float> = emptyList(),
+    val linescores: List<Pair<String, List<String>>> = emptyList(),
+    val broadcasts: List<String> = emptyList(),
 )
 
 internal fun JSONObject.rows(k: String): List<JSONObject> {
@@ -162,6 +174,17 @@ fun gameStats(root: JSONObject): GameStats {
             val logo =
                 t.optString("logo").takeIf { it.isNotBlank() }
                     ?: t.optJSONArray("logos")?.optJSONObject(0)?.optString("href")?.takeIf { it.isNotBlank() }
+            val periodScores =
+                c.rows("linescores").mapNotNull { entry ->
+                    entry.optString("displayValue", "").trim()
+                        .takeIf { it.isNotEmpty() && !it.equals("null", true) }
+                        ?: entry.optDouble("value", Double.NaN)
+                            .takeIf { !it.isNaN() }
+                            ?.let { num ->
+                                if (num == num.toLong().toDouble()) num.toLong().toString()
+                                else num.toString()
+                            }
+                }
             TeamSummary(
                 id = tid,
                 name = t.optString("displayName", t.optString("name")),
@@ -172,8 +195,15 @@ fun gameStats(root: JSONObject): GameStats {
                     },
                 logo = logo,
                 stats = teamStatMaps[tid].orEmpty(),
+                linescores = periodScores,
             )
         }
+    val linescores =
+        teamSummaries.mapNotNull { ts ->
+            if (ts.linescores.isEmpty()) null
+            else ts.abbrev.ifBlank { ts.name } to ts.linescores
+        }
+    val broadcasts = extractBroadcasts(comp, root)
     val playerGroups = mutableListOf<Pair<String, List<PlayerStatLine>>>()
     for (team in box.rows("players")) {
         val name = team.optJSONObject("team")?.optString("abbreviation").orEmpty()
@@ -219,12 +249,13 @@ fun gameStats(root: JSONObject): GameStats {
         teamSummaries
             .mapIndexedNotNull { idx, t -> t.id.takeIf { it.isNotBlank() }?.let { it to idx } }
             .toMap()
+    val playsRaw = root.rows("plays")
     val shots =
-        root.rows("plays").mapNotNull { play ->
-            val coord = play.optJSONObject("coordinate") ?: return@mapNotNull null
+        playsRaw.mapIndexedNotNull { idx, play ->
+            val coord = play.optJSONObject("coordinate") ?: return@mapIndexedNotNull null
             val x = coord.optDouble("x", Double.NaN).toFloat()
             val y = coord.optDouble("y", Double.NaN).toFloat()
-            if (x.isNaN() || y.isNaN()) return@mapNotNull null
+            if (x.isNaN() || y.isNaN()) return@mapIndexedNotNull null
             val typeText = play.optJSONObject("type")?.optString("text").orEmpty()
             val isShot =
                 play.optBoolean("shootingPlay", false) ||
@@ -232,16 +263,16 @@ fun gameStats(root: JSONObject): GameStats {
                     typeText.contains("goal", ignoreCase = true) ||
                     typeText.contains("dunk", ignoreCase = true) ||
                     typeText.contains("layup", ignoreCase = true)
-            if (!isShot) return@mapNotNull null
+            if (!isShot) return@mapIndexedNotNull null
             val teamId = play.optJSONObject("team")?.optString("id").orEmpty()
             val tIdx = teamIndexById[teamId] ?: 0
             val made = play.optBoolean("scoringPlay", false) || typeText.equals("Goal", ignoreCase = true)
             val period = play.optJSONObject("period")?.optString("displayValue").orEmpty()
-            ShotEvent(x, y, made, tIdx, play.optString("text"), period)
+            ShotEvent(x, y, made, tIdx, play.optString("text"), period, id = idx)
         }
     val playEvents =
-        root.rows("plays")
-            .mapNotNull { play ->
+        playsRaw
+            .mapIndexedNotNull { idx, play ->
                 val text = play.optString("text").trim()
                 if (text.isBlank()) null
                 else {
@@ -257,6 +288,7 @@ fun gameStats(root: JSONObject): GameStats {
                         awayScore = play.optInt("awayScore", 0),
                         homeScore = play.optInt("homeScore", 0),
                         teamIndex = tIdx,
+                        id = idx,
                     )
                 }
             }
@@ -284,7 +316,38 @@ fun gameStats(root: JSONObject): GameStats {
         shots = shots,
         plays = playEvents.asReversed().take(80),
         winProb = winProb,
+        linescores = linescores,
+        broadcasts = broadcasts,
     )
+}
+
+private fun extractBroadcasts(comp: JSONObject, root: JSONObject): List<String> {
+    val out = mutableListOf<String>()
+    fun collect(list: List<JSONObject>) {
+        for (b in list) {
+            b.optJSONArray("names")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i, "")
+                        .trim()
+                        .takeIf { it.isNotEmpty() && !it.equals("null", true) }
+                        ?.let { out += it }
+                }
+            }
+            b.optJSONObject("media")
+                ?.optString("shortName", "")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
+                ?.let { out += it }
+            b.optString("station", "")
+                .trim()
+                .takeIf { it.isNotEmpty() && !it.equals("null", true) }
+                ?.let { out += it }
+        }
+    }
+    collect(comp.rows("broadcasts"))
+    collect(comp.rows("geoBroadcasts"))
+    root.optJSONObject("gameInfo")?.rows("broadcasts")?.let(::collect)
+    return out.distinct()
 }
 
 object SportsFeed {
@@ -327,6 +390,7 @@ fun Main.StatsPanel(
     mod: Modifier,
     match: Match? = null,
     embedded: Boolean = false,
+    onWatchLive: (() -> Unit)? = null,
     close: () -> Unit = { statsOpen = false },
 ) {
     val initialLeague =
@@ -381,6 +445,16 @@ fun Main.StatsPanel(
     }
     val hasShotChart =
         game != null && (league in listOf("NBA", "NCAAM", "NHL") || data?.shots?.isNotEmpty() == true)
+    val networks =
+        remember(data?.broadcasts, match?.networks, game?.id, match?.eventId) {
+            val fromSummary = data?.broadcasts.orEmpty()
+            val fromMatch =
+                if (game == null || game?.id == match?.eventId) match?.networks.orEmpty()
+                else emptyList()
+            fromSummary.ifEmpty { fromMatch }.distinct()
+        }
+    val isLiveBroadcast = game?.live == true || (game == null && match?.live == true)
+    val watchLiveAction = if (onWatchLive != null && isLiveBroadcast) onWatchLive else null
     val body: @Composable ColumnScope.() -> Unit = {
         Column(
             Modifier.fillMaxSize().padding(if (embedded) 0.dp else 18.dp),
@@ -389,7 +463,7 @@ fun Main.StatsPanel(
             // Pro Broadcast Header
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val summaries = data?.teamSummaries.orEmpty()
@@ -399,25 +473,25 @@ fun Main.StatsPanel(
                     Row(
                         Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (game?.live == true) LiveBroadcastBadge()
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            TeamBadge(away.logo, away.abbrev, away.name, size = 30.dp)
-                            T(away.abbrev, 17, true, amberHighlight, lines = 1)
-                            T(away.score, 22, true, cream, lines = 1)
+                            TeamBadge(away.logo, away.abbrev, away.name, size = 28.dp)
+                            T(away.abbrev, 16, true, amberHighlight, lines = 1)
+                            T(away.score, 21, true, cream, lines = 1)
                         }
-                        T("–", 16, false, textMuted)
+                        T("–", 15, false, textMuted)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            T(home.score, 22, true, cream, lines = 1)
-                            T(home.abbrev, 17, true, Color(0xFF38BDF8), lines = 1)
-                            TeamBadge(home.logo, home.abbrev, home.name, size = 30.dp)
+                            T(home.score, 21, true, cream, lines = 1)
+                            T(home.abbrev, 16, true, Color(0xFF38BDF8), lines = 1)
+                            TeamBadge(home.logo, home.abbrev, home.name, size = 28.dp)
                         }
                     }
                 } else {
@@ -426,18 +500,39 @@ fun Main.StatsPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (game?.live == true) LiveBroadcastBadge()
+                        if (game?.live == true || match?.live == true) LiveBroadcastBadge()
                         T(
-                            if (hideScores) game?.name ?: "Game stats"
-                            else data?.score ?: "Game stats",
+                            if (hideScores) game?.name ?: match?.name ?: "Game stats"
+                            else data?.score ?: match?.name ?: "Game stats",
                             19,
                             true,
                             amberHighlight,
                             Modifier.weight(1f, false),
+                            lines = 1,
                         )
                     }
                 }
-                if (!embedded) Chip("Close") { close() }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (watchLiveAction != null) {
+                        Box(
+                            Modifier.defaultMinSize(minHeight = 44.dp)
+                                .cinemaFocusable(
+                                    shape = pill,
+                                    selected = true,
+                                    backgroundColor = amber,
+                                    onClick = watchLiveAction,
+                                )
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            T("▶ Watch Live", 13, true, obsidian, lines = 1)
+                        }
+                    }
+                    if (!embedded) Chip("Close") { close() }
+                }
             }
             H {
                 if (game != null) {
@@ -459,16 +554,34 @@ fun Main.StatsPanel(
                         }
                     }
             }
-            T(
-                if (failed) {
-                    if (updated.isBlank()) "Update failed · Unavailable" else "Update failed · Last check $updated"
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                T(
+                    if (failed) {
+                        if (updated.isBlank()) "Update failed · Unavailable" else "Update failed · Last check $updated"
+                    } else if (busy && updated == "") "Checking scores…"
+                    else (data?.state ?: "Choose a game") + " · ESPN $updated",
+                    13,
+                    false,
+                    textSecondary,
+                    Modifier.weight(1f),
+                    lines = 1,
+                )
+                if (networks.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        networks.take(3).forEach { net ->
+                            NetworkBroadcastPill(net)
+                        }
+                    }
                 }
-                else if (busy && updated == "") "Checking scores…"
-                else (data?.state ?: "Choose a game") + " · ESPN $updated",
-                13,
-                false,
-                textSecondary,
-            )
+            }
             if (failed) B("Retry", true) { reload++ }
             key(league, game, tab, shotTeamFilter) {
                 LazyColumn(
@@ -478,8 +591,14 @@ fun Main.StatsPanel(
                 ) {
                     if (game == null) {
                         if (options.isEmpty() && !busy && !failed)
-                            item { T("No games listed. Try another league.", 15, false, textSecondary) }
-                        itemsIndexed(options, key = { i, g -> "$i-${g.id}" }) { _, g ->
+                            item(key = "no-games", contentType = "emptyMessage") {
+                                T("No games listed. Try another league.", 15, false, textSecondary)
+                            }
+                        items(
+                            options.distinctBy { it.id },
+                            key = { g -> "game-${g.id}" },
+                            contentType = { "gameOption" },
+                        ) { g ->
                             GlassCard(
                                 Modifier.fillMaxWidth(),
                                 shape = round,
@@ -513,7 +632,7 @@ fun Main.StatsPanel(
                         val visibleShots =
                             if (shotTeamFilter < 0) allShots
                             else allShots.filter { it.teamIndex == shotTeamFilter }
-                        item {
+                        item(key = "shot-chart", contentType = "shotChart") {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 H {
                                     Chip("Both", shotTeamFilter == -1) { shotTeamFilter = -1 }
@@ -534,7 +653,7 @@ fun Main.StatsPanel(
                             }
                         }
                         if (visibleShots.isEmpty()) {
-                            item {
+                            item(key = "no-shots", contentType = "emptyMessage") {
                                 T(
                                     "No shot coordinates reported by ESPN for this game yet.",
                                     14,
@@ -544,10 +663,15 @@ fun Main.StatsPanel(
                                 )
                             }
                         } else {
-                            itemsIndexed(
-                                visibleShots.asReversed().take(25),
-                                key = { i, s -> "shot-$i-${s.period}-${s.x}-${s.y}" },
-                            ) { _, s ->
+                            val recentShots =
+                                visibleShots.asReversed().take(25).distinctBy {
+                                    "${it.id}|${it.period}|${it.x}|${it.y}"
+                                }
+                            items(
+                                recentShots,
+                                key = { s -> "shot-${s.id}-${s.period}-${s.x}-${s.y}" },
+                                contentType = { "shotRow" },
+                            ) { s ->
                                 val teamColor = if (s.teamIndex == 0) amberHighlight else Color(0xFF38BDF8)
                                 Row(
                                     Modifier.fillMaxWidth()
@@ -569,17 +693,21 @@ fun Main.StatsPanel(
                         val awayLabel = summaries.getOrNull(0)?.abbrev ?: "AWAY"
                         val homeLabel = summaries.getOrNull(1)?.abbrev ?: "HOME"
                         if (!hideScores && wp.size >= 2) {
-                            item(key = "win-prob") {
+                            item(key = "win-prob", contentType = "winProbChart") {
                                 WinProbabilityChart(wp, awayLabel, homeLabel)
                             }
                         }
                         val playsList = data?.plays.orEmpty()
                         if (playsList.isEmpty()) {
-                            item {
+                            item(key = "no-plays", contentType = "emptyMessage") {
                                 T("Play-by-play feed will appear once the game is underway.", 14, false, textSecondary)
                             }
                         } else {
-                            itemsIndexed(playsList, key = { i, _ -> "play-$i" }) { _, play ->
+                            items(
+                                playsList.distinctBy { it.id },
+                                key = { play -> "play-${play.id}" },
+                                contentType = { "playRow" },
+                            ) { play ->
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .clip(round)
@@ -631,12 +759,21 @@ fun Main.StatsPanel(
                     } else if (tab == 1) {
                         val groups = data?.playerGroups.orEmpty()
                         if (groups.isEmpty() && !busy && !failed)
-                            item { T("Player stats aren’t available for this game yet.", 15, false, textSecondary) }
+                            item(key = "no-players", contentType = "emptyMessage") {
+                                T("Player stats aren’t available for this game yet.", 15, false, textSecondary)
+                            }
                         groups.forEachIndexed { gIdx, (groupTitle, list) ->
-                            item(key = "hdr-$gIdx-$groupTitle") {
+                            item(
+                                key = "hdr-$gIdx-$groupTitle",
+                                contentType = "playerGroupHeader",
+                            ) {
                                 T(groupTitle, 16, true, amberHighlight, Modifier.padding(top = 6.dp))
                             }
-                            itemsIndexed(list, key = { i, pl -> "$gIdx-$groupTitle-$i-${pl.name}" }) { _, pl ->
+                            items(
+                                list.distinctBy { "${it.name}|${it.jersey}|${it.position}" },
+                                key = { pl -> "pl-$gIdx-$groupTitle-${pl.name}-${pl.jersey}-${pl.position}" },
+                                contentType = { "playerStatRow" },
+                            ) { pl ->
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .clip(round)
@@ -683,11 +820,29 @@ fun Main.StatsPanel(
                         }
                     } else {
                         val summaries = data?.teamSummaries.orEmpty()
+                        if (!hideScores && summaries.size == 2 && summaries.any { it.linescores.isNotEmpty() }) {
+                            item(key = "linescore-breakdown", contentType = "linescoreCard") {
+                                LinescoreBreakdownCard(
+                                    league = league,
+                                    away = summaries[0],
+                                    home = summaries[1],
+                                    networks = networks,
+                                )
+                            }
+                        } else if (networks.isNotEmpty()) {
+                            item(key = "broadcast-info", contentType = "broadcastInfo") {
+                                BroadcastInfoCard(networks)
+                            }
+                        }
                         if (summaries.size == 2 && summaries[0].stats.isNotEmpty() && summaries[1].stats.isNotEmpty()) {
                             val away = summaries[0]
                             val home = summaries[1]
                             val keys = (away.stats.keys + home.stats.keys).distinct()
-                            itemsIndexed(keys, key = { i, k -> "cmp-$i-$k" }) { _, k ->
+                            items(
+                                keys,
+                                key = { k -> "cmp-$k" },
+                                contentType = { "teamComparisonRow" },
+                            ) { k ->
                                 val av = away.stats[k].orEmpty().ifBlank { "–" }
                                 val hv = home.stats[k].orEmpty().ifBlank { "–" }
                                 val an = av.substringBefore('-').trim().toFloatOrNull() ?: 0f
@@ -724,8 +879,23 @@ fun Main.StatsPanel(
                         } else {
                             val rows = data?.teams.orEmpty()
                             if (rows.isEmpty() && !busy && !failed)
-                                item { T("Stats aren’t available for this game yet.", 15, false, textSecondary) }
-                            itemsIndexed(rows, key = { i, r -> "$i-${r.title}|${r.values}" }) { _, r ->
+                                item(key = "no-team-stats", contentType = "emptyMessage") {
+                                    T("Stats aren’t available for this game yet.", 15, false, textSecondary)
+                                }
+                            var currentGroup = ""
+                            val keyedRows =
+                                rows.map { r ->
+                                    if (r.values.isEmpty()) currentGroup = r.title
+                                    val k =
+                                        if (r.values.isEmpty()) "hdr-${r.title}"
+                                        else "row-$currentGroup-${r.title}-${r.values}"
+                                    k to r
+                                }.distinctBy { it.first }
+                            items(
+                                keyedRows,
+                                key = { it.first },
+                                contentType = { pair -> if (pair.second.values.isEmpty()) "teamHeader" else "teamStatRow" },
+                            ) { (_, r) ->
                                 if (r.values == "") {
                                     T(r.title, 17, true, amberHighlight, Modifier.padding(top = 6.dp))
                                 } else {
@@ -757,6 +927,209 @@ fun Main.StatsPanel(
             hairline = true,
             content = body,
         )
+    }
+}
+
+@Composable
+private fun BroadcastInfoCard(networks: List<String>) {
+    if (networks.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(round)
+            .background(Color(0xFF141A26))
+            .border(0.75.dp, glassBorder, round)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        T("BROADCAST", 11, true, textMuted, lines = 1)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            networks.forEach { net -> NetworkBroadcastPill(net) }
+        }
+    }
+}
+
+@Composable
+private fun LinescoreBreakdownCard(
+    league: String,
+    away: TeamSummary,
+    home: TeamSummary,
+    networks: List<String>,
+) {
+    val periodCount = maxOf(away.linescores.size, home.linescores.size).coerceAtLeast(1)
+    val periodHeaders =
+        remember(league, periodCount) {
+            (0 until periodCount).map { idx ->
+                when (league) {
+                    "NHL" ->
+                        when {
+                            idx < 3 -> "${idx + 1}"
+                            idx == 3 -> "OT"
+                            else -> "SO"
+                        }
+                    "MLB" -> "${idx + 1}"
+                    else ->
+                        when {
+                            idx < 4 -> "Q${idx + 1}"
+                            idx == 4 -> "OT"
+                            else -> "OT${idx - 3}"
+                        }
+                }
+            }
+        }
+    val cellWidth = if (periodCount > 6) 26.dp else 32.dp
+    val totalWidth = 38.dp
+    val scrollState = rememberScrollState()
+
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(round)
+            .background(Color(0xFF141A26))
+            .border(0.75.dp, glassBorder, round)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            T(
+                when (league) {
+                    "NHL" -> "SCORING BY PERIOD"
+                    "MLB" -> "LINE SCORE"
+                    else -> "SCORING BY QUARTER"
+                },
+                11,
+                true,
+                textMuted,
+                lines = 1,
+            )
+            if (networks.isNotEmpty()) {
+                T("TV · ${networks.joinToString(" / ")}", 11, true, amberHighlight, lines = 1)
+            }
+        }
+
+        // Header row
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            T("TEAM", 11, true, textMuted, Modifier.weight(1f), lines = 1)
+            Row(
+                Modifier.then(
+                    if (periodCount > 6) Modifier.horizontalScroll(scrollState) else Modifier
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                periodHeaders.forEach { hdr ->
+                    Text(
+                        text = hdr,
+                        color = textMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.width(cellWidth),
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = "T",
+                    color = amberHighlight,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(totalWidth),
+                    maxLines = 1,
+                )
+            }
+        }
+
+        HorizontalDivider(thickness = 0.75.dp, color = Color(0x16FFFFFF))
+
+        LinescoreTeamRow(
+            team = away,
+            periodCount = periodCount,
+            accentColor = amberHighlight,
+            cellWidth = cellWidth,
+            totalWidth = totalWidth,
+            scrollState = scrollState,
+            scrollable = periodCount > 6,
+        )
+
+        HorizontalDivider(thickness = 0.5.dp, color = Color(0x10FFFFFF))
+
+        LinescoreTeamRow(
+            team = home,
+            periodCount = periodCount,
+            accentColor = Color(0xFF38BDF8),
+            cellWidth = cellWidth,
+            totalWidth = totalWidth,
+            scrollState = scrollState,
+            scrollable = periodCount > 6,
+        )
+    }
+}
+
+@Composable
+private fun LinescoreTeamRow(
+    team: TeamSummary,
+    periodCount: Int,
+    accentColor: Color,
+    cellWidth: androidx.compose.ui.unit.Dp,
+    totalWidth: androidx.compose.ui.unit.Dp,
+    scrollState: androidx.compose.foundation.ScrollState,
+    scrollable: Boolean,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TeamBadge(team.logo, team.abbrev, team.name, size = 22.dp)
+            T(
+                team.abbrev.ifBlank { team.name },
+                13,
+                true,
+                accentColor,
+                lines = 1,
+            )
+        }
+        Row(
+            Modifier.then(if (scrollable) Modifier.horizontalScroll(scrollState) else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (idx in 0 until periodCount) {
+                val cell = team.linescores.getOrNull(idx).orEmpty().ifBlank { "–" }
+                Text(
+                    text = cell,
+                    color = textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(cellWidth),
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = team.score,
+                color = cream,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(totalWidth),
+                maxLines = 1,
+            )
+        }
     }
 }
 
