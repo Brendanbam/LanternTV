@@ -389,7 +389,7 @@ fun Main.Lantern() {
                                                 shape = CircleShape,
                                                 selected = page == LIST_PAGE,
                                                 showIdleBorder = true,
-                                                backgroundColor = if (page == LIST_PAGE) activePillBg else glassPillBg,
+                                                backgroundColor = if (page == LIST_PAGE) amber else glassPillBg,
                                                 onClick = { go(LIST_PAGE) },
                                             ),
                                         contentAlignment = Alignment.Center,
@@ -427,7 +427,7 @@ fun Main.Lantern() {
                                                 shape = CircleShape,
                                                 selected = page == 3,
                                                 showIdleBorder = true,
-                                                backgroundColor = if (page == 3) activePillBg else glassPillBg,
+                                                backgroundColor = if (page == 3) amber else glassPillBg,
                                                 onClick = { go(3) },
                                             ),
                                         contentAlignment = Alignment.Center,
@@ -1345,21 +1345,25 @@ fun Main.Live(wide: Boolean) {
                             Chip("More", category.isNotBlank() && category !in quickPills, accent = true) {
                                 options = true
                             }
-                            DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                            DropdownMenu(
+                                expanded = options,
+                                onDismissRequest = { options = false },
+                                containerColor = surfaceElevated,
+                            ) {
                                 DropdownMenuItem(
-                                    text = { Text("Categories") },
+                                    text = { T("Categories", 14, false, cream, lines = 1) },
                                     onClick = { options = false; pickingLiveCategory = true },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Full Guide") },
+                                    text = { T("Full Guide", 14, false, cream, lines = 1) },
                                     onClick = { options = false; showGuideGrid = true },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Multi-View") },
+                                    text = { T("Multi-View", 14, false, cream, lines = 1) },
                                     onClick = { options = false; multiViewOpen = true },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Manage categories") },
+                                    text = { T("Manage categories", 14, false, cream, lines = 1) },
                                     onClick = { options = false; managingLiveCats = true },
                                 )
                             }
@@ -1614,8 +1618,8 @@ fun Main.Hero(
                 .background(
                     Brush.horizontalGradient(
                         0.0f to obsidian.copy(alpha = if (portraitHero) 0.94f else 0.92f),
-                        0.34f to obsidian.copy(alpha = if (portraitHero) 0.78f else 0.64f),
-                        0.62f to if (portraitHero || !wideHero) obsidian.copy(alpha = 0.56f) else obsidian.copy(alpha = 0.14f),
+                        0.36f to obsidian.copy(alpha = if (portraitHero) 0.80f else 0.72f),
+                        0.66f to if (portraitHero || !wideHero) obsidian.copy(alpha = 0.58f) else obsidian.copy(alpha = 0.34f),
                         1.0f to if (portraitHero || !wideHero) obsidian.copy(alpha = 0.48f) else Color.Transparent,
                     )
                 )
@@ -1756,7 +1760,7 @@ fun Main.Hero(
                             desc,
                             15,
                             false,
-                            if (fullBleedTop) cream.copy(alpha = 0.86f) else textSecondary,
+                            cream.copy(alpha = 0.86f),
                             lines = if (fullBleedTop) 3 else 2,
                         )
                     }
@@ -1843,9 +1847,9 @@ private fun LibraryPill(
                 shape = pill,
                 selected = selected,
                 showIdleBorder = !selected,
+                backgroundColor = bg,
                 onClick = onClick,
             )
-            .background(bg, pill)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -2786,7 +2790,7 @@ fun Main.Settings(wide: Boolean) {
                 val active = section == label
                 Row(
                     Modifier.fillMaxWidth()
-                        .defaultMinSize(minHeight = 46.dp)
+                        .defaultMinSize(minHeight = 48.dp)
                         .cinemaFocusable(
                             shape = round,
                             selected = active,
@@ -2797,7 +2801,6 @@ fun Main.Settings(wide: Boolean) {
                                 pin = ""
                             },
                         )
-                        .then(if (active) Modifier.border(0.75.dp, glassBorder, round) else Modifier)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2820,12 +2823,28 @@ fun Main.Settings(wide: Boolean) {
                         var choosingStartup by remember { mutableStateOf(false) }
                         Box {
                             Setting("Start on", startup) { choosingStartup = true }
-                            DropdownMenu(expanded = choosingStartup, onDismissRequest = { choosingStartup = false }) {
+                            DropdownMenu(
+                                expanded = choosingStartup,
+                                onDismissRequest = { choosingStartup = false },
+                                containerColor = surfaceElevated,
+                            ) {
                                 listOf("Last screen", "Home", "Live TV", "Sports", "Movies", "TV Shows").forEach { label ->
-                                    DropdownMenuItem(text = { Text(label) }, onClick = {
-                                        p.save("startup", label)
-                                        choosingStartup = false
-                                    })
+                                    val chosen = startup == label
+                                    DropdownMenuItem(
+                                        text = {
+                                            T(
+                                                if (chosen) "✓  $label" else label,
+                                                14,
+                                                chosen,
+                                                if (chosen) amberHighlight else cream,
+                                                lines = 1,
+                                            )
+                                        },
+                                        onClick = {
+                                            p.save("startup", label)
+                                            choosingStartup = false
+                                        },
+                                    )
                                 }
                             }
                         }

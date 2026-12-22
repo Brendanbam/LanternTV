@@ -10,7 +10,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -127,6 +129,13 @@ fun Main.StandingsDialog(
                     error -> T("Standings unavailable for $league right now.", 15, false, textSecondary)
                     groups.isEmpty() -> T("No standings posted yet for $league.", 15, false, textSecondary)
                     else -> {
+                        val wideCols = LocalConfiguration.current.screenWidthDp >= 520
+                        val colScale =
+                            if (wideCols) LocalDensity.current.fontScale.coerceIn(1f, 1.45f)
+                            else 1f
+                        val wColWidth = 42.dp * colScale
+                        val pctColWidth = 68.dp * colScale
+                        val strkColWidth = 50.dp * colScale
                         LazyColumn(
                             Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -134,14 +143,15 @@ fun Main.StandingsDialog(
                             groups.forEachIndexed { gIdx, grp ->
                                 item(key = "hdr-$gIdx-${grp.title}") {
                                     Row(
-                                        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        T(grp.title.uppercase(), 12, true, amberHighlight, Modifier.weight(1f))
-                                        T("W", 12, true, textMuted, Modifier.width(42.dp))
-                                        T("L", 12, true, textMuted, Modifier.width(42.dp))
-                                        T("PCT/PTS", 12, true, textMuted, Modifier.width(64.dp))
-                                        T("STRK", 12, true, textMuted, Modifier.width(48.dp))
+                                        T(grp.title.uppercase(), 12, true, amberHighlight, Modifier.weight(1f), lines = 1)
+                                        T("W", 12, true, textMuted, Modifier.width(wColWidth), lines = 1)
+                                        T("L", 12, true, textMuted, Modifier.width(wColWidth), lines = 1)
+                                        T("PCT/PTS", 12, true, textMuted, Modifier.width(pctColWidth), lines = 1)
+                                        T("STRK", 12, true, textMuted, Modifier.width(strkColWidth), lines = 1)
                                     }
                                 }
                                 itemsIndexed(grp.teams, key = { i, t -> "row-$gIdx-$i-${t.teamName}" }) { _, tm ->
@@ -173,10 +183,10 @@ fun Main.StandingsDialog(
                                                 lines = 1,
                                             )
                                         }
-                                        T(tm.wins, 14, true, cream, Modifier.width(42.dp), lines = 1)
-                                        T(tm.losses, 14, false, textSecondary, Modifier.width(42.dp), lines = 1)
-                                        T(tm.pctOrPts, 14, false, textSecondary, Modifier.width(64.dp), lines = 1)
-                                        T(tm.streak, 13, true, amberHighlight, Modifier.width(48.dp), lines = 1)
+                                        T(tm.wins, 14, true, cream, Modifier.width(wColWidth), lines = 1)
+                                        T(tm.losses, 14, false, textSecondary, Modifier.width(wColWidth), lines = 1)
+                                        T(tm.pctOrPts, 14, false, textSecondary, Modifier.width(pctColWidth), lines = 1)
+                                        T(tm.streak, 13, true, amberHighlight, Modifier.width(strkColWidth), lines = 1)
                                     }
                                 }
                             }

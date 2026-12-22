@@ -138,6 +138,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     val uniqueCollectionItems = remember(cItems) { cItems.distinctBy { it.id } }
                     LazyColumn(
                         Modifier.heightIn(max = 380.dp),
+                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(
@@ -940,13 +941,14 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     ) {
                                         Box(
                                             Modifier.weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
                                                 .cinemaFocusable(
                                                     shape = pill,
                                                     selected = true,
                                                     backgroundColor = amber,
                                                     onClick = { tune(a.channel) },
                                                 )
-                                                .padding(vertical = 8.dp),
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             T("▶ Go to Channel", 13, true, obsidian, lines = 1)
