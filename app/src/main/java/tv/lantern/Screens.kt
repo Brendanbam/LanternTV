@@ -80,7 +80,7 @@ fun H(mod: Modifier = Modifier, body: @Composable RowScope.() -> Unit) {
 
 @Composable
 fun Bar(value: Float) {
-    val progress = value.coerceIn(0f, 1f)
+    val progress = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
     Box(
         Modifier.fillMaxWidth()
             .height(7.dp)
@@ -1546,7 +1546,7 @@ fun Main.Hero(
     val cleanOn = p.flag("cleanTitles", true)
     val clean = scrubbed(m)
     val vodClean =
-        remember(m.id, cleanOn) {
+        remember(m.id, m.title, m.show, m.releaseYear, cleanOn) {
             if (cleanOn && !m.live) {
                 cleanVodTitle(
                     if (previewSeries || m.show.isNotBlank()) m.show.ifBlank { m.title } else m.title,
@@ -1563,14 +1563,15 @@ fun Main.Hero(
     val backdropBmp by
         key(backdropUrl) {
             produceState(initialBackdrop, backdropUrl) {
-                if (value == null && backdropUrl != null) {
-                    value = ArtworkCache.load(backdropUrl, 1280)
+                val cur = value
+                if ((cur == null || cur.isRecycled) && backdropUrl != null) {
+                    value = ArtworkCache.load(backdropUrl, 1280)?.takeIf { !it.isRecycled }
                 }
             }
         }
-    val itemBmp = artworkBitmap(m, 1280)
+    val itemBmp = artworkBitmap(m, 1280)?.takeIf { !it.isRecycled }
     val portraitHero = backdropBmp == null && isPortraitBitmap(itemBmp)
-    val heroImg = backdropBmp ?: itemBmp
+    val heroImg = (backdropBmp ?: itemBmp)?.takeIf { !it.isRecycled }
     LaunchedEffect(heroImg) {
         if (heroImg != null) heroAccent = extractDominantAccent(heroImg)
     }
@@ -1593,16 +1594,18 @@ fun Main.Hero(
             .background(surfaceElevated)
     ) {
         if (heroImg != null) {
-            val bmp = remember(heroImg) { heroImg.asImageBitmap() }
-            Image(
-                bmp,
-                null,
-                Modifier.matchParentSize(),
-                alignment = if (backdropBmp != null) Alignment.Center else BiasAlignment(0f, if (series) -.65f else -.3f),
-                contentScale = ContentScale.Crop,
-                alpha = if (portraitHero) 0.24f else 1f,
-            )
-        } else if (m.local || m.live) {
+            val bmp = remember(heroImg) { if (heroImg.isRecycled) null else heroImg.asImageBitmap() }
+            if (bmp != null) {
+                Image(
+                    bmp,
+                    null,
+                    Modifier.matchParentSize(),
+                    alignment = if (backdropBmp != null) Alignment.Center else BiasAlignment(0f, if (series) -.65f else -.3f),
+                    contentScale = ContentScale.Crop,
+                    alpha = if (portraitHero) 0.24f else 1f,
+                )
+            }
+        } else if ((m.local || m.live) && m.art != 0) {
             Art(m, Modifier.matchParentSize(), BiasAlignment(0f, if (series) -.65f else -.3f))
         }
         // Multi-stop horizontal obsidian scrim for 10-foot typography contrast
@@ -1782,15 +1785,16 @@ fun Main.Hero(
                         }
                     }
 
-                    if (!series && !previewSeries && p.ratio(m) > 0f) {
-                        val pct = (p.ratio(m) * 100f).toInt().coerceIn(1, 99)
+                    val heroRatio = p.ratio(m)
+                    if (!series && !previewSeries && heroRatio.isFinite() && heroRatio > 0f) {
+                        val pct = (heroRatio * 100f).toInt().coerceIn(1, 99)
                         Row(
                             Modifier.fillMaxWidth().padding(top = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Box(Modifier.weight(1f, fill = false).widthIn(max = 300.dp)) {
-                                Bar(p.ratio(m))
+                                Bar(heroRatio)
                             }
                             T("$pct% watched", 12, true, amberHighlight, lines = 1)
                         }
@@ -2061,7 +2065,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     }
                     items(
                         filteredCats,
-                        key = { entry -> entry.id },
+                        key = { entry -> "vod-cat-val-${entry.id}" },
                         contentType = { "category" },
                     ) { entry ->
                         B(entry.name, entry == activeCategory, Modifier.fillMaxWidth()) {
@@ -2137,7 +2141,9 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val visibleChunks = remember(visible, columns) { visible.chunked(columns) }
     val chunkIndexByKey =
         remember(visibleChunks) {
-            visibleChunks.withIndex().associate { (idx, chunk) -> chunk.first().id to idx }
+            visibleChunks.withIndex().associate { (idx, chunk) ->
+                "lib-row-${chunk.firstOrNull()?.id ?: ""}" to idx
+            }
         }
     LaunchedEffect(browseScroll, visibleChunks, selected) {
         if (selected != null || visibleChunks.isEmpty()) return@LaunchedEffect
@@ -2148,10 +2154,10 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             }
             .distinctUntilChanged()
             .collect { lastVisibleRow ->
-                val startRow = if (lastVisibleRow >= 0) lastVisibleRow + 1 else 0
-                val endRow = (startRow + 2).coerceAtMost(visibleChunks.size)
-                if (startRow < endRow) {
-                    val lookahead = visibleChunks.subList(startRow, endRow).flatten().take(10)
+                val safeStart = (if (lastVisibleRow >= 0) lastVisibleRow + 1 else 0).coerceIn(0, visibleChunks.size)
+                val safeEnd = (safeStart + 2).coerceIn(safeStart, visibleChunks.size)
+                if (safeStart < safeEnd) {
+                    val lookahead = visibleChunks.subList(safeStart, safeEnd).flatten().take(10)
                     ArtworkCache.prefetch(lookahead, maxDim = 360, scope = this)
                 }
             }
@@ -2221,7 +2227,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                         val orders = listOf("Provider order", "A–Z", "Release year", "Recently added")
                         Box {
                             LibraryPill(
-                                if (wide) orders[sort] + " ▾" else "Sort ▾",
+                                if (wide) orders.getOrElse(sort) { orders.last() } + " ▾" else "Sort ▾",
                                 selected = false,
                             ) { choosingSort = true }
                             DropdownMenu(
@@ -2262,14 +2268,15 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                                 list.asSequence().map { it.genre }.filter { it.isNotBlank() }.distinct().sorted().toList()
                             }
                         }
-                    if (genres.isNotEmpty()) {
+                    val uniqueGenres = remember(genres) { genres.distinct() }
+                    if (uniqueGenres.isNotEmpty()) {
                         androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = gap) {
                             item(key = "genre-all", contentType = "genrePill") {
                                 LibraryPill(if (series) "All Shows" else "All Movies", genre == "All") { genre = "All" }
                             }
                             items(
-                                genres,
-                                key = { g -> "genre-$g" },
+                                uniqueGenres,
+                                key = { g -> "genre-val-$g" },
                                 contentType = { "genrePill" },
                             ) { g -> LibraryPill(g, genre == g) { genre = g } }
                         }
@@ -2343,7 +2350,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                 }
             items(
                 visibleChunks,
-                key = { chunk -> chunk.first().id },
+                key = { chunk -> "lib-row-${chunk.firstOrNull()?.id ?: ""}" },
                 contentType = { "libraryRow" },
             ) { chunk ->
                 Row(
@@ -2351,9 +2358,9 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     chunk.forEach { m ->
-                        val clean = remember(m.id, cleanOn) { scrubbed(m) }
+                        val clean = remember(m.id, m.title, m.show, m.releaseYear, cleanOn) { scrubbed(m) }
                         val vodClean =
-                            remember(m.id, cleanOn) {
+                            remember(m.id, m.title, m.show, m.releaseYear, cleanOn) {
                                 if (cleanOn) {
                                     cleanVodTitle(
                                         if (series) m.displayShow else m.title,
@@ -2387,8 +2394,8 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                             else {
                                 val prog = (prefsSnapshot["p" + m.id] as? Long) ?: 0L
                                 if (prog > 0L) {
-                                    val dur = ((prefsSnapshot["d" + m.id] as? Long) ?: 48000L).coerceAtLeast(1L)
-                                    (prog.toFloat() / dur).coerceIn(0f, 1f)
+                                    val dur = (prefsSnapshot["d" + m.id] as? Long) ?: 48000L
+                                    if (dur > 0L) (prog.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
                                 } else 0f
                             }
                         Column(
@@ -2579,7 +2586,7 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
         }
         items(
             episodeChunks,
-            key = { row -> row.first().id },
+            key = { row -> "ep-row-${row.firstOrNull()?.id ?: ""}" },
             contentType = { "episodeRow" },
         ) { row ->
             Row(
@@ -2594,8 +2601,8 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
                         else {
                             val prog = (prefsSnapshot["p" + e.id] as? Long) ?: 0L
                             if (prog > 0L) {
-                                val dur = ((prefsSnapshot["d" + e.id] as? Long) ?: 48000L).coerceAtLeast(1L)
-                                (prog.toFloat() / dur).coerceIn(0f, 1f)
+                                val dur = (prefsSnapshot["d" + e.id] as? Long) ?: 48000L
+                                if (dur > 0L) (prog.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
                             } else 0f
                         }
                     GlassCard(
@@ -2856,8 +2863,8 @@ fun Main.Settings(wide: Boolean) {
                         Setting(
                             "App updates",
                             if (checkingUpdate) "Checking…"
-                            else if (availableUpdate != null) "Update ${availableUpdate!!.tag} available"
-                            else "v${currentAppVersion()}",
+                            else availableUpdate?.let { "Update ${it.tag} available" }
+                                ?: "v${currentAppVersion()}",
                         ) {
                             checkUpdates(manual = true)
                         }
@@ -3015,6 +3022,7 @@ fun Main.Sheet() {
                 verticalArrangement = gap,
             ) {
                 T(sheet, 23, true, cream)
+            key(sheet) {
             when (sheet) {
                 LOGIN -> Login()
                 "Guide link" -> {
@@ -3244,6 +3252,7 @@ fun Main.Sheet() {
                     } else Editor(m)
                 }
             }
+            }
             if (!connecting) B("Close") { sheet = "" }
             }
         }
@@ -3261,7 +3270,7 @@ fun parseTime(s: String): Long {
 @Composable
 fun Main.Editor(m: Item) {
     T(m.label, 18, true, amber)
-    var msg by remember { mutableStateOf("") }
+    var msg by remember(m.id) { mutableStateOf("") }
     val length = if (m.local) 48000L else p.prefs.getLong("d" + m.id, 0)
     T(
         if (length > 0) "Enter minutes:seconds · ${stamp(length)} total"

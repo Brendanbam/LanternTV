@@ -262,7 +262,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             } else {
                 items(
                     savedChunks,
-                    key = { chunk -> chunk.first().id },
+                    key = { chunk -> "saved-${chunk.firstOrNull()?.id ?: ""}" },
                     contentType = { "savedRow" },
                 ) { chunk ->
                     Row(
@@ -320,10 +320,11 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             if (spot != null) {
                 val chScrub = scrubbedChannel(spot.channel)
                 val (_, nextProg) = schedule(spot.channel)
+                val spotDuration = spot.program.stop - spot.program.start
                 val spotProgress =
-                    ((clock - spot.program.start).toFloat() /
-                            (spot.program.stop - spot.program.start).coerceAtLeast(1L))
-                        .coerceIn(0f, 1f)
+                    if (spotDuration > 0L) {
+                        ((clock - spot.program.start).toFloat() / spotDuration.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
                 LaunchedEffect(spot.channel.id) { heroAccent = amber }
                 Box(
                     Modifier.fillMaxWidth()
@@ -373,10 +374,12 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     val resume = p.progress(slideItem) > 0 && slideItem.url.isNotBlank()
                     val clean = scrubbed(slideItem)
                     val ratingStr = formatRating(slideItem.rating)
-                    val heroBmp = artworkBitmap(slideItem, 1280)
+                    val heroBmp = artworkBitmap(slideItem, 1280)?.takeIf { !it.isRecycled }
                     val portraitHero = isPortraitBitmap(heroBmp)
                     val showStage = portraitHero && stageAllowed
-                    val resumeRatio = if (resume) p.ratio(slideItem) else 0f
+                    val resumeRatio =
+                        if (resume) p.ratio(slideItem).let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+                        else 0f
                     val savedInList = libraryState.saved(slideItem, account)
                     LaunchedEffect(heroBmp) {
                         heroAccent = extractDominantAccent(heroBmp)
@@ -387,15 +390,17 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                             .background(heroCanvas)
                     ) {
                         if (heroBmp != null) {
-                            val img = remember(heroBmp) { heroBmp.asImageBitmap() }
-                            androidx.compose.foundation.Image(
-                                img,
-                                null,
-                                Modifier.matchParentSize(),
-                                contentScale = ContentScale.Crop,
-                                alpha = if (portraitHero) 0.28f else 1f,
-                            )
-                        } else if (slideItem.local || slideItem.live) {
+                            val img = remember(heroBmp) { if (heroBmp.isRecycled) null else heroBmp.asImageBitmap() }
+                            if (img != null) {
+                                androidx.compose.foundation.Image(
+                                    img,
+                                    null,
+                                    Modifier.matchParentSize(),
+                                    contentScale = ContentScale.Crop,
+                                    alpha = if (portraitHero) 0.28f else 1f,
+                                )
+                            }
+                        } else if ((slideItem.local || slideItem.live) && slideItem.art != 0) {
                             Art(slideItem, Modifier.matchParentSize(), Alignment.Center)
                         }
                         HeroBackdropScrim(portrait = portraitHero, wide = wide)
@@ -533,13 +538,18 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (heroBmp != null) {
-                                        val posterImg = remember(heroBmp) { heroBmp.asImageBitmap() }
-                                        androidx.compose.foundation.Image(
-                                            posterImg,
-                                            clean.title,
-                                            Modifier.matchParentSize(),
-                                            contentScale = ContentScale.Fit,
-                                        )
+                                        val posterImg =
+                                            remember(heroBmp) {
+                                                if (heroBmp.isRecycled) null else heroBmp.asImageBitmap()
+                                            }
+                                        if (posterImg != null) {
+                                            androidx.compose.foundation.Image(
+                                                posterImg,
+                                                clean.title,
+                                                Modifier.matchParentSize(),
+                                                contentScale = ContentScale.Fit,
+                                            )
+                                        }
                                     } else {
                                         LibraryArtwork(slideItem, 2f / 3f, clean.title)
                                     }
@@ -590,13 +600,15 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                             key = { m -> "resume-${m.id}" },
                             contentType = { "continueCard" },
                         ) { m ->
-                            val clean = remember(m.id, cleanOn) { scrubbed(m) }
+                            val clean = remember(m.id, m.title, m.show, m.releaseYear, cleanOn) { scrubbed(m) }
                             val progMs = (prefsSnapshot["p" + m.id] as? Long) ?: 0L
                             val durationMs = (prefsSnapshot["d" + m.id] as? Long) ?: 0L
                             val isDone = (prefsSnapshot["done" + m.id] as? Boolean) == true
+                            val totalMs = if (durationMs > 0L) durationMs else 48000L
                             val ratio =
                                 if (isDone) 1f
-                                else (progMs.toFloat() / (if (durationMs > 0L) durationMs else 48000L).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                                else if (totalMs > 0L) (progMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                                else 0f
                             val leftMs = durationMs - progMs
                             val timeBadge =
                                 when {
@@ -740,9 +752,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     }
                             val epgProgress =
                                 activeProgram?.let { prog ->
-                                    ((clock - prog.start).toFloat() /
-                                            (prog.stop - prog.start).coerceAtLeast(1L))
-                                        .coerceIn(0f, 1f)
+                                    val dur = prog.stop - prog.start
+                                    if (dur > 0L) {
+                                        ((clock - prog.start).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                                    } else 0f
                                 }
                             val remainingLabel =
                                 activeProgram?.let { prog ->
@@ -873,7 +886,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     ) {
                         items(
                             todayFeaturedEvents,
-                            key = { a -> "${a.channel.id}|${a.program.start}|${a.program.label}" },
+                            key = { a -> "feat-${a.channel.id}|${a.program.start}|${a.program.label}" },
                             contentType = { "featuredEventCard" },
                         ) { a ->
                             val isLiveNow = a.program.start <= clock && a.program.stop > clock
@@ -912,10 +925,12 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     }
                                     T(a.program.label, 17, true, cream, lines = 2)
                                     if (isLiveNow) {
+                                        val evDur = a.program.stop - a.program.start
                                         Bar(
-                                            ((clock - a.program.start).toFloat() /
-                                                    (a.program.stop - a.program.start).coerceAtLeast(1))
-                                                .coerceIn(0f, 1f)
+                                            if (evDur > 0L) {
+                                                ((clock - a.program.start).toFloat() / evDur.toFloat())
+                                                    .coerceIn(0f, 1f)
+                                            } else 0f
                                         )
                                     }
                                     Row(
@@ -1010,7 +1025,9 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     Box(Modifier.size(52.dp, 76.dp).clip(RoundedCornerShape(8.dp))) {
-                                        LibraryArtwork(items.first(), 2f / 3f, title)
+                                        items.firstOrNull()?.let { firstItem ->
+                                            LibraryArtwork(firstItem, 2f / 3f, title)
+                                        }
                                     }
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         T(title, 16, true, cream, lines = 2)
@@ -1048,11 +1065,11 @@ private fun Main.HomeShelf(
         snapshotFlow { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .distinctUntilChanged()
             .collect { lastVisible ->
-                val start = if (lastVisible >= 0) lastVisible + 1 else 0
-                val end = (start + 8).coerceAtMost(uniqueEntries.size)
-                if (start < end) {
+                val safeStart = (if (lastVisible >= 0) lastVisible + 1 else 0).coerceIn(0, uniqueEntries.size)
+                val safeEnd = (safeStart + 8).coerceIn(safeStart, uniqueEntries.size)
+                if (safeStart < safeEnd) {
                     ArtworkCache.prefetch(
-                        uniqueEntries.subList(start, end),
+                        uniqueEntries.subList(safeStart, safeEnd),
                         maxDim = 360,
                         scope = this,
                     )
@@ -1079,7 +1096,7 @@ private fun Main.HomeShelf(
                 key = { it.id },
                 contentType = { "posterCard" },
             ) { m ->
-                val clean = remember(m.id, cleanOn) { scrubbed(m) }
+                val clean = remember(m.id, m.title, m.show, m.releaseYear, cleanOn) { scrubbed(m) }
                 val cardWidth = if (wide) 156.dp else 132.dp
                 val qualityBadge = clean.badges.firstOrNull { it == "4K" || it == "UHD" || it == "HDR" }
                 val metaLine =
@@ -1253,7 +1270,7 @@ private fun HeroCarouselDots(count: Int, activeIndex: Int, onSelect: (Int) -> Un
 
 @Composable
 private fun GlowingProgressBar(value: Float, height: Dp = 5.dp, modifier: Modifier = Modifier) {
-    val frac = value.coerceIn(0f, 1f)
+    val frac = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
     Box(
         modifier
             .fillMaxWidth()

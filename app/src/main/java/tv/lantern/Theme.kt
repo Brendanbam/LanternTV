@@ -105,6 +105,7 @@ fun AmbientLanternBackdrop(
         modifier
             .fillMaxSize()
             .drawBehind {
+                if (size.width <= 0f || size.height <= 0f) return@drawBehind
                 drawRect(
                     brush =
                         Brush.radialGradient(
@@ -115,7 +116,7 @@ fun AmbientLanternBackdrop(
                                     Color.Transparent,
                                 ),
                             center = Offset(size.width * 0.58f, size.height * 0.08f),
-                            radius = size.maxDimension * 0.62f,
+                            radius = (size.maxDimension * 0.62f).coerceAtLeast(1f),
                         )
                 )
             }
@@ -403,6 +404,7 @@ fun CinemaIcon(
     Canvas(modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
+        if (w <= 0f || h <= 0f) return@Canvas
         val stroke = Stroke(width = w * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
         when (name) {
