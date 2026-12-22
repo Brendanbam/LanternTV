@@ -254,8 +254,8 @@ class EdgeCaseStressAuditTest {
             val account = Account.parse("http://127.0.0.1", server.localPort.toString(), "user", "pass")
             val api = Xtream(account)
 
-            assertTrue(runCatching { api.authenticate() }.exceptionOrNull() is Rejected) // 401
-            assertTrue(runCatching { api.authenticate() }.exceptionOrNull() is Rejected) // 403
+            assertEquals(Rejected.Reason.UNAUTHORIZED, (runCatching { api.authenticate() }.exceptionOrNull() as Rejected).reason)
+            assertEquals(Rejected.Reason.FORBIDDEN, (runCatching { api.authenticate() }.exceptionOrNull() as Rejected).reason)
 
             val err404 = runCatching { api.authenticate() }.exceptionOrNull()
             assertTrue(err404 is ProviderHttp && err404.status == 404)

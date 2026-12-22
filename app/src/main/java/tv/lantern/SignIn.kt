@@ -15,7 +15,7 @@ const val XGUIDE = "xtream"
 
 private fun problem(e: Throwable) =
     when (e) {
-        is Rejected -> "Account not accepted. Check your login and subscription."
+        is Rejected -> e.reason.explanation
         is NoUS -> "No US listings found. Check the provider’s country tags."
         is SSLException -> "Secure connection failed. Check your provider’s HTTPS address and port."
         is java.net.SocketTimeoutException -> "The server took too long. Try again."
@@ -542,6 +542,9 @@ fun Main.Login() {
     field("Port · optional", port, KeyboardType.Number) { port = it }
     field("Username", name, KeyboardType.Ascii) { name = it }
     field("Password", pass, KeyboardType.Password) { pass = it }
+    if (pass != pass.trim()) {
+        T("Password starts or ends with whitespace. Remove it if copied by mistake.", 15, false, amber)
+    }
     Setting("Remember login", checked = persist) { persist = !persist }
     if (!persist)
         T(

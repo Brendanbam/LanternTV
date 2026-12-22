@@ -121,7 +121,17 @@ object Vault {
     }
 }
 
-class Rejected : Exception()
+class Rejected(val reason: Reason = Reason.DENIED) : Exception() {
+    enum class Reason(val explanation: String) {
+        UNAUTHORIZED("Server returned HTTP 401. Verify the server address and Xtream login."),
+        FORBIDDEN("Server returned HTTP 403. Ask your provider whether this app and network are allowed."),
+        EXPIRED("Your provider reported an expired subscription."),
+        DISABLED("Your provider reported a disabled or suspended account."),
+        INACTIVE("Your provider did not report an active account. Check your subscription status."),
+        UNKNOWN("The server sent an unrecognized sign-in response. Verify the Xtream server address."),
+        DENIED("Provider declined the login. Check the username and password, including spaces."),
+    }
+}
 
 class ProviderHttp(val status: Int) : java.io.IOException()
 
@@ -186,8 +196,12 @@ private inline fun <T> openHttpStream(address: String, block: (InputStream) -> T
             connected = true
             handle?.checkActive()
         }
-        if (conn.responseCode in listOf(401, 403)) throw Rejected()
-        if (conn.responseCode != 200) throw ProviderHttp(conn.responseCode)
+        when (val code = conn.responseCode) {
+            200 -> Unit
+            401 -> throw Rejected(Rejected.Reason.UNAUTHORIZED)
+            403 -> throw Rejected(Rejected.Reason.FORBIDDEN)
+            else -> throw ProviderHttp(code)
+        }
         return BoundedCancelableInputStream(conn.inputStream, handle).use(block)
     } catch (timeout: java.net.SocketTimeoutException) {
         if (!accountCheck) throw timeout
@@ -315,8 +329,18 @@ class Xtream(
 
     fun authenticate() {
         val user = JSONObject(fetch(account.api())).getJSONObject("user_info")
-        if (user.optInt("auth") != 1 || !user.optString("status", "Active").equals("active", true))
-            throw Rejected()
+        // Require explicit success. Never use a subscription status alone as authorization.
+        val status = user.optString("status", "Active").trim().lowercase()
+        when (status) {
+            "expired" -> throw Rejected(Rejected.Reason.EXPIRED)
+            "disabled", "banned", "suspended" -> throw Rejected(Rejected.Reason.DISABLED)
+        }
+        when (user.opt("auth")?.toString()?.trim()?.lowercase()) {
+            "1", "true" -> Unit
+            "0", "false" -> throw Rejected()
+            else -> throw Rejected(Rejected.Reason.UNKNOWN)
+        }
+        if (status != "active") throw Rejected(Rejected.Reason.INACTIVE)
         val types = user.optJSONArray("allowed_output_formats")?.toString().orEmpty()
         hls = !types.contains("\"ts\"") || types.contains("\"m3u8\"")
     }

@@ -12,6 +12,32 @@ class XtreamTest {
     private val a = Account.parse("example.invalid", "8443", "sample user", "a+&/b")
 
     @Test
+    fun explicitXtreamSuccessFormatsAndDefaultHttpPort() {
+        val account = Account.parse("http://example.invalid/", "", "u", "p")
+        for (auth in listOf("true", "1", "\"1\"", "\"true\"")) {
+            Xtream(account) { address ->
+                assertEquals("http://example.invalid/player_api.php?username=u&password=p", address)
+                """{"user_info":{"auth":$auth,"status":" Active "}}"""
+            }.authenticate()
+        }
+    }
+
+    @Test
+    fun authorizationStillRequiresExplicitSuccessAndActiveStatus() {
+        fun reason(fields: String): Rejected.Reason {
+            val failure = runCatching {
+                Xtream(a) { """{"user_info":{$fields}}""" }.authenticate()
+            }.exceptionOrNull()
+            return (failure as Rejected).reason
+        }
+        assertEquals(Rejected.Reason.EXPIRED, reason("\"auth\":true,\"status\":\"Expired\""))
+        assertEquals(Rejected.Reason.DISABLED, reason("\"auth\":1,\"status\":\"Banned\""))
+        assertEquals(Rejected.Reason.DENIED, reason("\"auth\":false,\"status\":\"Active\""))
+        assertEquals(Rejected.Reason.UNKNOWN, reason("\"status\":\"Active\""))
+        assertEquals(Rejected.Reason.INACTIVE, reason("\"auth\":1,\"status\":\"Pending\""))
+    }
+
+    @Test
     fun liveFallbackAfterInterruptedDownload() {
         var attempts = 0
         val api = Xtream(a) { url ->
