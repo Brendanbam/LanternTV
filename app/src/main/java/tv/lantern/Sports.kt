@@ -120,7 +120,9 @@ fun gameStats(root: JSONObject): GameStats {
     val competitors = comp.rows("competitors")
     val score =
         competitors.joinToString("    ") {
-            it.getJSONObject("team").optString("abbreviation") + "  " + it.optString("score", "–")
+            (it.optJSONObject("team")?.optString("abbreviation").orEmpty()) +
+                "  " +
+                it.optString("score", "–")
         }
     require(score.isNotBlank())
     val box = root.optJSONObject("boxscore") ?: JSONObject()
@@ -128,7 +130,7 @@ fun gameStats(root: JSONObject): GameStats {
     val players = mutableListOf<StatRow>()
     val teamStatMaps = mutableMapOf<String, Map<String, String>>()
     for (team in box.rows("teams")) {
-        val teamObj = team.getJSONObject("team")
+        val teamObj = team.optJSONObject("team") ?: continue
         val teamId = teamObj.optString("id")
         val name = teamObj.optString("displayName")
         val values = mutableListOf<StatRow>()
@@ -169,7 +171,7 @@ fun gameStats(root: JSONObject): GameStats {
         }
     val playerGroups = mutableListOf<Pair<String, List<PlayerStatLine>>>()
     for (team in box.rows("players")) {
-        val name = team.getJSONObject("team").optString("abbreviation")
+        val name = team.optJSONObject("team")?.optString("abbreviation").orEmpty()
         for (group in team.rows("statistics")) {
             val labels = group.optJSONArray("labels") ?: continue
             val groupTitle =
@@ -208,7 +210,10 @@ fun gameStats(root: JSONObject): GameStats {
             }
         }
     }
-    val teamIndexById = teamSummaries.mapIndexed { idx, t -> t.id to idx }.toMap()
+    val teamIndexById =
+        teamSummaries
+            .mapIndexedNotNull { idx, t -> t.id.takeIf { it.isNotBlank() }?.let { it to idx } }
+            .toMap()
     val shots =
         root.rows("plays").mapNotNull { play ->
             val coord = play.optJSONObject("coordinate") ?: return@mapNotNull null
@@ -319,10 +324,18 @@ fun Main.StatsPanel(
     embedded: Boolean = false,
     close: () -> Unit = { statsOpen = false },
 ) {
-    var league by remember(match?.league) { mutableStateOf(match?.league ?: p.text("league", "NFL")) }
+    val initialLeague =
+        match?.league?.takeIf { it in leagues }
+            ?: p.text("league", "NFL").takeIf { it in leagues }
+            ?: "NFL"
+    var league by remember(match?.league) { mutableStateOf(initialLeague) }
     var game by
         remember(p.current.id, match?.eventId) {
-            mutableStateOf<Game?>(match?.let { Game(it.eventId, it.name, it.detail, it.live) })
+            mutableStateOf<Game?>(
+                match
+                    ?.takeIf { it.eventId.matches(Regex("[0-9]+")) && it.league in leagues }
+                    ?.let { Game(it.eventId, it.name, it.detail, it.live) }
+            )
         }
     val hideScores = p.flag("hideScores") || p.flag("spoilerFree")
     var options by remember(league) { mutableStateOf(emptyList<Game>()) }

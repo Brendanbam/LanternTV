@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import kotlin.math.abs
 import kotlinx.coroutines.*
 
 private val teamBadgePalette =
@@ -69,7 +68,7 @@ fun TeamBadge(
     val tint =
         remember(code, name) {
             val seed = name.ifBlank { code }
-            teamBadgePalette[abs(seed.hashCode()) % teamBadgePalette.size]
+            teamBadgePalette[(seed.hashCode() and 0x7fffffff) % teamBadgePalette.size]
         }
 
     Box(
@@ -345,19 +344,50 @@ fun Main.scoreFeed(): List<Match> {
         )
     LaunchedEffect(Unit) { ensureScorePolling() }
     val prefsSnapshot = remember(p.revision) { p.prefs.all }
-    val orderedChannels =
-        remember(channels, p.revision) {
-            healthSweeper.filterAndOrderChannels(channels, p.mirrorHealth)
+    if (channels.size <= 200) {
+        val orderedChannels =
+            remember(channels, p.revision) {
+                healthSweeper.filterAndOrderChannels(channels, p.mirrorHealth)
+            }
+        return remember(liveMatches, orderedChannels, programs, clock / 60000L, prefsSnapshot) {
+            enrichAndRankSportsMatches(
+                espnMatches = liveMatches,
+                channels = orderedChannels,
+                programs = programs,
+                nowMs = clock,
+                prefs = prefsSnapshot,
+            )
         }
-    return remember(liveMatches, orderedChannels, programs, clock / 60000L, prefsSnapshot) {
-        enrichAndRankSportsMatches(
-            espnMatches = liveMatches,
-            channels = orderedChannels,
-            programs = programs,
-            nowMs = clock,
-            prefs = prefsSnapshot,
-        )
     }
+    val feed by
+        produceState(
+            initialValue = liveMatches,
+            liveMatches,
+            channels,
+            programs,
+            clock / 60000L,
+            prefsSnapshot,
+            p.revision,
+        ) {
+            val currentMatches = liveMatches
+            val currentChannels = channels
+            val currentPrograms = programs
+            val currentClock = clock
+            val currentPrefs = prefsSnapshot
+            val currentMirrorHealth = p.mirrorHealth
+            value =
+                withContext(Dispatchers.Default) {
+                    val ordered = healthSweeper.filterAndOrderChannels(currentChannels, currentMirrorHealth)
+                    enrichAndRankSportsMatches(
+                        espnMatches = currentMatches,
+                        channels = ordered,
+                        programs = currentPrograms,
+                        nowMs = currentClock,
+                        prefs = currentPrefs,
+                    )
+                }
+        }
+    return feed
 }
 
 @Composable

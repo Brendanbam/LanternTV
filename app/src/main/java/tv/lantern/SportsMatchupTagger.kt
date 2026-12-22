@@ -45,9 +45,11 @@ private val defaultFavoriteTeams =
         ),
     )
 
-private val combiningMarksRegex = Regex("""\p{InCombiningDiacriticalMarks}+""")
+private val combiningMarksRegex = Regex("""[\u0300-\u036F]+""")
 private val nonAlnumSpaceRegex = Regex("""[^a-z0-9\s]+""")
 private val multiSpaceRegex = Regex("""\s+""")
+private val colonPrefixRegex = Regex(""".*:\s+""")
+private val nonAsciiAlnumSpaceRegex = Regex("""[^A-Za-z0-9\s]""")
 
 private fun normalizeSportToken(raw: String): String {
     if (raw.isBlank()) return ""
@@ -457,7 +459,7 @@ private fun stripNoiseSide(raw: String, isLeft: Boolean): String {
             s = s.substring(pipeIdx + 1).trim()
         }
         // Only strip at `: ` (colon followed by space), not inside `5:30`
-        val colonMatch = Regex(""".*:\s+""").find(s)
+        val colonMatch = colonPrefixRegex.find(s)
         if (colonMatch != null && colonMatch.range.last < s.length - 1) {
             s = s.substring(colonMatch.range.last + 1).trim()
         }
@@ -496,7 +498,7 @@ private fun findTrailingKnownTeam(rawSide: String, leagueHint: String?): TeamRos
 private fun fallbackAbbrev(teamName: String): String {
     val cleaned =
         teamName
-            .replace(Regex("""[^A-Za-z0-9\s]"""), " ")
+            .replace(nonAsciiAlnumSpaceRegex, " ")
             .trim()
             .split(multiSpaceRegex)
             .filter { it.isNotBlank() }
@@ -581,7 +583,9 @@ private fun resolveMatchupPair(
 
     val awayTeam = awayEntry?.canonical ?: leftClean
     val homeTeam = homeEntry?.canonical ?: rightClean
-    if (normalizeSportToken(awayTeam) == normalizeSportToken(homeTeam)) return null
+    val normAway = normalizeSportToken(awayTeam)
+    val normHome = normalizeSportToken(homeTeam)
+    if (normAway.isEmpty() || normHome.isEmpty() || normAway == normHome) return null
 
     val awayAbbrev = awayEntry?.abbrev ?: fallbackAbbrev(awayTeam)
     val homeAbbrev = homeEntry?.abbrev ?: fallbackAbbrev(homeTeam)
