@@ -61,15 +61,17 @@ abstract class Capture {
             .forEach { (page, name) ->
                 if (page == 2) a.show = ""
                 a.go(page)
-                idle()
+                idle(if (page == SPORTS_PAGE) 450 else 250)
                 assertEquals(page, a.page)
                 val v = a.window.decorView
                 val bitmap = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
                 v.draw(Canvas(bitmap))
-                File(dir, "$prefix-$name.png").outputStream().use {
+                val outFile = File(dir, "$prefix-$name.png")
+                outFile.outputStream().use {
                     bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
                 }
-                unique.add(File(dir, "$prefix-$name.png").readBytes().contentHashCode())
+                assertTrue("$prefix-$name.png should be non-empty", outFile.exists() && outFile.length() > 0L)
+                unique.add(outFile.readBytes().contentHashCode())
                 bitmap.recycle()
             }
         assertEquals(7, unique.size)
