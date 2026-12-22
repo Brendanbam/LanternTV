@@ -77,7 +77,8 @@ private fun AmberGlowSeekbar(
     modifier: Modifier = Modifier,
 ) {
     var drag by remember(lengthMs) { mutableStateOf<Float?>(null) }
-    val currentVal = drag ?: positionMs.toFloat().coerceIn(0f, lengthMs.toFloat())
+    val safeLength = lengthMs.toFloat().coerceAtLeast(1f)
+    val currentVal = drag ?: positionMs.toFloat().coerceIn(0f, safeLength)
     Row(
         modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -95,7 +96,7 @@ private fun AmberGlowSeekbar(
             value = currentVal,
             onValueChange = { drag = it },
             modifier = Modifier.weight(1f),
-            valueRange = 0f..lengthMs.toFloat().coerceAtLeast(1f),
+            valueRange = 0f..safeLength,
             onValueChangeFinished = {
                 drag?.let { onSeek(it.toLong()) }
                 drag = null
@@ -526,7 +527,7 @@ fun Main.Video(expanded: Boolean) {
         if (expanded && !inPipMode && p.flag("ticker") && !p.flag("hideScores") && !p.flag("spoilerFree")) {
             val games = scoreFeed().filter { it.live }
             if (!controls && games.isNotEmpty()) {
-                val g = games[((clock / 15000) % games.size).toInt()]
+                val g = games[Math.floorMod(clock / 15000L, games.size.toLong()).toInt()]
                 Row(
                     Modifier.align(Alignment.TopEnd)
                         .padding(18.dp)

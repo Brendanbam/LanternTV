@@ -21,6 +21,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val guideCategories = listOf("All", "Favorites", "Sports", "News", "Movies")
 
@@ -129,10 +131,25 @@ fun Main.TvGuideGrid(
     val windowEnd = windowStart + windowMs
     val timeFmt = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
 
-    val orderedChannels =
+    val syncOrderedChannels =
         remember(channelList, p.revision) {
-            healthSweeper.filterAndOrderChannels(channelList, p.mirrorHealth)
+            if (channelList.size <= 200) healthSweeper.filterAndOrderChannels(channelList, p.mirrorHealth)
+            else null
         }
+    val asyncOrderedChannels by
+        produceState(
+            initialValue = channelList,
+            channelList,
+            p.revision,
+        ) {
+            if (channelList.size > 200) {
+                value =
+                    withContext(Dispatchers.Default) {
+                        healthSweeper.filterAndOrderChannels(channelList, p.mirrorHealth)
+                    }
+            }
+        }
+    val orderedChannels = syncOrderedChannels ?: asyncOrderedChannels
     val filtered =
         remember(orderedChannels, q, selectedCategory, p.revision) {
             orderedChannels.filter { ch ->

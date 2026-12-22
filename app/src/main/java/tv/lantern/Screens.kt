@@ -833,10 +833,25 @@ fun Main.Live(wide: Boolean) {
     var showGuideGrid by remember { mutableStateOf(false) }
     var managingLiveCats by remember { mutableStateOf(false) }
     var liveCatSearch by remember(pickingLiveCategory) { mutableStateOf("") }
-    val orderedChannels =
+    val syncOrderedChannels =
         remember(channels, p.revision) {
-            healthSweeper.filterAndOrderChannels(channels, p.mirrorHealth)
+            if (channels.size <= 200) healthSweeper.filterAndOrderChannels(channels, p.mirrorHealth)
+            else null
         }
+    val asyncOrderedChannels by
+        produceState(
+            initialValue = channels,
+            channels,
+            p.revision,
+        ) {
+            if (channels.size > 200) {
+                value =
+                    withContext(Dispatchers.Default) {
+                        healthSweeper.filterAndOrderChannels(channels, p.mirrorHealth)
+                    }
+            }
+        }
+    val orderedChannels = syncOrderedChannels ?: asyncOrderedChannels
     if (showGuideGrid) TvGuideGrid(orderedChannels) { showGuideGrid = false }
     if (managingLiveCats) {
         CategoryManagerDialog("live", "Live TV", liveQuickCategories) { managingLiveCats = false }

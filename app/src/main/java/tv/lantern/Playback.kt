@@ -324,7 +324,14 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                     .setMediaSourceFactory(mediaSourceFactory)
                     .build()
             )
-        p.setWakeMode(C.WAKE_MODE_NETWORK)
+        runCatching {
+            if (
+                ctx.checkSelfPermission(android.Manifest.permission.WAKE_LOCK) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                p.setWakeMode(C.WAKE_MODE_NETWORK)
+            }
+        }
         var trackParams =
             trackPreferences.applyPreferences(
                 base = p.trackSelectionParameters,
