@@ -113,9 +113,9 @@ class Main : ComponentActivity() {
         runCatching {
                 packageManager.getPackageInfo(packageName, 0).versionName
                     ?.takeIf { it.isNotBlank() }
-                    ?: "2.49"
+                    ?: "2.50"
             }
-            .getOrDefault("2.49")
+            .getOrDefault("2.50")
 
     fun checkUpdates(manual: Boolean = false) {
         if (checkingUpdate) return
@@ -846,6 +846,7 @@ class Main : ComponentActivity() {
         if (
             initialized &&
                 (full || (page == 0 && channels.isNotEmpty())) &&
+                p.destination.isEmpty() &&
                 p.player == null &&
                 !p.failed &&
                 !p.finished

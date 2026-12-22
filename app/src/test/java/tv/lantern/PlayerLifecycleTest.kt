@@ -233,4 +233,24 @@ class PlayerLifecycleTest {
         assertFalse(policy.inError)
         assertFalse(policy.exhausted)
     }
+
+    @Test
+    fun foregroundResumeDoesNotPrepareLocalPlayerWhileCasting() {
+        val ctrl = org.robolectric.Robolectric.buildActivity(Main::class.java).setup()
+        val a = ctrl.get()
+        val looper = android.os.Looper.getMainLooper()
+        repeat(30) {
+            if (!a.initialized) {
+                Thread.sleep(20)
+                org.robolectric.Shadows.shadowOf(looper).idleFor(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+        }
+        assertTrue(a.initialized)
+        a.p.destination = "Living Room TV"
+        a.p.release()
+        assertNull(a.p.player)
+        ctrl.stop().start()
+        org.robolectric.Shadows.shadowOf(looper).idleFor(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertNull("onStart() must not spawn a local ExoPlayer while casting", a.p.player)
+    }
 }

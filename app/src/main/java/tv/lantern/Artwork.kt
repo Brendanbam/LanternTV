@@ -366,7 +366,7 @@ private data class ArtworkFrame(val bitmap: Bitmap? = null, val match: ArtworkMa
 @Composable
 private fun artworkFrame(m: Item, maxDim: Int): ArtworkFrame {
     val context = LocalContext.current
-    remember(context) { ArtworkCache.init(context.applicationContext ?: context) }
+    SideEffect { ArtworkCache.init(context.applicationContext ?: context) }
     val url = m.artworkUrl
     val query = remember(m.id, m.title, m.show, m.year) { m.artworkQuery() }
     val initial =
