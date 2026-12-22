@@ -12,6 +12,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -455,25 +458,32 @@ class SportsHubOverhaulTest {
         // Verify live games, default favorites, action pills, feed toggles, and weekly schedule render cleanly
         composeRule.onNodeWithText("All").assertIsDisplayed()
         composeRule.onNodeWithText("My Teams").assertIsDisplayed()
-        composeRule.onNodeWithText("Manage Teams").assertIsDisplayed()
+        composeRule.onNodeWithText("Options").assertIsDisplayed()
         composeRule.onNodeWithText("Standings").assertIsDisplayed()
-        composeRule.onNodeWithText("Refresh").assertIsDisplayed()
+        composeRule.onNodeWithText("Scoreboard").assertIsDisplayed()
         assertTrue(
             composeRule.onAllNodesWithText("Detroit Lions", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
         assertTrue(
             composeRule.onAllNodesWithText("Detroit Red Wings", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
+        composeRule.onNodeWithTag("scoreboard-list").performScrollToNode(hasText("Canadiens", substring = true))
+        composeRule.onAllNodesWithText("Canadiens", substring = true).onFirst().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Feeds").performClick()
         assertTrue(
             composeRule.onAllNodesWithText("Canadiens Feed").fetchSemanticsNodes().isNotEmpty()
         )
         assertTrue(
             composeRule.onAllNodesWithText("Blue Jackets Feed").fetchSemanticsNodes().isNotEmpty()
         )
+        composeRule.onNodeWithText("Close").performClick()
         composeRule.onNodeWithText("Tomorrow").assertIsDisplayed()
 
         // Open and close Manage Teams dialog
-        composeRule.onNodeWithText("Manage Teams").performClick()
+        composeRule.onNodeWithText("Options").performClick()
+        composeRule.onNodeWithText("Refresh scores").assertIsDisplayed()
+        composeRule.onNodeWithText("Manage teams").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Close").performClick()
         composeRule.waitForIdle()
@@ -495,9 +505,11 @@ class SportsHubOverhaulTest {
         composeRule.onAllNodesWithText("All").onFirst().performClick()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithText("Options").performClick()
         composeRule.onNodeWithText("Hide scores").performClick()
         composeRule.waitForIdle()
         assertTrue(main.scoresHidden())
+        composeRule.onNodeWithText("Options").performClick()
         composeRule.onNodeWithText("Show scores").performClick()
         composeRule.waitForIdle()
         assertFalse(main.scoresHidden())

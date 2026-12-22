@@ -15,6 +15,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -364,9 +367,9 @@ class TabCrashRegressionTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Live Scores").assertIsDisplayed()
-        composeRule.onNodeWithText("No games listed today.").assertIsDisplayed()
-        composeRule.onNodeWithText("This Week's Schedule").assertIsDisplayed()
+        composeRule.onNodeWithText("All").assertIsDisplayed()
+        composeRule.onNodeWithText("No games listed today").assertIsDisplayed()
+        composeRule.onNodeWithText("Upcoming").assertIsDisplayed()
 
         // Toggle filter pills with empty data
         composeRule.onNodeWithText("Live").performClick()
@@ -550,9 +553,10 @@ class TabCrashRegressionTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Live Scores").assertIsDisplayed()
+        composeRule.onNodeWithText("Scoreboard").assertIsDisplayed()
+        composeRule.onNodeWithText("Upcoming").assertIsDisplayed()
+        composeRule.onNodeWithTag("sports-page").performScrollToNode(hasText("Sports Channels"))
         composeRule.onNodeWithText("Sports Channels").assertIsDisplayed()
-        composeRule.onNodeWithText("This Week's Schedule").assertIsDisplayed()
     }
 
     @Test

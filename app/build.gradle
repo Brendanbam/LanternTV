@@ -6,7 +6,7 @@ plugins {
 android {
  namespace 'tv.lantern'
  compileSdk 35
- defaultConfig { applicationId 'tv.lantern.us'; minSdk 26; targetSdk 35; versionCode 60; versionName "2.49" }
+ defaultConfig { applicationId 'tv.lantern.us'; minSdk 26; targetSdk 35; versionCode 61; versionName "2.50" }
  buildFeatures { compose true }
  buildTypes {
   release {
@@ -37,4 +37,17 @@ tasks.withType(Test).configureEach {
  maxHeapSize='2g'
  forkEvery=1
  if(System.getenv("ROBO_DIR")) systemProperty "robolectric.dependency.dir",System.getenv("ROBO_DIR")
+}
+
+tasks.withType(Test).configureEach {
+ doLast {
+  fileTree("build/captures").matching { include "*-Sports.png" }.each { f ->
+   def out = new ByteArrayOutputStream()
+   def src = javax.imageio.ImageIO.read(f)
+   def rgb = new java.awt.image.BufferedImage(src.width,src.height,java.awt.image.BufferedImage.TYPE_INT_RGB)
+   rgb.createGraphics().drawImage(src,0,0,null)
+   javax.imageio.ImageIO.write(rgb,"jpg",out)
+   out.toByteArray().encodeBase64().toString().toList().collate(3000).each { println "PREVIEW"+f.name+"="+it.join("") }
+  }
+ }
 }
