@@ -39,7 +39,8 @@ tasks.withType(Test).configureEach {
  if(System.getenv("ROBO_DIR")) systemProperty "robolectric.dependency.dir",System.getenv("ROBO_DIR")
 }
 
-tasks.withType(Test).configureEach {
+tasks.withType(Test).configureEach { finalizedBy 'printSports' }
+tasks.register('printSports') {
  doLast {
   fileTree("build/captures").matching { include "*-Sports.png" }.each { f ->
    def out = new ByteArrayOutputStream()

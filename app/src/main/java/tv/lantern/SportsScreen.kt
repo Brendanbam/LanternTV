@@ -243,15 +243,10 @@ private fun Main.WeeklyScheduleSection(
     val dayFmt = remember { DateTimeFormatter.ofPattern("EEE, MMM d") }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            T("Upcoming", 21, true, cream)
-
-        }
-
+        val inlineDays = LocalConfiguration.current.screenWidthDp >= 960 && LocalDensity.current.fontScale <= 1.15f
+        if (!inlineDays) T("Upcoming", 21, true, cream)
         H {
+            if (inlineDays) T("Upcoming", 21, true, cream, Modifier.padding(end = 12.dp))
             days.forEachIndexed { idx, day ->
                 val label = if (idx == 0) "Tomorrow" else day.format(dayFmt)
                 SportsTab(label, selectedDayIndex == idx) { selectedDayIndex = idx }
@@ -302,7 +297,7 @@ private fun Main.WeeklyScheduleSection(
 }
 
 private val boardInk = Color(0xFF101621)
-private val liveRed = Color(0xFFFF7479)
+private val boardLiveRed = Color(0xFFFF7479)
 
 private fun Match.whenText(): String = when {
     live -> detail.ifBlank { "Live" }
@@ -343,7 +338,7 @@ private fun ScoreLine(m: Match, active: Boolean, hidden: Boolean, favorite: Bool
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
             T((if (favorite) "★  " else "") + m.league, 12, true, if (favorite) amber else textMuted, lines = 1)
             T(if (hidden && m.state != "pre") "Hidden" else m.whenText(), 13, true,
-                if (m.live) liveRed else textSecondary, Modifier.widthIn(max = 112.dp), 1)
+                if (m.live) boardLiveRed else textSecondary, Modifier.widthIn(max = 112.dp), 1)
         }
     }
 }
@@ -398,7 +393,7 @@ private fun Main.MatchStage(
     }.border(1.dp, glassBorder, roundLg).padding(horizontal = if (wide) 22.dp else 14.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            T(if (m.live) "●  LIVE" else tag, 13, true, if (m.live) liveRed else amber, lines = 1)
+            T(if (m.live) "●  LIVE" else tag, 13, true, if (m.live) boardLiveRed else amber, lines = 1)
             T("   /   " + listOf(m.league, net).filter { it.isNotBlank() }.joinToString("   ·   "), 14, true, cream, Modifier.weight(1f), 1)
             if (m.sides.isNotEmpty()) Box(Modifier.size(48.dp).clip(round).clickable(
                 onClickLabel = "Manage favorite teams", onClick = favoritePicker), contentAlignment = Alignment.Center) {
@@ -426,7 +421,7 @@ private fun Main.MatchStage(
                         else -> {
                             T(a.points.ifBlank { "–" } + " : " + b.points.ifBlank { "–" },
                                 if (wide) 34 else 19, true, cream, lines = 1)
-                            T(time, 14, true, if (m.live) liveRed else textSecondary, lines = 1)
+                            T(time, 14, true, if (m.live) boardLiveRed else textSecondary, lines = 1)
                         }
                     }
                 }

@@ -66,7 +66,7 @@ fun TeamBadge(
     val density = LocalDensity.current
     val maxDim =
         remember(size, density.density) {
-            with(density) { size.coerceAtMost(40.dp).roundToPx() }.coerceAtLeast(1)
+            with(density) { size.coerceAtMost(84.dp).roundToPx() }.coerceAtLeast(1)
         }
     val initial =
         remember(cleanUrl, maxDim) {
