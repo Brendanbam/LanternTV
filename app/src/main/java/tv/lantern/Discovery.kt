@@ -159,6 +159,38 @@ fun Main.Finder(close: () -> Unit) {
                     }
             }
         }
+    val sportsIndex by
+        produceState<SportsChannelIndex?>(null, list, liveAirings, matchingGames.isNotEmpty()) {
+            if (matchingGames.isEmpty()) value = null
+            else {
+                value =
+                    withContext(Dispatchers.Default) {
+                        SportsChannelIndex(list, liveAirings)
+                    }
+            }
+        }
+    var gameChannelPick by remember { mutableStateOf<Pair<Match, GameChannelBinding>?>(null) }
+    gameChannelPick?.let { (m, binding) ->
+        PickChannel(
+            title = m.name,
+            options = binding.channels,
+            subtitle = m.networks.joinToString(" / "),
+            emptyMessage =
+                if (m.networks.isNotEmpty())
+                    "No ${m.networks.joinToString(" / ")} channels found in your playlist."
+                else "No exact channel match found for this game.",
+            onBrowseAll = {
+                close()
+                go(SPORTS_PAGE)
+            },
+            feedLabels = binding.feedLabels,
+            suggestedOptions = binding.suggestedChannels,
+            onTune = { ch ->
+                close()
+                tune(ch)
+            },
+        ) { gameChannelPick = null }
+    }
     val hits by
         key(query, scope) {
             produceState<List<Hit>?>(null, list, guide, catalog, now / 60000, credits, actorMode, prior, cached) {
@@ -260,14 +292,31 @@ fun Main.Finder(close: () -> Unit) {
                                     key = { m -> "gm-${m.league}|${m.eventId}|${m.name}|${m.start}" },
                                     contentType = { "searchGame" },
                                 ) { m ->
+                                    val binding = remember(sportsIndex, m) { sportsIndex?.bind(m) }
                                     GlassCard(
                                         Modifier.fillMaxWidth(),
                                         shape = round,
                                         selected = m.live,
                                         onClick = {
-                                            close()
-                                            val ch = matchGameChannels(m, liveAirings, channels).firstOrNull()
-                                            if (ch != null) tune(ch) else go(SPORTS_PAGE)
+                                            if (binding != null) {
+                                                when {
+                                                    binding.feedOptions.size == 1 -> {
+                                                        close()
+                                                        tune(binding.feedOptions.first().channel)
+                                                    }
+                                                    binding.feedOptions.isNotEmpty() || binding.suggestedChannels.isNotEmpty() -> {
+                                                        gameChannelPick = m to binding
+                                                    }
+                                                    else -> {
+                                                        close()
+                                                        go(SPORTS_PAGE)
+                                                    }
+                                                }
+                                            } else {
+                                                close()
+                                                val ch = matchGameChannels(m, liveAirings, channels).firstOrNull()
+                                                if (ch != null) tune(ch) else go(SPORTS_PAGE)
+                                            }
                                         },
                                     ) {
                                         Row(
@@ -285,7 +334,14 @@ fun Main.Finder(close: () -> Unit) {
                                                     lines = 1,
                                                 )
                                             }
-                                            MicroBadge(if (m.live) "LIVE GAME" else "UPCOMING", live = m.live, accent = !m.live)
+                                            val badgeText =
+                                                when {
+                                                    binding != null && binding.feedOptions.size > 1 -> "${binding.feedOptions.size} FEEDS"
+                                                    binding?.primaryChannel != null && m.live -> "▶ WATCH LIVE"
+                                                    m.live -> "LIVE GAME"
+                                                    else -> "UPCOMING"
+                                                }
+                                            MicroBadge(badgeText, live = m.live, accent = !m.live || binding?.primaryChannel != null)
                                         }
                                     }
                                 }
@@ -387,6 +443,37 @@ fun Main.Surf(close: () -> Unit) {
                     }
             }
         }
+    val sportsIndex by
+        produceState<SportsChannelIndex?>(null, channels, liveAirings, mode, liveGames.isNotEmpty()) {
+            if (mode != "Live Games" || liveGames.isEmpty()) value = null
+            else {
+                val list = channels
+                val airings = liveAirings
+                value = withContext(Dispatchers.Default) { SportsChannelIndex(list, airings) }
+            }
+        }
+    var gameChannelPick by remember { mutableStateOf<Pair<Match, GameChannelBinding>?>(null) }
+    gameChannelPick?.let { (g, binding) ->
+        PickChannel(
+            title = g.name,
+            options = binding.channels,
+            subtitle = g.networks.joinToString(" / "),
+            emptyMessage =
+                if (g.networks.isNotEmpty())
+                    "No ${g.networks.joinToString(" / ")} channels found in your playlist."
+                else "No exact channel match found for this game.",
+            onBrowseAll = {
+                close()
+                go(SPORTS_PAGE)
+            },
+            feedLabels = binding.feedLabels,
+            suggestedOptions = binding.suggestedChannels,
+            onTune = { ch ->
+                close()
+                tune(ch)
+            },
+        ) { gameChannelPick = null }
+    }
     val rows =
         remember(mode, channels, p.revision) {
             when (mode) {
@@ -426,13 +513,30 @@ fun Main.Surf(close: () -> Unit) {
                             key = { g -> "surf-g-${g.league}|${g.eventId}|${g.name}|${g.start}" },
                             contentType = { "surfGame" },
                         ) { g ->
+                            val binding = remember(sportsIndex, g) { sportsIndex?.bind(g) }
                             GlassCard(
                                 Modifier.width(268.dp),
                                 shape = round,
                                 onClick = {
-                                    close()
-                                    val ch = matchGameChannels(g, liveAirings, channels).firstOrNull()
-                                    if (ch != null) tune(ch) else go(SPORTS_PAGE)
+                                    if (binding != null) {
+                                        when {
+                                            binding.feedOptions.size == 1 -> {
+                                                close()
+                                                tune(binding.feedOptions.first().channel)
+                                            }
+                                            binding.feedOptions.isNotEmpty() || binding.suggestedChannels.isNotEmpty() -> {
+                                                gameChannelPick = g to binding
+                                            }
+                                            else -> {
+                                                close()
+                                                go(SPORTS_PAGE)
+                                            }
+                                        }
+                                    } else {
+                                        close()
+                                        val ch = matchGameChannels(g, liveAirings, channels).firstOrNull()
+                                        if (ch != null) tune(ch) else go(SPORTS_PAGE)
+                                    }
                                 },
                             ) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -442,7 +546,13 @@ fun Main.Surf(close: () -> Unit) {
                                     }
                                     T(g.name, 15, true, cream, lines = 1)
                                     T(
-                                        g.networks.joinToString(" / ").ifBlank { "Tap to find channel" },
+                                        when {
+                                            binding != null && binding.feedOptions.size > 1 ->
+                                                "${binding.feedOptions.size} feeds · ${g.networks.joinToString(" / ").ifBlank { "Tap to choose" }}"
+                                            binding?.primaryChannel != null ->
+                                                "▶ Watch Live · ${g.networks.joinToString(" / ").ifBlank { scrubbedChannel(binding.primaryChannel).title }}"
+                                            else -> g.networks.joinToString(" / ").ifBlank { "Tap to find channel" }
+                                        },
                                         12,
                                         false,
                                         textSecondary,
@@ -494,6 +604,306 @@ fun Main.Surf(close: () -> Unit) {
                                 if (info.second != "—") {
                                     T("Next · ${info.second}", 13, false, textSecondary, lines = 1)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Main.PickChannel(
+    title: String,
+    options: List<Item>,
+    subtitle: String = "",
+    emptyMessage: String = "No matching channels found for this broadcast.",
+    onBrowseAll: (() -> Unit)? = null,
+    feedLabels: Map<String, String> = emptyMap(),
+    suggestedOptions: List<Item> = emptyList(),
+    onTune: ((Item) -> Unit)? = null,
+    close: () -> Unit,
+) {
+    var q by remember { mutableStateOf("") }
+    val uniqueOptions = remember(options) { options.distinctBy { it.id } }
+    val uniqueSuggested = remember(suggestedOptions) { suggestedOptions.distinctBy { it.id } }
+    val showingSuggestions = uniqueOptions.isEmpty() && uniqueSuggested.isNotEmpty()
+
+    fun tuneChannel(ch: Item) {
+        close()
+        if (onTune != null) onTune(ch) else tune(ch)
+    }
+
+    Dialog(onDismissRequest = close) {
+        GlassCard(
+            Modifier.fillMaxWidth().padding(4.dp),
+            shape = roundLg,
+            backgroundColor = surfaceElevated,
+            hairline = true,
+        ) {
+            Column(Modifier.padding(18.dp), verticalArrangement = gap) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        T(title, 20, true, cream, lines = 2)
+                        if (subtitle.isNotBlank()) {
+                            T("Broadcast: $subtitle", 13, true, amberHighlight, lines = 1)
+                        }
+                    }
+                    Chip("Close") { close() }
+                }
+
+                if (uniqueOptions.isNotEmpty()) {
+                    CinemaSearchBar(
+                        value = q,
+                        onValueChange = { q = it },
+                        placeholder = "Filter matching channels",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val filtered =
+                        remember(uniqueOptions, q, feedLabels) {
+                            if (q.isBlank()) uniqueOptions
+                            else {
+                                uniqueOptions.filter { ch ->
+                                    ch.title.contains(q, true) ||
+                                        feedLabels[ch.id]?.contains(q, true) == true
+                                }
+                            }
+                        }
+                    if (filtered.isEmpty()) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            T("No matching feeds for \"$q\".", 14, false, textSecondary)
+                            Chip("Clear Filter") { q = "" }
+                        }
+                    } else {
+                        LazyColumn(
+                            Modifier.heightIn(max = 380.dp),
+                            contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(
+                                filtered,
+                                key = { ch -> "pick-${ch.id}" },
+                                contentType = { "channelOption" },
+                            ) { ch ->
+                                val chScrub = scrubbedChannel(ch)
+                                val info = schedule(ch)
+                                val rawFeedLabel = feedLabels[ch.id].orEmpty()
+                                val feedParts =
+                                    remember(rawFeedLabel) {
+                                        rawFeedLabel
+                                            .split(" · ")
+                                            .map { it.trim() }
+                                            .filter { it.isNotEmpty() }
+                                    }
+                                val feedBadge =
+                                    when {
+                                        feedParts.size >= 2 -> feedParts[0]
+                                        feedParts.size == 1 && feedParts[0].endsWith("Feed", ignoreCase = true) -> feedParts[0]
+                                        else -> ""
+                                    }
+                                val networkBadge =
+                                    when {
+                                        feedParts.size >= 2 -> feedParts[1]
+                                        feedParts.size == 1 && !feedParts[0].endsWith("Feed", ignoreCase = true) -> feedParts[0]
+                                        else -> ""
+                                    }
+                                val extraBadges = if (feedParts.size > 2) feedParts.drop(2) else emptyList()
+
+                                GlassCard(
+                                    Modifier.fillMaxWidth(),
+                                    shape = round,
+                                    backgroundColor = glassSurface,
+                                    hairline = true,
+                                    onClick = { tuneChannel(ch) },
+                                ) {
+                                    Column(
+                                        Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (feedBadge.isNotBlank() || networkBadge.isNotBlank() || chScrub.badges.isNotEmpty()) {
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                if (feedBadge.isNotBlank()) {
+                                                    MicroBadge(feedBadge, accent = true)
+                                                }
+                                                if (networkBadge.isNotBlank()) {
+                                                    MicroBadge(networkBadge)
+                                                }
+                                                extraBadges.forEach { extra ->
+                                                    MicroBadge(extra)
+                                                }
+                                                chScrub.badges.take(2).forEach { badge ->
+                                                    if (!badge.equals(networkBadge, true)) {
+                                                        MicroBadge(badge, accent = badge == "4K" || badge == "UHD")
+                                                    }
+                                                }
+                                                Spacer(Modifier.weight(1f))
+                                                MicroBadge("▶ Tune", accent = true)
+                                            }
+                                        }
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            T(
+                                                chScrub.title,
+                                                16,
+                                                true,
+                                                if (feedBadge.isBlank()) amberHighlight else cream,
+                                                Modifier.weight(1f),
+                                                lines = 1,
+                                            )
+                                            if (feedBadge.isBlank() && networkBadge.isBlank() && chScrub.badges.isEmpty()) {
+                                                MicroBadge("▶ Tune", accent = true)
+                                            }
+                                        }
+                                        T(
+                                            if (info.first == "No guide") "Live broadcast" else info.first,
+                                            14,
+                                            false,
+                                            textSecondary,
+                                            lines = 1,
+                                        )
+                                        if (info.second != "—") {
+                                            T("Next · ${info.second}", 13, false, textMuted, lines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (showingSuggestions) {
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .clip(round)
+                            .background(glassLight)
+                            .border(0.75.dp, glassBorder, round)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        T(emptyMessage, 13, false, textSecondary, lines = 2)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            T("Suggested Sports Channels", 16, true, amberHighlight, lines = 1)
+                            MicroBadge("${uniqueSuggested.size}", accent = true)
+                        }
+                        if (onBrowseAll != null) {
+                            Chip("Browse Guide") {
+                                close()
+                                onBrowseAll()
+                            }
+                        }
+                    }
+                    CinemaSearchBar(
+                        value = q,
+                        onValueChange = { q = it },
+                        placeholder = "Filter suggested sports channels",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val filteredSuggested =
+                        remember(uniqueSuggested, q) {
+                            if (q.isBlank()) uniqueSuggested
+                            else {
+                                uniqueSuggested.filter { ch ->
+                                    ch.title.contains(q, true) ||
+                                        ch.now.contains(q, true) ||
+                                        ch.genre.contains(q, true)
+                                }
+                            }
+                        }
+                    if (filteredSuggested.isEmpty()) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            T("No suggested channels match \"$q\".", 14, false, textSecondary)
+                            Chip("Clear Search") { q = "" }
+                        }
+                    } else {
+                        LazyColumn(
+                            Modifier.heightIn(max = 320.dp),
+                            contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(
+                                filteredSuggested,
+                                key = { ch -> "sugg-${ch.id}" },
+                                contentType = { "suggestedChannelOption" },
+                            ) { ch ->
+                                val chScrub = scrubbedChannel(ch)
+                                val info = schedule(ch)
+                                val brand = ChannelBrandCatalog.match(chScrub.title)
+                                GlassCard(
+                                    Modifier.fillMaxWidth(),
+                                    shape = round,
+                                    backgroundColor = glassSurface,
+                                    hairline = true,
+                                    onClick = { tuneChannel(ch) },
+                                ) {
+                                    Row(
+                                        Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                T(chScrub.title, 16, true, cream, Modifier.weight(1f, false), lines = 1)
+                                                if (brand != null) {
+                                                    MicroBadge(brand.monogram, accent = true)
+                                                }
+                                                chScrub.badges.take(2).forEach { badge ->
+                                                    MicroBadge(badge, accent = badge == "4K" || badge == "UHD")
+                                                }
+                                            }
+                                            T(
+                                                if (info.first == "No guide") ch.genre.ifBlank { "Live sports channel" } else info.first,
+                                                13,
+                                                false,
+                                                textSecondary,
+                                                lines = 1,
+                                            )
+                                            if (info.second != "—") {
+                                                T("Next · ${info.second}", 12, false, textMuted, lines = 1)
+                                            }
+                                        }
+                                        MicroBadge("▶ Tune", accent = true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        T(emptyMessage, 15, false, textSecondary)
+                        if (onBrowseAll != null) {
+                            Chip("Browse Live TV Guide") {
+                                close()
+                                onBrowseAll()
                             }
                         }
                     }
