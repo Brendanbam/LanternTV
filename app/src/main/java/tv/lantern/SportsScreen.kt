@@ -326,7 +326,7 @@ private fun SportsTab(label: String, active: Boolean, action: () -> Unit) {
 private fun ScoreLine(m: Match, active: Boolean, hidden: Boolean, favorite: Boolean, pick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(round).background(if (active) Color(0xFF252631) else Color.Transparent)
-            .clickable(onClick = pick).padding(end = 12.dp),
+            .semantics { selected = active }.clickable(onClick = pick).padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(3.dp).height(40.dp).background(if (active) amber else Color.Transparent, round))
@@ -686,7 +686,6 @@ fun Main.OpenSports(wide: Boolean) {
         m.live -> m.league + ":" + m.name
         else -> matchStableKey(m)
     }
-    val feature = games.find { selectionKey(it) == selectedKey } ?: games.firstOrNull()
     val scale = LocalDensity.current.fontScale
     val split = wide && LocalConfiguration.current.screenWidthDp >= 900 && scale <= 1.23f
     val stageHeight = if (split) (68 + minOf(4, maxOf(3, games.size)) * (73 + 44 * (scale - 1f).coerceAtLeast(0f))).dp else 300.dp
@@ -711,6 +710,7 @@ fun Main.OpenSports(wide: Boolean) {
             }
         }
         item(key = "sports-board") {
+            val feature = games.find { selectionKey(it) == selectedKey } ?: games.firstOrNull()
             if (feature == null) {
                 if (uiState.scoreNote.startsWith("Checking scores")) Skeleton()
                 else Column(Modifier.fillMaxWidth().clip(roundLg).background(boardInk).padding(22.dp),
@@ -728,7 +728,7 @@ fun Main.OpenSports(wide: Boolean) {
                     }
                 }
             } else {
-                @Composable fun stage(mod: Modifier) {
+                val stage: @Composable (Modifier) -> Unit = { mod ->
                     MatchStage(feature, useLarge, matchStableKey(feature) in starred, masked(feature),
                         liveFeedsByMatch[matchStableKey(feature)].orEmpty().ifEmpty {
                             buildGameFeedOptions(feature, emptyList(), emptyList(), { it.title }, prefsSnapshot)
@@ -736,7 +736,7 @@ fun Main.OpenSports(wide: Boolean) {
                         { revealed[scoreId(feature)] = true }, { openChannelPicker(feature) },
                         { teamPicker = feature }, { openStats(feature) }, mod.heightIn(min = stageHeight))
                 }
-                @Composable fun board(mod: Modifier) {
+                val board: @Composable (Modifier) -> Unit = { mod ->
                     Column(mod.clip(roundLg).background(boardInk).padding(12.dp)) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically) {

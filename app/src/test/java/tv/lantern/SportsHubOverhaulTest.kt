@@ -17,6 +17,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import java.time.Instant
 import java.time.ZoneId
@@ -473,10 +475,10 @@ class SportsHubOverhaulTest {
             composeRule.onAllNodesWithText("Detroit Red Wings", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
         composeRule.onNodeWithTag("scoreboard-list").performScrollToNode(hasText("Canadiens", substring = true))
-        composeRule.onAllNodesWithText("Canadiens", substring = true).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasAnyAncestor(hasTestTag("scoreboard-list")) and hasText("Canadiens", substring = true)).performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         val stage = composeRule.onNodeWithTag("featured-match")
-        assertTrue(stage.printToString(), composeRule.onAllNodesWithText("Feeds").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onNodeWithTag("scoreboard-list").printToString() + stage.printToString(), composeRule.onAllNodesWithText("Feeds").fetchSemanticsNodes().isNotEmpty())
         composeRule.onNodeWithText("Feeds").performClick()
         assertTrue(
             composeRule.onAllNodesWithText("Canadiens Feed").fetchSemanticsNodes().isNotEmpty()
