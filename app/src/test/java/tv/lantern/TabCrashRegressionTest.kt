@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -718,6 +719,55 @@ class TabCrashRegressionTest {
                 main.go(targetPage)
             }
             composeRule.waitForIdle()
+        }
+    }
+
+    private fun resolveAppFile(relativePath: String): File {
+        val fromModule = File(relativePath)
+        if (fromModule.exists()) return fromModule
+        val fromRoot = File("app", relativePath)
+        if (fromRoot.exists()) return fromRoot
+        return fromModule
+    }
+
+    private fun mainKotlinFiles(): List<File> {
+        val sourceRoot = resolveAppFile("src/main/java")
+        assertTrue("Expected Kotlin source directory at ${sourceRoot.path}", sourceRoot.isDirectory)
+        val ktFiles = sourceRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        assertTrue("Expected .kt files under ${sourceRoot.path}", ktFiles.isNotEmpty())
+        return ktFiles
+    }
+
+    @Test
+    fun androidIcuRegexCompatibilityAudit() {
+        val offenders =
+            mainKotlinFiles().mapNotNull { file ->
+                val matchingLines =
+                    file.readLines().mapIndexedNotNull { idx, line ->
+                        if (line.contains("\\p{In")) "${idx + 1}: ${line.trim()}" else null
+                    }
+                if (matchingLines.isEmpty()) null else "${file.name} (${matchingLines.joinToString("; ")})"
+            }
+        assertTrue(
+            "Android ICU4C Regex does not support Java \\p{In...} block escapes: $offenders",
+            offenders.isEmpty(),
+        )
+    }
+
+    @Test
+    fun manifestDeclaresWakeLockWhenExoPlayerUsesWakeMode() {
+        val wakeModeFiles =
+            mainKotlinFiles()
+                .filter { it.readText().contains("setWakeMode(") }
+                .map { it.name }
+        if (wakeModeFiles.isNotEmpty()) {
+            val manifest = resolveAppFile("src/main/AndroidManifest.xml")
+            assertTrue("Expected AndroidManifest.xml at ${manifest.path}", manifest.isFile)
+            val manifestXml = manifest.readText()
+            assertTrue(
+                "AndroidManifest.xml must declare android.permission.WAKE_LOCK when setWakeMode( is used in $wakeModeFiles",
+                manifestXml.contains("android.permission.WAKE_LOCK"),
+            )
         }
     }
 }
