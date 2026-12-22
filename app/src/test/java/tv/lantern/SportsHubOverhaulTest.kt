@@ -16,6 +16,13 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -445,16 +452,31 @@ class SportsHubOverhaulTest {
         }
         composeRule.waitForIdle()
 
-        // Verify live games, default favorites, and weekly schedule render cleanly
+        // Verify live games, default favorites, action pills, feed toggles, and weekly schedule render cleanly
         composeRule.onNodeWithText("All").assertIsDisplayed()
         composeRule.onNodeWithText("My Teams").assertIsDisplayed()
+        composeRule.onNodeWithText("Manage Teams").assertIsDisplayed()
+        composeRule.onNodeWithText("Standings").assertIsDisplayed()
+        composeRule.onNodeWithText("Refresh").assertIsDisplayed()
         assertTrue(
             composeRule.onAllNodesWithText("Detroit Lions", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
         assertTrue(
             composeRule.onAllNodesWithText("Detroit Red Wings", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
+        assertTrue(
+            composeRule.onAllNodesWithText("Canadiens Feed").fetchSemanticsNodes().isNotEmpty()
+        )
+        assertTrue(
+            composeRule.onAllNodesWithText("Blue Jackets Feed").fetchSemanticsNodes().isNotEmpty()
+        )
         composeRule.onNodeWithText("Tomorrow").assertIsDisplayed()
+
+        // Open and close Manage Teams dialog
+        composeRule.onNodeWithText("Manage Teams").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Close").performClick()
+        composeRule.waitForIdle()
 
         // Switch weekly schedule day chip
         composeRule.onNodeWithText(dayAfterTomorrow.format(dayFmt)).performClick()
@@ -521,6 +543,301 @@ class SportsHubOverhaulTest {
         listOf("Live", "My Teams", "NHL", "NBA", "All").forEach { chip ->
             composeRule.onAllNodesWithText(chip).onFirst().performClick()
             composeRule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun matchFeedsDeduplicateIntoSingleCardWithResolvedLogosAndToggleOptions() {
+        val nowMs = 1_734_890_000_000L
+        val ch322 =
+            Item(
+                title = "US (ESPN+ 322) | Hockey: Canadiens vs. Blue Jackets (Blue Jackets Broadcast...)",
+                url = "https://example.invalid/espn322.m3u8",
+                art = 0,
+                live = true,
+                channel = "espn322",
+                genre = "US | Sports",
+                version = "espn322",
+            )
+        val ch323 =
+            Item(
+                title = "US (ESPN+ 323) | Hockey: Canadiens vs. Blue Jackets (Canadiens Broadcast...)",
+                url = "https://example.invalid/espn323.m3u8",
+                art = 0,
+                live = true,
+                channel = "espn323",
+                genre = "US | Sports",
+                version = "espn323",
+            )
+
+        val merged =
+            enrichAndRankSportsMatches(
+                espnMatches = emptyList(),
+                channels = listOf(ch322, ch323),
+                programs = emptyMap(),
+                nowMs = nowMs,
+                prefs = emptyMap<String, Any?>(),
+            )
+
+        assertEquals("Expected Canadiens vs Blue Jackets feeds to merge into 1 Match", 1, merged.size)
+        val cardMatch = merged.single()
+        assertEquals("NHL", cardMatch.league)
+        assertEquals(2, cardMatch.feeds.size)
+        assertEquals(
+            setOf("Blue Jackets Feed", "Canadiens Feed"),
+            cardMatch.feeds.map { it.feedLabel }.toSet(),
+        )
+        assertEquals(
+            "https://a.espncdn.com/i/teamlogos/nhl/500/mtl.png",
+            cardMatch.sides[0].logo,
+        )
+        assertEquals(
+            "https://a.espncdn.com/i/teamlogos/nhl/500/cbj.png",
+            cardMatch.sides[1].logo,
+        )
+
+        val feedOptions =
+            buildGameFeedOptions(
+                match = cardMatch,
+                exactAirings = emptyList(),
+                matchedChannels = emptyList(),
+                cleanedTitle = { it.title },
+                prefs = emptyMap<String, Any?>(),
+            )
+        assertEquals(2, feedOptions.size)
+        // Favorite team (Canadiens) feed sorts first as default Watch Live option
+        assertEquals("Canadiens Feed", feedOptions[0].label)
+        assertTrue(feedOptions[0].isFavoriteFeed)
+        assertEquals("Blue Jackets Feed", feedOptions[1].label)
+    }
+
+    @Test
+    fun teamBrandCatalogResolvesOfficialEspnLogosAndAccents() {
+        val mtl = TeamBrandCatalog.resolveTeamBrand("Montreal Canadiens", "MTL", "NHL")
+        assertNotNull(mtl)
+        assertEquals("https://a.espncdn.com/i/teamlogos/nhl/500/mtl.png", mtl!!.logoUrl)
+        assertEquals(
+            "https://a.espncdn.com/i/teamlogos/nhl/500/mtl.png",
+            TeamBrandCatalog.resolveOfficialTeamLogo(null, "Montreal Canadiens", "MTL", "NHL"),
+        )
+
+        val cbj = TeamBrandCatalog.resolveTeamBrand("Columbus Blue Jackets", "CBJ", "NHL")
+        assertNotNull(cbj)
+        assertEquals("https://a.espncdn.com/i/teamlogos/nhl/500/cbj.png", cbj!!.logoUrl)
+        assertEquals(
+            "https://a.espncdn.com/i/teamlogos/nhl/500/cbj.png",
+            TeamBrandCatalog.resolveOfficialTeamLogo("", "Blue Jackets", "CBJ", "NHL"),
+        )
+
+        val lions = TeamBrandCatalog.resolveTeamBrand("DET", "DET", "NFL")
+        assertNotNull(lions)
+        assertEquals("Detroit Lions", lions!!.name)
+        assertEquals("https://a.espncdn.com/i/teamlogos/nfl/500/det.png", lions.logoUrl)
+
+        val redWings = TeamBrandCatalog.resolveTeamBrand("DET", "DET", "NHL")
+        assertNotNull(redWings)
+        assertEquals("Detroit Red Wings", redWings!!.name)
+        assertEquals("https://a.espncdn.com/i/teamlogos/nhl/500/det.png", redWings.logoUrl)
+
+        assertNotNull(TeamBrandCatalog.teamAccentColor("Montreal Canadiens", "MTL", "NHL"))
+        assertNotNull(TeamBrandCatalog.teamAccentColor("Columbus Blue Jackets", "CBJ", "NHL"))
+        assertNotNull(TeamBrandCatalog.teamAccentColor("Detroit Lions", "DET", "NFL"))
+        assertNotNull(TeamBrandCatalog.teamAccentColor("Detroit Red Wings", "DET", "NHL"))
+    }
+
+    @Test
+    fun sportsChannelBinderProvidesInstantBindingAndSuggestedFallback() {
+        val nowMs = 1_734_890_000_000L
+        val ch322 =
+            Item(
+                title = "US (ESPN+ 322) | Hockey: Canadiens vs. Blue Jackets (Blue Jackets Broadcast...)",
+                url = "https://example.invalid/espn322.m3u8",
+                art = 0,
+                live = true,
+                channel = "espn322",
+                genre = "US | Sports",
+                version = "espn322",
+            )
+        val ch323 =
+            Item(
+                title = "US (ESPN+ 323) | Hockey: Canadiens vs. Blue Jackets (Canadiens Broadcast...)",
+                url = "https://example.invalid/espn323.m3u8",
+                art = 0,
+                live = true,
+                channel = "espn323",
+                genre = "US | Sports",
+                version = "espn323",
+            )
+        val fox2 =
+            Item(
+                title = "FOX 2 Detroit",
+                url = "https://example.invalid/fox2.m3u8",
+                art = 0,
+                live = true,
+                channel = "fox2",
+                now = "Detroit Lions at Green Bay Packers",
+                genre = "US | Sports",
+                version = "fox2",
+            )
+        val nbaTv =
+            Item(
+                title = "US | NBA TV HD",
+                url = "https://example.invalid/nbatv.m3u8",
+                art = 0,
+                live = true,
+                channel = "nbatv",
+                genre = "US | Sports",
+                version = "nbatv",
+            )
+        val espn =
+            Item(
+                title = "US | ESPN HD",
+                url = "https://example.invalid/espn.m3u8",
+                art = 0,
+                live = true,
+                channel = "espn",
+                genre = "US | Sports",
+                version = "espn",
+            )
+        val cnn =
+            Item(
+                title = "US | CNN HD",
+                url = "https://example.invalid/cnn.m3u8",
+                art = 0,
+                live = true,
+                channel = "cnn",
+                genre = "US | News",
+                version = "cnn",
+            )
+
+        val liveAirings =
+            listOf(
+                Airing(
+                    fox2,
+                    Program(nowMs - 600_000L, nowMs + 3_000_000L, "NFL: Detroit Lions at Green Bay Packers"),
+                    sport = true,
+                )
+            )
+        val index = SportsChannelIndex(listOf(ch322, ch323, fox2, nbaTv, espn, cnn), liveAirings)
+
+        val habsMatch =
+            Match(
+                league = "NHL",
+                name = "Montreal Canadiens at Columbus Blue Jackets",
+                sides = listOf(Side("Montreal Canadiens", "MTL"), Side("Columbus Blue Jackets", "CBJ")),
+                state = "in",
+                detail = "2nd · 11:20",
+                start = nowMs,
+                networks = listOf("ESPN+"),
+            )
+        val habsBinding = index.bind(habsMatch)
+        assertNotNull(habsBinding.primaryChannel)
+        assertEquals(2, habsBinding.feedOptions.size)
+        assertTrue(habsBinding.suggestedChannels.isEmpty())
+        assertTrue(habsBinding.feedLabels.values.any { it.contains("Canadiens Feed") })
+        assertTrue(habsBinding.feedLabels.values.any { it.contains("Blue Jackets Feed") })
+
+        val lionsMatch =
+            Match(
+                league = "NFL",
+                name = "Detroit Lions at Green Bay Packers",
+                sides = listOf(Side("Detroit Lions", "DET"), Side("Green Bay Packers", "GB")),
+                state = "in",
+                detail = "Q3 · 6:40",
+                start = nowMs,
+                networks = listOf("FOX"),
+            )
+        val lionsBinding = index.bind(lionsMatch)
+        assertEquals("fox2", lionsBinding.primaryChannel?.channel)
+        assertEquals(1, lionsBinding.feedOptions.size)
+
+        // Match with no matching team or network falls back to suggested sports channels (never news)
+        val unmappedMatch =
+            Match(
+                league = "NBA",
+                name = "Miami Heat at Milwaukee Bucks",
+                sides = listOf(Side("Miami Heat", "MIA"), Side("Milwaukee Bucks", "MIL")),
+                state = "in",
+                detail = "Q2 · 4:00",
+                start = nowMs,
+                networks = listOf("TNT"),
+            )
+        val fallbackBinding = index.bind(unmappedMatch)
+        assertNull(fallbackBinding.primaryChannel)
+        assertTrue(fallbackBinding.feedOptions.isEmpty())
+        assertTrue(fallbackBinding.suggestedChannels.isNotEmpty())
+        assertTrue(fallbackBinding.suggestedChannels.any { it.channel == "nbatv" || it.channel == "espn" })
+        assertFalse(fallbackBinding.suggestedChannels.any { it.channel == "cnn" })
+    }
+
+    @Test
+    fun sportsHubEngineComputesBackgroundStateUpdatesAndFilters() = runBlocking {
+        val nowMs = 1_734_890_000_000L
+        val engineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val engine = SportsHubEngine(scope = engineScope, computeDispatcher = Dispatchers.Default)
+
+            val habsChannel =
+                Item(
+                    title = "US (ESPN+ 323) | Hockey: Canadiens vs. Blue Jackets (Canadiens Broadcast...)",
+                    url = "https://example.invalid/espn323.m3u8",
+                    art = 0,
+                    live = true,
+                    channel = "espn323",
+                    genre = "US | Sports",
+                    version = "espn323",
+                )
+            val celticsMatch =
+                Match(
+                    league = "NBA",
+                    name = "Boston Celtics at Los Angeles Lakers",
+                    sides = listOf(Side("Boston Celtics", "BOS", points = "90"), Side("Los Angeles Lakers", "LAL", points = "88")),
+                    state = "in",
+                    detail = "Q4 · 2:10",
+                    start = nowMs - 1_800_000L,
+                    networks = listOf("ESPN"),
+                    eventId = "401999",
+                )
+
+            engine.update(
+                rawMatches = listOf(celticsMatch),
+                channels = listOf(habsChannel),
+                programs = emptyMap(),
+                clockMs = nowMs,
+                prefsSnapshot = emptyMap(),
+                scoreNote = "ESPN · Live",
+            )
+
+            val computed =
+                withTimeout(5_000L) {
+                    engine.uiState.first { state ->
+                        state.lastUpdatedMs == nowMs && state.allMatches.size == 2
+                    }
+                }
+            assertEquals("ESPN · Live", computed.scoreNote)
+            assertEquals("All", computed.selectedLeague)
+            assertTrue(computed.allMatches.first().isFavorite)
+            assertTrue(computed.allMatches.first().match.name.contains("Canadiens"))
+            assertEquals(1, computed.sportsChannels.size)
+            assertNotNull(computed.spotlightMatch)
+
+            engine.selectLeague("NBA")
+            val nbaOnly =
+                withTimeout(5_000L) {
+                    engine.uiState.first { state ->
+                        state.selectedLeague == "NBA" && state.filteredMatches.size == 1
+                    }
+                }
+            assertEquals("401999", nbaOnly.filteredMatches.single().match.eventId)
+
+            engine.setRefreshing(true)
+            val refreshingState =
+                withTimeout(5_000L) {
+                    engine.uiState.first { it.isRefreshing }
+                }
+            assertTrue(refreshingState.isRefreshing)
+        } finally {
+            engineScope.cancel()
         }
     }
 }

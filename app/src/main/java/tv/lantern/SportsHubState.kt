@@ -243,31 +243,31 @@ class SportsHubEngine(
     private val _uiState = MutableStateFlow(SportsHubUiState())
     val uiState: StateFlow<SportsHubUiState> = _uiState.asStateFlow()
 
+    @Volatile
+    private var cachedData: Pair<SportsDataKey, ComputedSportsData>? = null
+
     init {
         scope.launch {
-            var lastDataKey: SportsDataKey? = null
-            var lastData: ComputedSportsData? = null
             // MutableStateFlow is inherently conflated; collectLatest cancels stale mid-flight work.
             inputFlow.collectLatest { input ->
-                    val dataKey = input.toDataKey()
-                    val data =
-                        if (lastData != null && lastDataKey == dataKey) {
-                            lastData!!
-                        } else {
-                            val computed =
-                                withContext(computeDispatcher) {
-                                    computeSportsData(dataKey)
-                                }
-                            lastDataKey = dataKey
-                            lastData = computed
-                            computed
-                        }
-                    val nextUi =
+                val dataKey = input.toDataKey()
+                val cached = cachedData
+                val data =
+                    if (cached != null && cached.first == dataKey) {
+                        cached.second
+                    } else {
                         withContext(computeDispatcher) {
-                            buildUiState(data, input)
+                            computeSportsData(dataKey)
+                        }.also { computed ->
+                            cachedData = dataKey to computed
                         }
-                    _uiState.value = nextUi
-                }
+                    }
+                val nextUi =
+                    withContext(computeDispatcher) {
+                        buildUiState(data, input)
+                    }
+                _uiState.value = nextUi
+            }
         }
     }
 
@@ -299,10 +299,56 @@ class SportsHubEngine(
         }
     }
 
+    internal fun updateImmediate(
+        rawMatches: List<Match> = inputFlow.value.rawMatches,
+        channels: List<Item> = inputFlow.value.channels,
+        programs: Map<String, List<Program>> = inputFlow.value.programs,
+        clockMs: Long = inputFlow.value.clockMs,
+        prefsSnapshot: Map<String, Any?> = inputFlow.value.prefsSnapshot,
+        healthSweeper: ChannelHealthSweeper? = inputFlow.value.healthSweeper,
+        mirrorHealth: MirrorHealth? = inputFlow.value.mirrorHealth,
+        scoreNote: String = inputFlow.value.scoreNote,
+        selectedLeague: String? = null,
+        isRefreshing: Boolean? = null,
+    ) {
+        val nextInput =
+            inputFlow.value.copyWith(
+                rawMatches = rawMatches,
+                channels = channels,
+                programs = programs,
+                clockMs = clockMs,
+                prefsSnapshot = prefsSnapshot,
+                healthSweeper = healthSweeper,
+                mirrorHealth = mirrorHealth,
+                scoreNote = scoreNote,
+                selectedLeague = selectedLeague ?: inputFlow.value.selectedLeague,
+                isRefreshing = isRefreshing ?: inputFlow.value.isRefreshing,
+            )
+        val dataKey = nextInput.toDataKey()
+        val cached = cachedData
+        val data =
+            if (cached != null && cached.first == dataKey) {
+                cached.second
+            } else {
+                computeSportsDataSync(dataKey).also { computed ->
+                    cachedData = dataKey to computed
+                }
+            }
+        inputFlow.value = nextInput
+        _uiState.value = buildUiState(data, nextInput)
+    }
+
     fun selectLeague(league: String) {
         val clean = league.ifBlank { "All" }
+        var updated: SportsHubInput? = null
         inputFlow.update { current ->
-            if (current.selectedLeague == clean) current else current.copyWith(selectedLeague = clean)
+            if (current.selectedLeague == clean) current
+            else current.copyWith(selectedLeague = clean).also { updated = it }
+        }
+        val next = updated ?: return
+        val cached = cachedData
+        if (cached != null && cached.first == next.toDataKey()) {
+            _uiState.value = buildUiState(cached.second, next)
         }
     }
 
@@ -322,8 +368,14 @@ class SportsHubEngine(
         inputFlow.update { current -> current.copyWith(generation = current.generation + 1L) }
     }
 
-    private suspend fun computeSportsData(key: SportsDataKey): ComputedSportsData {
-        coroutineContext.ensureActive()
+    private suspend fun computeSportsData(key: SportsDataKey): ComputedSportsData =
+        computeSportsDataSync(key) { coroutineContext.ensureActive() }
+
+    private inline fun computeSportsDataSync(
+        key: SportsDataKey,
+        checkActive: () -> Unit = {},
+    ): ComputedSportsData {
+        checkActive()
         val nowMs = if (key.clockMs > 0L) key.clockMs else System.currentTimeMillis()
         val prefs = key.prefsSnapshot
         val demo = key.channels.firstOrNull()?.local == true
@@ -335,7 +387,7 @@ class SportsHubEngine(
         val validChannels =
             orderedChannels.filterNot { it.url.isBlank() || hubSeparatorRegex.containsMatchIn(it.title.trim()) }
 
-        coroutineContext.ensureActive()
+        checkActive()
 
         val rawBoard =
             if (demo) {
@@ -350,14 +402,14 @@ class SportsHubEngine(
                 )
             }
 
-        coroutineContext.ensureActive()
+        checkActive()
 
         val listings = events(key.channels, key.programs, nowMs)
         val nowAirings = listings.filter { it.program.start <= nowMs && it.program.stop > nowMs }
         val rawLiveSports = nowAirings.filter { it.sport }
         val upcomingSportsAirings = listings.filter { it.program.start > nowMs && it.sport }
 
-        coroutineContext.ensureActive()
+        checkActive()
 
         val uniqueBoard =
             rawBoard.distinctBy { "${it.league}|${it.eventId}|${it.name}|${it.start}" }
@@ -388,7 +440,7 @@ class SportsHubEngine(
         val matchesByLeague = LinkedHashMap<String, MutableList<SportsHubMatchCardState>>()
 
         for (m in rankedBoard) {
-            coroutineContext.ensureActive()
+            checkActive()
             val cardKey = "${m.league}|${m.eventId}|${m.name}|${m.start}"
             val scoreKey = "${m.league}|${m.eventId}|${m.name}"
             val isFav = favByMatchKey[cardKey] == true
@@ -490,7 +542,7 @@ class SportsHubEngine(
                 ?: spotlightMatch?.let { sm -> nowAirings.firstOrNull { verified(sm.match, it) } }
                 ?: liveSportsAirings.firstOrNull()
 
-        coroutineContext.ensureActive()
+        checkActive()
 
         val rawSportsChannels =
             orderedChannels
@@ -500,7 +552,7 @@ class SportsHubEngine(
         val channelCards =
             rawSportsChannels
                 .map { ch ->
-                    coroutineContext.ensureActive()
+                    checkActive()
                     val programList = if (ch.local) emptyList() else key.programs[ch.channel].orEmpty()
                     val nowNext =
                         computeNowAndNext(

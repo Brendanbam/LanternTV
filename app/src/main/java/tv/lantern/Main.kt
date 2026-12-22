@@ -180,23 +180,36 @@ class Main : ComponentActivity() {
         }
     }
 
-    internal fun syncSportsHubEngine() {
+    internal fun syncSportsHubEngine(immediate: Boolean = false) {
         if (!::p.isInitialized) return
         val rev = p.revision
         if (rev != cachedSportsPrefsRevision) {
             cachedSportsPrefsSnapshot = HashMap(p.prefs.all)
             cachedSportsPrefsRevision = rev
         }
-        sportsHubEngine.update(
-            rawMatches = liveMatches,
-            channels = channels,
-            programs = programs,
-            clockMs = clock,
-            prefsSnapshot = cachedSportsPrefsSnapshot,
-            healthSweeper = healthSweeper,
-            mirrorHealth = p.mirrorHealth,
-            scoreNote = scoreNote,
-        )
+        if (immediate) {
+            sportsHubEngine.updateImmediate(
+                rawMatches = liveMatches,
+                channels = channels,
+                programs = programs,
+                clockMs = clock,
+                prefsSnapshot = cachedSportsPrefsSnapshot,
+                healthSweeper = healthSweeper,
+                mirrorHealth = p.mirrorHealth,
+                scoreNote = scoreNote,
+            )
+        } else {
+            sportsHubEngine.update(
+                rawMatches = liveMatches,
+                channels = channels,
+                programs = programs,
+                clockMs = clock,
+                prefsSnapshot = cachedSportsPrefsSnapshot,
+                healthSweeper = healthSweeper,
+                mirrorHealth = p.mirrorHealth,
+                scoreNote = scoreNote,
+            )
+        }
     }
 
     /**

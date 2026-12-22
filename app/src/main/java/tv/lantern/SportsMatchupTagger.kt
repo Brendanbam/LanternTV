@@ -1168,7 +1168,18 @@ fun enrichAndRankSportsMatches(
         val mergedFeeds = (existing.feeds + newFeeds).distinctBy { it.channel.id }
         val cleanTags = newFeeds.map { it.networkTag }.filter { it.isNotBlank() }
         val mergedNetworks = (existing.networks + cleanTags).filter { it.isNotBlank() }.distinct()
-        enrichedExisting[idx] = existing.copy(networks = mergedNetworks, feeds = mergedFeeds)
+        val resolvedSides =
+            existing.sides.map { s ->
+                val resolvedLogo =
+                    TeamBrandCatalog.resolveOfficialTeamLogo(
+                        existingLogo = s.logo,
+                        name = s.name,
+                        abbrev = s.short,
+                        league = existing.league,
+                    ).orEmpty()
+                if (resolvedLogo == s.logo) s else s.copy(logo = resolvedLogo)
+            }
+        enrichedExisting[idx] = existing.copy(sides = resolvedSides, networks = mergedNetworks, feeds = mergedFeeds)
     }
 
     val synthesizedMatches =
@@ -1186,10 +1197,24 @@ fun enrichAndRankSportsMatches(
                     )
                 }
             val networkTags = feeds.map { it.networkTag }.filter { it.isNotBlank() }.distinct()
+            val awayLogo =
+                TeamBrandCatalog.resolveOfficialTeamLogo(
+                    existingLogo = null,
+                    name = p.awayTeam,
+                    abbrev = p.awayAbbrev,
+                    league = p.league,
+                ).orEmpty()
+            val homeLogo =
+                TeamBrandCatalog.resolveOfficialTeamLogo(
+                    existingLogo = null,
+                    name = p.homeTeam,
+                    abbrev = p.homeAbbrev,
+                    league = p.league,
+                ).orEmpty()
             Match(
                 league = p.league,
                 name = "${p.awayTeam} at ${p.homeTeam}",
-                sides = listOf(Side(p.awayTeam, p.awayAbbrev), Side(p.homeTeam, p.homeAbbrev)),
+                sides = listOf(Side(p.awayTeam, p.awayAbbrev, logo = awayLogo), Side(p.homeTeam, p.homeAbbrev, logo = homeLogo)),
                 state = "in",
                 detail = "LIVE",
                 start = startMs,

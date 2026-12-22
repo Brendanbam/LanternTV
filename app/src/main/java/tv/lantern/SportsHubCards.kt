@@ -3,9 +3,11 @@ package tv.lantern
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -76,7 +78,12 @@ private val curatedTeamColors: Map<String, Color> =
         "denver nuggets" to Color(0xFF0E2240),
     )
 
-fun teamPrimaryAccentColor(teamName: String, abbrev: String = ""): Color {
+fun teamPrimaryAccentColor(
+    teamName: String,
+    abbrev: String = "",
+    league: String = "",
+): Color {
+    TeamBrandCatalog.teamAccentColor(teamName, abbrev, league)?.let { return it }
     val norm = teamName.trim().lowercase()
     curatedTeamColors[norm]?.let { return it }
     val seed = teamName.ifBlank { abbrev }.ifBlank { "team" }
@@ -152,14 +159,35 @@ private fun channelMatchesSide(channel: Item, side: Side?): Boolean {
         (abbr != null && " $abbr " in text)
 }
 
+private fun sideMatchesFeedLabel(side: Side, label: String): Boolean {
+    val labelWords = feedWords(label)
+    val full = feedWords(side.name).trim()
+    if (full.length > 3 && " $full " in labelWords) return true
+    val parts = full.split(' ').filter { it.isNotEmpty() }
+    val twoLast = if (parts.size >= 2) "${parts[parts.size - 2]} ${parts.last()}" else null
+    if (twoLast != null && twoLast.length >= 5 && " $twoLast " in labelWords) return true
+    val lastWord = parts.lastOrNull()?.takeIf { it.length >= 4 }
+    if (lastWord != null && " $lastWord " in labelWords) return true
+    val abbr = feedWords(side.short).trim()
+    return abbr.length >= 2 && " $abbr " in labelWords
+}
+
 fun buildGameFeedOptions(
     match: Match,
     exactAirings: List<Airing>,
     matchedChannels: List<Item>,
     cleanedTitle: (Item) -> String,
     prefs: Map<String, *> = emptyMap<String, Any?>(),
+    binding: GameChannelBinding? = null,
 ): List<GameFeedOption> {
-    val ordered = (exactAirings.map { it.channel } + matchedChannels).distinctBy { it.id }
+    val matchFeedById = match.feeds.associateBy { it.channel.id }
+    val bindingChoiceById = binding?.feedOptions?.associateBy { it.channel.id }.orEmpty()
+    val ordered =
+        (match.feeds.map { it.channel } +
+            exactAirings.map { it.channel } +
+            binding?.channels.orEmpty() +
+            matchedChannels)
+            .distinctBy { it.id }
     if (ordered.isEmpty()) return emptyList()
     val away = match.sides.getOrNull(0)
     val home = match.sides.getOrNull(1)
@@ -169,11 +197,37 @@ fun buildGameFeedOptions(
     val usedLabels = mutableMapOf<String, Int>()
     val options =
         ordered.map { ch ->
-            val isAway = channelMatchesSide(ch, away)
-            val isHome = channelMatchesSide(ch, home)
-            val shortNet = shortenSingleNetwork(cleanedTitle(ch)).ifBlank { "Feed" }
+            val matchFeed = matchFeedById[ch.id]
+            val bindChoice = bindingChoiceById[ch.id]
+            val explicitFeedLabel =
+                matchFeed?.feedLabel?.trim()?.takeIf { it.isNotBlank() }
+                    ?: bindChoice?.feedBadge?.trim()?.takeIf { it.isNotBlank() }
+            val labelMatchesAway =
+                explicitFeedLabel != null && (
+                    explicitFeedLabel.equals("Away Feed", true) ||
+                        (away != null && sideMatchesFeedLabel(away, explicitFeedLabel))
+                    )
+            val labelMatchesHome =
+                explicitFeedLabel != null && (
+                    explicitFeedLabel.equals("Home Feed", true) ||
+                        (home != null && sideMatchesFeedLabel(home, explicitFeedLabel))
+                    )
+            val isAway: Boolean
+            val isHome: Boolean
+            if (labelMatchesAway || labelMatchesHome) {
+                isAway = labelMatchesAway
+                isHome = labelMatchesHome
+            } else {
+                isAway = channelMatchesSide(ch, away)
+                isHome = channelMatchesSide(ch, home)
+            }
+            val shortNet =
+                matchFeed?.networkTag?.takeIf { it.isNotBlank() }
+                    ?: bindChoice?.networkBadge?.takeIf { it.isNotBlank() }
+                    ?: shortenSingleNetwork(cleanedTitle(ch)).ifBlank { "Feed" }
             val baseLabel =
                 when {
+                    explicitFeedLabel != null -> explicitFeedLabel
                     isAway && !isHome -> "Away"
                     isHome && !isAway -> "Home"
                     else -> shortNet
@@ -182,7 +236,7 @@ fun buildGameFeedOptions(
             usedLabels[baseLabel] = count
             val finalLabel =
                 if (count == 1) baseLabel
-                else if ((baseLabel == "Away" || baseLabel == "Home") && shortNet != baseLabel) {
+                else if ((baseLabel == "Away" || baseLabel == "Home" || baseLabel.endsWith("Feed")) && shortNet != baseLabel) {
                     "$baseLabel · $shortNet"
                 } else {
                     "$baseLabel $count"
@@ -264,28 +318,34 @@ private fun FeedToggleRow(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
-        feeds.take(3).forEachIndexed { idx, feed ->
-            val selected = idx == selectedIndex
-            Box(
-                Modifier.cinemaFocusable(
-                    shape = pill,
-                    selected = selected,
-                    showIdleBorder = !selected,
-                    backgroundColor = if (selected) amber.copy(alpha = 0.20f) else glassLight,
-                    onClick = { onSelect(idx) },
-                )
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = feed.label,
-                    color = if (selected) amberHighlight else textSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            feeds.take(3).forEachIndexed { idx, feed ->
+                val selected = idx == selectedIndex
+                Box(
+                    Modifier.cinemaFocusable(
+                        shape = pill,
+                        selected = selected,
+                        showIdleBorder = !selected,
+                        backgroundColor = if (selected) amber.copy(alpha = 0.20f) else glassLight,
+                        onClick = { onSelect(idx) },
+                    )
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = feed.label,
+                        color = if (selected) amberHighlight else textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -352,8 +412,21 @@ fun MyTeamsSpotlightCarousel(
                 key = ::matchStableKey,
                 contentType = { "spotlightMatchCard" },
             ) { m ->
-                val feeds = feedsForMatch(m)
+                val rawFeeds = feedsForMatch(m)
                 val matchKey = matchStableKey(m)
+                val feeds =
+                    remember(matchKey, rawFeeds, m.feeds, prefsSnapshot) {
+                        if (rawFeeds.isNotEmpty()) rawFeeds
+                        else if (m.feeds.isNotEmpty()) {
+                            buildGameFeedOptions(
+                                match = m,
+                                exactAirings = emptyList(),
+                                matchedChannels = emptyList(),
+                                cleanedTitle = { it.title },
+                                prefs = prefsSnapshot,
+                            )
+                        } else emptyList()
+                    }
                 var selectedFeedIdx by remember(matchKey, feeds.size) { mutableIntStateOf(0) }
                 val safeFeedIdx = selectedFeedIdx.coerceIn(0, (feeds.size - 1).coerceAtLeast(0))
                 val scoreKey = "${m.league}|${m.eventId}|${m.name}"
@@ -367,8 +440,8 @@ fun MyTeamsSpotlightCarousel(
                         } ?: m.sides.firstOrNull()
                     }
                 val accentColor =
-                    remember(favSide?.name, favSide?.short) {
-                        if (favSide != null) teamPrimaryAccentColor(favSide.name, favSide.short)
+                    remember(favSide?.name, favSide?.short, m.league) {
+                        if (favSide != null) teamPrimaryAccentColor(favSide.name, favSide.short, m.league)
                         else amber
                     }
                 val reminded = m.state == "pre" && isReminded(m)
@@ -473,7 +546,7 @@ fun MyTeamsSpotlightCarousel(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    TeamBadge(away.logo, away.short, away.name, size = 44.dp)
+                                    TeamBadge(away.logo, away.short, away.name, size = 44.dp, league = m.league)
                                     Text(
                                         text = away.name,
                                         color = cream,
@@ -576,7 +649,7 @@ fun MyTeamsSpotlightCarousel(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    TeamBadge(home.logo, home.short, home.name, size = 44.dp)
+                                    TeamBadge(home.logo, home.short, home.name, size = 44.dp, league = m.league)
                                     Text(
                                         text = home.name,
                                         color = cream,
@@ -687,8 +760,20 @@ fun SportsHubMatchCard(
     onToggleFavorite: () -> Unit,
 ) {
     val matchKey = matchStableKey(match)
-    var selectedFeedIdx by remember(matchKey, feeds.size) { mutableIntStateOf(0) }
-    val safeFeedIdx = selectedFeedIdx.coerceIn(0, (feeds.size - 1).coerceAtLeast(0))
+    val resolvedFeeds =
+        remember(matchKey, feeds, match.feeds) {
+            if (feeds.isNotEmpty()) feeds
+            else if (match.feeds.isNotEmpty()) {
+                buildGameFeedOptions(
+                    match = match,
+                    exactAirings = emptyList(),
+                    matchedChannels = emptyList(),
+                    cleanedTitle = { it.title },
+                )
+            } else emptyList()
+        }
+    var selectedFeedIdx by remember(matchKey, resolvedFeeds.size) { mutableIntStateOf(0) }
+    val safeFeedIdx = selectedFeedIdx.coerceIn(0, (resolvedFeeds.size - 1).coerceAtLeast(0))
     val shortNet = remember(match.networks) { formatShortNetworkBadge(match.networks) }
     val sideScores = match.sides.map { it.points.toIntOrNull() }
     val maxSideScore = sideScores.filterNotNull().maxOrNull()
@@ -712,6 +797,9 @@ fun SportsHubMatchCard(
                 .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
+        if (match.live && match.sides.isNotEmpty()) {
+            TeamAccentStrip(sides = match.sides, league = match.league)
+        }
         // Top bar: LIVE + period/clock + short network pill + favorite star
         Row(
             Modifier.fillMaxWidth(),
@@ -783,7 +871,7 @@ fun SportsHubMatchCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        TeamBadge(s.logo, s.short, s.name, size = 32.dp)
+                        TeamBadge(s.logo, s.short, s.name, size = 32.dp, league = match.league)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             T(
                                 s.name,
@@ -832,9 +920,9 @@ fun SportsHubMatchCard(
         }
 
         // Inline Home/Away feed toggle pills when >1 feed
-        if (match.live && feeds.size > 1) {
+        if (match.live && resolvedFeeds.size > 1) {
             FeedToggleRow(
-                feeds = feeds,
+                feeds = resolvedFeeds,
                 selectedIndex = safeFeedIdx,
                 onSelect = { selectedFeedIdx = it },
             )
@@ -859,7 +947,7 @@ fun SportsHubMatchCard(
                             },
                         onClick = {
                             when {
-                                match.live && feeds.isNotEmpty() -> onWatchFeed(feeds[safeFeedIdx].channel)
+                                match.live && resolvedFeeds.isNotEmpty() -> onWatchFeed(resolvedFeeds[safeFeedIdx].channel)
                                 match.live -> onFindChannel()
                                 match.state == "pre" -> onRemind()
                                 canOpenStats -> onOpenStats()
@@ -872,7 +960,7 @@ fun SportsHubMatchCard(
             ) {
                 T(
                     when {
-                        match.live && feeds.isNotEmpty() -> "▶  Watch Live"
+                        match.live && resolvedFeeds.isNotEmpty() -> "▶  Watch Live"
                         match.live -> "Find Channel"
                         match.state == "pre" -> if (isReminded) "✓ Reminded" else "Remind Me"
                         else -> "Final"
@@ -970,7 +1058,7 @@ fun ScheduleMatchCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        TeamBadge(s.logo, s.short, s.name, size = 30.dp)
+                        TeamBadge(s.logo, s.short, s.name, size = 30.dp, league = match.league)
                         T(s.name, 15, true, cream, Modifier.weight(1f), lines = 1)
                     }
                 }

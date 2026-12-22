@@ -738,7 +738,7 @@ class SportsChannelIndex(
         val sideTerms = game.sides.map { it to sideMatchTerms(it, allowGenericSingle = true) }
 
         for ((_, short) in sideShortNames) {
-            if (short.isNotBlank() && Regex("""(?i)\b${Regex.escape(short)}\s+feed\b""").containsMatchIn(rawCombined)) {
+            if (short.isNotBlank() && Regex("""(?i)\b${Regex.escape(short)}\s+(?:feed|broadcast|stream)\b""").containsMatchIn(rawCombined)) {
                 return "$short Feed"
             }
         }
