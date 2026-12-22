@@ -21,7 +21,10 @@ class Main : ComponentActivity() {
     var scoreNote by mutableStateOf("Checking scores…")
     lateinit var p: Playback
     lateinit var libraryState: LibraryState
+    val sportsHubEngine: SportsHubEngine by lazy { SportsHubEngine(lifecycleScope) }
     val healthSweeper: ChannelHealthSweeper by lazy { ChannelHealthSweeper(applicationContext) }
+    private var cachedSportsPrefsRevision = -1
+    private var cachedSportsPrefsSnapshot: Map<String, Any?> = emptyMap()
     private var lastSweptChannels: List<Item> = emptyList()
     var vodCategories by mutableStateOf<Map<String, List<VodCategory>>>(emptyMap())
     var selectedVodCategories by mutableStateOf<Map<String, VodCategory>>(emptyMap())
@@ -86,6 +89,9 @@ class Main : ComponentActivity() {
     val vodDetailsCache = mutableStateMapOf<String, VodDetails>()
     var liveMatches by mutableStateOf<List<Match>>(emptyList())
     private var scorePollingStarted = false
+    private val scoreRefreshSignal =
+        kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    @Volatile private var forceScoreRefresh = false
     var availableUpdate by mutableStateOf<AppRelease?>(null)
     var updateDismissed by mutableStateOf(false)
     var showUpdateDialog by mutableStateOf(false)
@@ -174,6 +180,39 @@ class Main : ComponentActivity() {
         }
     }
 
+    internal fun syncSportsHubEngine() {
+        if (!::p.isInitialized) return
+        val rev = p.revision
+        if (rev != cachedSportsPrefsRevision) {
+            cachedSportsPrefsSnapshot = HashMap(p.prefs.all)
+            cachedSportsPrefsRevision = rev
+        }
+        sportsHubEngine.update(
+            rawMatches = liveMatches,
+            channels = channels,
+            programs = programs,
+            clockMs = clock,
+            prefsSnapshot = cachedSportsPrefsSnapshot,
+            healthSweeper = healthSweeper,
+            mirrorHealth = p.mirrorHealth,
+            scoreNote = scoreNote,
+        )
+    }
+
+    /**
+     * Triggers an immediate full scoreboard refresh across all leagues for pull-to-refresh
+     * or manual refresh CTAs without disturbing the silent 30-second background polling loop.
+     */
+    fun refreshScoresNow() {
+        forceScoreRefresh = true
+        sportsHubEngine.setRefreshing(true)
+        if (!scorePollingStarted) {
+            ensureScorePolling()
+        } else {
+            scoreRefreshSignal.trySend(Unit)
+        }
+    }
+
     fun ensureScorePolling() {
         if (scorePollingStarted) return
         scorePollingStarted = true
@@ -181,60 +220,79 @@ class Main : ComponentActivity() {
             val paths = leagues.keys.toList()
             val limit = kotlinx.coroutines.sync.Semaphore(3)
             scoreNote = "Checking scores…"
+            syncSportsHubEngine()
             val cache = mutableMapOf<String, List<Match>>()
             var cycle = 0
             val unavailable = mutableSetOf<String>()
             while (isActive) {
                 if (!p.foreground) {
+                    if (forceScoreRefresh) {
+                        forceScoreRefresh = false
+                        sportsHubEngine.setRefreshing(false)
+                    }
                     delay(1000)
                     continue
                 }
+                val manualRefresh = forceScoreRefresh
+                forceScoreRefresh = false
+                scoreRefreshSignal.tryReceive()
                 val cycleStart = System.currentTimeMillis()
-                coroutineScope {
-                    paths
-                        .filter {
-                            cycle % 6 == 0 ||
-                                it in unavailable ||
-                                cache[it]?.any { m ->
-                                    m.live || m.state == "pre" && m.start <= cycleStart + 60000
-                                } == true
-                        }
-                        .map { l ->
-                            launch {
-                                limit.acquire()
-                                try {
-                                    val results =
-                                        withContext(Dispatchers.IO) {
-                                            parseBoard(
-                                                sportsReader(l, null),
-                                                l,
-                                                System.currentTimeMillis(),
-                                            )
-                                        }
-                                    unavailable.remove(l)
-                                    cache[l] = results
-                                    liveMatches = cache.values.flatten()
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    unavailable.add(l)
-                                    cache.remove(l)
-                                    liveMatches = cache.values.flatten()
-                                } finally {
-                                    limit.release()
+                try {
+                    val fetchAll = manualRefresh || cycle % 6 == 0
+                    coroutineScope {
+                        paths
+                            .filter {
+                                fetchAll ||
+                                    it in unavailable ||
+                                    cache[it]?.any { m ->
+                                        m.live || m.state == "pre" && m.start <= cycleStart + 60000
+                                    } == true
+                            }
+                            .map { l ->
+                                launch {
+                                    limit.acquire()
+                                    try {
+                                        val results =
+                                            withContext(Dispatchers.IO) {
+                                                parseBoard(
+                                                    sportsReader(l, null),
+                                                    l,
+                                                    System.currentTimeMillis(),
+                                                )
+                                            }
+                                        unavailable.remove(l)
+                                        cache[l] = results
+                                        liveMatches = cache.values.flatten()
+                                        syncSportsHubEngine()
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        unavailable.add(l)
+                                        cache.remove(l)
+                                        liveMatches = cache.values.flatten()
+                                        syncSportsHubEngine()
+                                    } finally {
+                                        limit.release()
+                                    }
                                 }
                             }
-                        }
-                        .joinAll()
+                            .joinAll()
+                    }
+                    scoreNote =
+                        if (cache.isEmpty()) "Scores unavailable"
+                        else
+                            "ESPN · " +
+                                localTime(System.currentTimeMillis()) +
+                                if (unavailable.isNotEmpty()) " · Partial results" else ""
+                } finally {
+                    sportsHubEngine.setRefreshing(false)
+                    syncSportsHubEngine()
                 }
-                scoreNote =
-                    if (cache.isEmpty()) "Scores unavailable"
-                    else
-                        "ESPN · " +
-                            localTime(System.currentTimeMillis()) +
-                            if (unavailable.isNotEmpty()) " · Partial results" else ""
                 cycle++
-                delay((30000 - (System.currentTimeMillis() - cycleStart)).coerceAtLeast(5000))
+                val waitMs = (30000 - (System.currentTimeMillis() - cycleStart)).coerceAtLeast(5000)
+                if (!forceScoreRefresh) {
+                    withTimeoutOrNull(waitMs) { scoreRefreshSignal.receive() }
+                }
             }
         }
     }
@@ -688,10 +746,17 @@ class Main : ComponentActivity() {
         p.healthSweeper = healthSweeper
         libraryState = LibraryState(p)
         p.onStarted = { m -> libraryState.started(m, provider?.account) }
+        // Instantiate engine early; LaunchedEffect and ensureScorePolling feed snapshots once initialized.
+        sportsHubEngine
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
         setContent {
             val snapshotChannels = channels
             val snapshotCatalog = p.catalog
+            val snapshotLiveMatches = liveMatches
+            val snapshotPrograms = programs
+            val snapshotClockMinute = clock / 60_000L
+            val snapshotRevision = p.revision
+            val snapshotScoreNote = scoreNote
             LaunchedEffect(snapshotChannels, snapshotCatalog) {
                 val built = CatalogIndex.buildAsync(snapshotChannels, snapshotCatalog)
                 indexedChannels = snapshotChannels
@@ -701,6 +766,16 @@ class Main : ComponentActivity() {
                     lastSweptChannels = snapshotChannels
                     triggerBackgroundHealthSweep(snapshotChannels)
                 }
+            }
+            LaunchedEffect(
+                snapshotLiveMatches,
+                snapshotChannels,
+                snapshotPrograms,
+                snapshotClockMinute,
+                snapshotRevision,
+                snapshotScoreNote,
+            ) {
+                syncSportsHubEngine()
             }
             Lantern()
         }

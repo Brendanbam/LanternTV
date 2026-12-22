@@ -107,6 +107,13 @@ internal object ArtworkCache {
         return bmp
     }
 
+    /**
+     * Exact-bounds team logo lookup backed by RAM cache, capped strictly to 48..128 px
+     * (targeting 40.dp logo slots across MDPI–XXXHDPI without oversized decodes).
+     */
+    fun peekTeamLogo(url: String?, sizePx: Int = 120): Bitmap? =
+        peek(url, sizePx.coerceIn(48, 128))
+
     fun peekMatch(query: ArtworkQuery?): ArtworkMatch? = query?.let { matches.get(it) }
 
     suspend fun find(query: ArtworkQuery): ArtworkMatch? =
@@ -147,6 +154,11 @@ internal object ArtworkCache {
         for (url in urls) {
             scope.launch(dispatcher) { load(url, maxDim) }
         }
+    }
+
+    suspend fun loadTeamLogo(url: String?, sizePx: Int = 120): Bitmap? {
+        if (url.isNullOrBlank()) return null
+        return load(url, sizePx.coerceIn(48, 128))
     }
 
     suspend fun load(url: String, maxDim: Int = 360): Bitmap? {
@@ -402,6 +414,19 @@ fun isPortraitBitmap(bitmap: Bitmap?): Boolean =
 
 @Composable
 fun artworkBitmap(m: Item, maxDim: Int = 960): Bitmap? = artworkFrame(m, maxDim).bitmap
+
+/**
+ * Synchronous exact-bounds team logo cache peek, strictly capped at [48, 128] px.
+ */
+fun peekTeamLogo(url: String?, sizePx: Int = 120): Bitmap? =
+    ArtworkCache.peekTeamLogo(url, sizePx)
+
+/**
+ * Suspending exact-bounds team logo loader backed by memory + disk [ArtworkCache],
+ * strictly capped at [48, 128] px (targeting 40.dp badge bounds).
+ */
+suspend fun loadTeamLogo(url: String?, sizePx: Int = 120): Bitmap? =
+    ArtworkCache.loadTeamLogo(url, sizePx)
 
 @Composable
 fun Art(
