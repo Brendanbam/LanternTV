@@ -5,6 +5,7 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -85,6 +86,11 @@ class ChannelHealthSweeper @JvmOverloads constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val probeDispatcher = Dispatchers.IO.limitedParallelism(MAX_CONCURRENT_PROBES)
     private val probeSemaphore = Semaphore(MAX_CONCURRENT_PROBES)
+    private val sweepExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            runCatching { android.util.Log.w("ChannelHealthSweeper", "Background sweep failed", throwable) }
+        }
+    }
 
     internal val probeClient: OkHttpClient =
         LanternHttp.client
@@ -241,7 +247,7 @@ class ChannelHealthSweeper @JvmOverloads constructor(
     ): Job {
         val limit = maxProbes.coerceAtLeast(0)
         val snapshot = if (limit == 0 || channels.isEmpty()) emptyList() else channels.toList()
-        return scope.launch(probeDispatcher) {
+        return scope.launch(probeDispatcher + sweepExceptionHandler) {
             if (limit == 0 || snapshot.isEmpty()) return@launch
             val targets =
                 snapshot
@@ -252,12 +258,24 @@ class ChannelHealthSweeper @JvmOverloads constructor(
                     .take(limit)
                     .toList()
             if (targets.isEmpty()) return@launch
-            supervisorScope {
-                targets.map { channel ->
-                    async(probeDispatcher) {
-                        probeStream(channel.url)
-                    }
-                }.awaitAll()
+            try {
+                supervisorScope {
+                    targets.map { channel ->
+                        async(probeDispatcher) {
+                            try {
+                                probeStream(channel.url)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                false
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep background sweeper non-fatal if a child or scope fails unexpectedly.
             }
         }
     }
@@ -338,7 +356,7 @@ class ChannelHealthSweeper @JvmOverloads constructor(
             val familyCursors = HashMap<String, Int>(familyBuckets.size)
             for (i in working.indices) {
                 val fam = working[i].family
-                val bucket = familyBuckets[fam]!!
+                val bucket = familyBuckets[fam] ?: continue
                 if (bucket.size > 1) {
                     val cursor = familyCursors[fam] ?: 0
                     working[i] = bucket[cursor]
@@ -378,14 +396,14 @@ class ChannelHealthSweeper @JvmOverloads constructor(
     }
 
     private fun executeHttpProbe(url: String): Boolean {
-        val headRequest =
-            Request.Builder()
-                .url(url)
-                .head()
-                .header("User-Agent", DEFAULT_USER_AGENT)
-                .build()
         val headCode =
             try {
+                val headRequest =
+                    Request.Builder()
+                        .url(url)
+                        .head()
+                        .header("User-Agent", DEFAULT_USER_AGENT)
+                        .build()
                 probeClient.newCall(headRequest).execute().use { it.code }
             } catch (_: IOException) {
                 return false
@@ -396,14 +414,14 @@ class ChannelHealthSweeper @JvmOverloads constructor(
         if (headCode in 200..299) return true
         if (headCode != 405 && headCode != 501) return false
 
-        val rangeGetRequest =
-            Request.Builder()
-                .url(url)
-                .get()
-                .header("Range", "bytes=0-0")
-                .header("User-Agent", DEFAULT_USER_AGENT)
-                .build()
         return try {
+            val rangeGetRequest =
+                Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("Range", "bytes=0-0")
+                    .header("User-Agent", DEFAULT_USER_AGENT)
+                    .build()
             probeClient.newCall(rangeGetRequest).execute().use { response ->
                 response.code in 200..299
             }

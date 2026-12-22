@@ -45,14 +45,14 @@ class Account(val base: String, val user: String, val password: String) {
         fun parse(server: String, port: String, user: String, pass: String): Account {
             val host = server.trim().trimEnd('/')
             val uri = URI(if ("://" in host) host else "https://$host")
-            val scheme = uri.scheme.lowercase()
+            val scheme = uri.scheme?.lowercase()
             require(
                 scheme in setOf("http", "https") &&
                     uri.host != null &&
                     uri.userInfo == null &&
                     uri.query == null &&
                     uri.fragment == null &&
-                    uri.path.isEmpty() &&
+                    uri.path.orEmpty().isEmpty() &&
                     !host.endsWith(':')
             )
             val n =
@@ -113,6 +113,7 @@ object Vault {
     fun read(c: Context): Account {
         val bytes =
             Base64.decode(requireNotNull(prefs(c).getString("account", null)), Base64.NO_WRAP)
+        if (bytes.size <= 12) throw java.security.GeneralSecurityException("Corrupted vault data")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
         val a = JSONArray(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
@@ -403,7 +404,7 @@ class Xtream(
                             }
                         }
                         objReader.endObject()
-                        out[catId] = catName
+                        if (catId.isNotBlank()) out[catId] = catName
                     }
                 }
                 out
@@ -567,6 +568,8 @@ class Xtream(
                             containerExtension.takeIf { extRegex.matches(it) } ?: "mp4"
                         }
                     val type = if (live) "live" else "movie"
+                    val streamUrl = if (series) "" else account.media(type, id, ext)
+                    if (!series && !isWebAddress(streamUrl)) return@streamCatalogObjects
                     val artworkUrl =
                         if (series) {
                             cover.trim().takeIf(::isWebAddress)
@@ -581,7 +584,7 @@ class Xtream(
                     onItem(
                         Item(
                             title,
-                            if (series) "" else account.media(type, id, ext),
+                            streamUrl,
                             if (live) R.drawable.field
                             else if (series) R.drawable.harbor else R.drawable.ridge,
                             live,
@@ -810,9 +813,11 @@ class Xtream(
                     )
                         return@mapNotNull null
                     val ext = e.extension()
+                    val episodeUrl = account.media("series", id, ext)
+                    if (!isWebAddress(episodeUrl)) return@mapNotNull null
                     m.copy(
                         title = e.field("title").ifBlank { "Episode $ep" },
-                        url = account.media("series", id, ext),
+                        url = episodeUrl,
                         season = season,
                         episode = ep,
                         seriesId = "",
@@ -836,14 +841,18 @@ class Xtream(
             m.version.split(":").getOrNull(2)?.takeIf { it.numeric() }
                 ?: m.url.substringAfterLast('/').substringBefore('.').takeIf { it.numeric() }
                 ?: return null
-        val data = JSONObject(fetch(account.api("get_vod_info&vod_id=$streamId")))
+        val raw = fetch(account.api("get_vod_info&vod_id=$streamId")).trim()
+        if (!raw.startsWith("{")) return null
+        val data = JSONObject(raw)
         return parseVodDetails(data.optJSONObject("info") ?: data.optJSONObject("movie_data") ?: data)
     }
 
     fun seriesDetails(m: Item): VodDetails? {
         val sid = m.parentSeriesId.ifBlank { m.seriesId }.takeIf { it.numeric() } ?: return null
         showInfo[sid]?.let { return it.orElse(null) }
-        val data = JSONObject(fetch(account.api("get_series_info&series_id=$sid")))
+        val raw = fetch(account.api("get_series_info&series_id=$sid")).trim()
+        if (!raw.startsWith("{")) return null
+        val data = JSONObject(raw)
         return parseVodDetails(data.optJSONObject("info") ?: data)
     }
 }
@@ -864,31 +873,33 @@ data class VodDetails(
 fun parseVodDetails(info: JSONObject?): VodDetails? {
     if (info == null) return null
     val plot =
-        info.optString("plot")
-            .ifBlank { info.optString("description") }
-            .ifBlank { info.optString("overview") }
+        info.field("plot")
+            .ifBlank { info.field("description") }
+            .ifBlank { info.field("overview") }
             .trim()
     val cast = catalogCast(info)
     val trailer = listOf("youtube_trailer", "trailer_url", "trailer", "trailerUrl")
         .asSequence().map { info.field(it).trim() }
         .firstOrNull { trailerSource(it) != null }
-    val director = info.optString("director").trim()
-    val genre = info.optString("genre").trim()
-    val duration = info.optString("duration").trim()
+    val director = info.field("director").trim()
+    val genre = info.field("genre").trim()
+    val duration = info.field("duration").trim()
     val releaseDate =
-        info.optString("releasedate")
-            .ifBlank { info.optString("releaseDate") }
-            .ifBlank { info.optString("year") }
+        info.field("releasedate")
+            .ifBlank { info.field("releaseDate") }
+            .ifBlank { info.field("year") }
             .trim()
-    val rating = info.optString("rating").trim()
+    val rating = info.field("rating").trim()
     val backdropArray = info.optJSONArray("backdrop_path")
     val backdropUrl =
         (0 until (backdropArray?.length() ?: 0))
             .asSequence()
-            .mapNotNull { i -> backdropArray?.optString(i)?.trim() }
+            .mapNotNull { i ->
+                backdropArray?.optString(i)?.trim()?.takeUnless { it.equals("null", true) }
+            }
             .firstOrNull { isWebAddress(it) }
-            ?: info.optString("backdrop_path").trim().takeIf { isWebAddress(it) }
-            ?: info.optString("backdrop").trim().takeIf { isWebAddress(it) }
+            ?: info.field("backdrop_path").trim().takeIf { isWebAddress(it) }
+            ?: info.field("backdrop").trim().takeIf { isWebAddress(it) }
 
     if (plot.isEmpty() && cast.isEmpty() && director.isEmpty() && backdropUrl == null && trailer == null) return null
     return VodDetails(

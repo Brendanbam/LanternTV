@@ -171,7 +171,18 @@ fun parseEpgTimestamp(
         return null
     }
 
-    val suffix = s.substring(digitCount).trim()
+    var suffixIndex = digitCount
+    if (digitCount == 14 && suffixIndex < s.length && s[suffixIndex] == '.') {
+        suffixIndex++
+        var fracDigits = 0
+        while (suffixIndex < s.length && s[suffixIndex] in '0'..'9') {
+            fracDigits++
+            suffixIndex++
+        }
+        if (fracDigits !in 1..9) return null
+    }
+
+    val suffix = s.substring(suffixIndex).trim()
     val explicitOffset: ZoneOffset? =
         if (suffix.isEmpty()) {
             null
@@ -179,15 +190,19 @@ fun parseEpgTimestamp(
             parseNumericOffset(suffix) ?: parseUsOrUtcZone(suffix) ?: return null
         }
 
-    val local = LocalDateTime.of(year, month, day, hour, minute, second)
-    val instant: Instant =
-        when {
-            explicitOffset != null -> local.toInstant(explicitOffset)
-            defaultZone is ZoneOffset -> local.toInstant(defaultZone)
-            else -> ZonedDateTime.of(local, defaultZone).toInstant()
-        }
-
-    return instant.toEpochMilli() + offsetMinutes * 60_000L
+    val epochMs =
+        runCatching {
+                val local = LocalDateTime.of(year, month, day, hour, minute, second)
+                val instant: Instant =
+                    when {
+                        explicitOffset != null -> local.toInstant(explicitOffset)
+                        defaultZone is ZoneOffset -> local.toInstant(defaultZone)
+                        else -> ZonedDateTime.of(local, defaultZone).toInstant()
+                    }
+                instant.toEpochMilli() + offsetMinutes * 60_000L
+            }
+            .getOrNull()
+    return epochMs
 }
 
 /**
@@ -200,6 +215,7 @@ fun buildGuideTimelineSlots(
     windowStartMs: Long,
     windowEndMs: Long,
 ): List<GuideTimelineSlot> {
+    if (windowEndMs <= windowStartMs) return emptyList()
     val windowMs = windowEndMs - windowStartMs
     if (windowMs <= 0L) return emptyList()
 

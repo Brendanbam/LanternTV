@@ -2,6 +2,7 @@ package tv.lantern
 
 import java.time.*
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 import org.json.JSONObject
 
@@ -65,14 +66,14 @@ fun events(channels: List<Item>, guide: Map<String, List<Program>>, now: Long): 
         .flatMap { c ->
             val shows =
                 if (c.local)
-                    listOf(
-                        Program(now - 600000, now + 3000000, c.now),
-                        Program(now + 3000000, now + 6600000, c.next),
+                    listOfNotNull(
+                        c.now.takeIf { it.isNotBlank() }?.let { Program(now - 600000, now + 3000000, it) },
+                        c.next.takeIf { it.isNotBlank() }?.let { Program(now + 3000000, now + 6600000, it) },
                     )
                 else guide[c.channel].orEmpty()
             shows
                 .asSequence()
-                .filter { it.stop > now && it.start < end }
+                .filter { it.stop > it.start && it.stop > now && it.start < end && it.name.isNotBlank() }
                 .map { Airing(c, it, sportsPattern.containsMatchIn(it.label + " " + it.category)) }
                 .filter { it.program.start <= now || it.sport || it.program.special }
                 .toList()
@@ -85,45 +86,68 @@ fun localTime(ms: Long) =
         .atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("h:mm a"))
 
+private fun JSONObject.cleanField(key: String): String =
+    optString(key, "").trim().let { if (it.equals("null", true)) "" else it }
+
+private fun parseEspnTimestamp(raw: String): Long? {
+    if (raw.isBlank()) return null
+    return runCatching { OffsetDateTime.parse(raw).toInstant().toEpochMilli() }.getOrNull()
+        ?: runCatching { LocalDateTime.parse(raw).toInstant(ZoneOffset.UTC).toEpochMilli() }.getOrNull()
+}
+
+private fun parseCompetitorSide(row: JSONObject, includeScore: Boolean): Side? {
+    val team = row.optJSONObject("team") ?: return null
+    val displayName =
+        team.cleanField("displayName")
+            .ifBlank { team.cleanField("shortDisplayName") }
+            .ifBlank { team.cleanField("name") }
+            .ifBlank { team.cleanField("location") }
+            .ifBlank { team.cleanField("abbreviation") }
+    if (displayName.isBlank()) return null
+    val abbr = team.cleanField("abbreviation")
+    val logo = team.cleanField("logo").takeIf(::isWebAddress).orEmpty()
+    val score = if (includeScore) row.cleanField("score") else ""
+    return Side(displayName, abbr, logo, score)
+}
+
+private fun parseBroadcastNetworks(c: JSONObject): List<String> {
+    val primary =
+        c.rows("broadcasts").flatMap { b ->
+            val names = b.optJSONArray("names") ?: return@flatMap emptyList()
+            List(names.length()) { idx ->
+                names.optString(idx, "").trim().let { if (it.equals("null", true)) "" else it }
+            }
+        }
+    val geo =
+        c.rows("geoBroadcasts").mapNotNull {
+            it.optJSONObject("media")?.cleanField("shortName")
+        }
+    return (primary + geo).filter { it.isNotBlank() }.distinct()
+}
+
 fun parseBoard(root: JSONObject, league: String, now: Long): List<Match> =
     root.rows("events").mapNotNull { e ->
         val c = e.rows("competitions").firstOrNull() ?: return@mapNotNull null
         val st =
             (e.optJSONObject("status") ?: c.optJSONObject("status"))?.optJSONObject("type")
                 ?: return@mapNotNull null
-        val start =
-            runCatching { OffsetDateTime.parse(e.getString("date")).toInstant().toEpochMilli() }
-                .getOrNull() ?: return@mapNotNull null
-        val state = st.optString("state")
+        val start = parseEspnTimestamp(e.cleanField("date")) ?: return@mapNotNull null
+        val state = st.cleanField("state")
         fun day(t: Long) = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate()
         if (state != "in" && day(start) != day(now)) return@mapNotNull null
-        val sides =
-            c.rows("competitors").mapNotNull side@{ row ->
-                val team = row.optJSONObject("team") ?: return@side null
-                Side(
-                    team.optString("displayName"),
-                    team.optString("abbreviation"),
-                    team.optString("logo"),
-                    if (state == "pre") "" else row.optString("score"),
-                )
-            }
-        val tv =
-            c.rows("broadcasts").flatMap { b ->
-                val names = b.optJSONArray("names")
-                List(names?.length() ?: 0) { names!!.optString(it) }
-            } +
-                c.rows("geoBroadcasts").mapNotNull {
-                    it.optJSONObject("media")?.optString("shortName")
-                }
+        val sides = c.rows("competitors").mapNotNull { row -> parseCompetitorSide(row, state != "pre") }
+        val eventName = e.cleanField("name").ifBlank { sides.joinToString(" vs ") { it.name } }
+        if (eventName.isBlank() && sides.isEmpty()) return@mapNotNull null
+        val tv = parseBroadcastNetworks(c)
         Match(
             league,
-            e.optString("name"),
+            eventName,
             sides,
             state,
-            if (state == "pre") localTime(start) else st.optString("shortDetail"),
+            if (state == "pre") localTime(start) else st.cleanField("shortDetail"),
             start,
-            tv.filter { it.isNotBlank() }.distinct(),
-            e.optString("id").takeIf { it.toLongOrNull() != null }.orEmpty(),
+            tv,
+            e.cleanField("id").takeIf { it.toLongOrNull() != null }.orEmpty(),
         )
     }
 
@@ -139,63 +163,49 @@ fun parseSchedule(
             val c = e.rows("competitions").firstOrNull() ?: return@mapNotNull null
             val st =
                 (e.optJSONObject("status") ?: c.optJSONObject("status"))?.optJSONObject("type")
-            val start =
-                runCatching { OffsetDateTime.parse(e.getString("date")).toInstant().toEpochMilli() }
-                    .getOrNull() ?: return@mapNotNull null
+            val start = parseEspnTimestamp(e.cleanField("date")) ?: return@mapNotNull null
             if (fromDay != null && toDay != null) {
                 val eventDay = Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault()).toLocalDate()
                 if (eventDay < fromDay || eventDay > toDay) return@mapNotNull null
             }
-            val state = st?.optString("state")?.ifBlank { "pre" } ?: "pre"
-            val sides =
-                c.rows("competitors").mapNotNull side@{ row ->
-                    val team = row.optJSONObject("team") ?: return@side null
-                    Side(
-                        team.optString("displayName"),
-                        team.optString("abbreviation"),
-                        team.optString("logo"),
-                        "",
-                    )
-                }
-            val tv =
-                c.rows("broadcasts").flatMap { b ->
-                    val names = b.optJSONArray("names")
-                    List(names?.length() ?: 0) { names!!.optString(it) }
-                } +
-                    c.rows("geoBroadcasts").mapNotNull {
-                        it.optJSONObject("media")?.optString("shortName")
-                    }
+            val state = st?.cleanField("state")?.ifBlank { "pre" } ?: "pre"
+            val sides = c.rows("competitors").mapNotNull { row -> parseCompetitorSide(row, includeScore = false) }
+            val eventName = e.cleanField("name").ifBlank { sides.joinToString(" vs ") { it.name } }
+            if (eventName.isBlank() && sides.isEmpty()) return@mapNotNull null
+            val tv = parseBroadcastNetworks(c)
             Match(
                 league = league,
-                name = e.optString("name"),
+                name = eventName,
                 sides = sides,
                 state = state,
                 detail = localTime(start),
                 start = start,
-                networks = tv.filter { it.isNotBlank() }.distinct(),
-                eventId = e.optString("id").takeIf { it.toLongOrNull() != null }.orEmpty(),
+                networks = tv,
+                eventId = e.cleanField("id").takeIf { it.toLongOrNull() != null }.orEmpty(),
             )
         }
         .sortedBy { it.start }
 
 private val punctuation = Regex("[^a-z0-9]+")
 
-private fun words(s: String) = " " + s.lowercase().replace(punctuation, " ").trim() + " "
+private fun words(s: String) = " " + s.lowercase(Locale.ROOT).replace(punctuation, " ").trim() + " "
 
 fun verified(game: Match, air: Airing): Boolean {
     if (!game.live || game.sides.size != 2) return false
+    if (game.sides.any { it.name.isBlank() || it.name.equals("null", true) }) return false
     val title = words(air.program.label)
     return !Regex(" replay | classic | highlights | preview | postgame | pregame ")
         .containsMatchIn(title) &&
         game.sides.all { side ->
             val team = words(side.name).trim()
             team.length > 3 &&
+                team != "null" &&
                 (" $team " in title ||
                     team.substringAfterLast(' ').let { it.length >= 4 && " $it " in title })
         } &&
-        (game.league.lowercase() !in listOf("nfl", "nba", "mlb", "nhl") ||
+        (game.league.lowercase(Locale.ROOT) !in listOf("nfl", "nba", "mlb", "nhl") ||
             listOf("nfl", "nba", "mlb", "nhl").none {
-                it != game.league.lowercase() && " $it " in title
+                it != game.league.lowercase(Locale.ROOT) && " $it " in title
             })
 }
 
@@ -250,8 +260,9 @@ private val genericNicknames =
 
 private fun teamTerms(game: Match, allowGenericSingle: Boolean = true): List<List<String>> =
     game.sides.mapNotNull { side ->
+        if (side.name.isBlank() || side.name.equals("null", true)) return@mapNotNull null
         val full = words(side.name).trim()
-        if (full.length <= 3) return@mapNotNull null
+        if (full.length <= 3 || full == "null") return@mapNotNull null
         val nick =
             full.substringAfterLast(' ').takeIf {
                 it.length >= 4 && (allowGenericSingle || it !in genericNicknames)

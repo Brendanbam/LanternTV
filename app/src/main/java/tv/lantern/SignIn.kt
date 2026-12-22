@@ -46,7 +46,7 @@ fun Main.refreshCatalog(kind: String, category: VodCategory? = selectedVodCatego
     if (kind in sectionsLoading) return
     if (connecting || refreshingCatalog != null) return
     refreshingCatalog = kind
-    lifecycleScope.launch {
+    lifecycleScope.launch(bgExceptionHandler) {
         try {
             val load =
                 boundedRead(120000) {
@@ -141,7 +141,7 @@ fun Main.connect(
     loginStatus = if (onlyTest) "Testing connection…" else "Checking account…"
     if (restoreLogin && !onlyTest) {
         val job =
-            lifecycleScope.launch {
+            lifecycleScope.launch(bgExceptionHandler) {
                 var activeApi: Xtream? = null
                 var hasCache = false
                 try {
@@ -274,7 +274,7 @@ fun Main.connect(
                     if (selectedVodCategories["series"] == null && refreshingCatalog != "series") {
                         loadSection(api, "series", lastId, prior, reopen, prioritizeLive = true)
                     }
-                    lifecycleScope.launch {
+                    lifecycleScope.launch(bgExceptionHandler) {
                         awaitLiveHeadStart(api)
                         if (provider === api) sync()
                     }
@@ -298,7 +298,7 @@ fun Main.connect(
         restoreAuthJob = job
         return
     }
-    lifecycleScope.launch {
+    lifecycleScope.launch(bgExceptionHandler) {
         try {
             val api =
                 boundedRead(18000) {
@@ -373,7 +373,7 @@ fun Main.connect(
                 lastGuide = 0
                 programs = emptyMap()
             }
-            lifecycleScope.launch {
+            lifecycleScope.launch(bgExceptionHandler) {
                 awaitLiveHeadStart(api)
                 if (provider === api) sync()
             }
@@ -393,7 +393,7 @@ fun Main.disconnect() {
     restoreAuthJob?.cancel()
     restoreAuthJob = null
     connecting = true
-    lifecycleScope.launch {
+    lifecycleScope.launch(bgExceptionHandler) {
         try {
             val activeAccount = provider?.account
             withContext(Dispatchers.IO) {
@@ -434,6 +434,8 @@ fun Main.disconnect() {
             p.save("demoLive", true)
             p.save("demoVod", true)
             restore(true)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             loginStatus = "Couldn’t remove the saved account."
         } finally {
@@ -457,13 +459,15 @@ fun Main.openSeries(m: Item) {
     if (loadingEpisodes) return
     val request = ++episodeRequest
     pendingSeries = m
-    lifecycleScope.launch {
+    lifecycleScope.launch(bgExceptionHandler) {
         try {
             val items = boundedRead(30000) { api.episodes(m) }
             if (request == episodeRequest && provider === api) {
                 p.catalog = p.catalog.filterNot { it.seriesKey == m.seriesKey } + items
                 if (page == 2 && !full) display()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (request == episodeRequest && provider === api) p.notice = problem(e)
         } finally {

@@ -2,7 +2,6 @@ package tv.lantern
 
 import androidx.compose.ui.graphics.Color
 import java.util.Locale
-import kotlin.math.abs
 
 /**
  * Display-only normalized VOD title result. Never mutates underlying [Item.url],
@@ -207,7 +206,7 @@ private fun addQualityBadge(badges: MutableList<String>, token: String) {
 fun cleanVodTitle(raw: String, fallbackYear: Int = 0): CleanedVodTitle {
     val trimmed = raw.trim()
     val validFallback = fallbackYear.takeIf { it in 1888..2099 }
-    if (trimmed.isEmpty()) {
+    if (trimmed.isEmpty() || trimmed.equals("null", true)) {
         return CleanedVodTitle(title = "", year = validFallback, qualityBadges = emptyList())
     }
 
@@ -439,7 +438,7 @@ fun cleanSynopsis(raw: String): String {
             when {
                 entity.startsWith("#x", ignoreCase = true) -> {
                     val cp = entity.substring(2).toIntOrNull(16)
-                    if (cp != null && cp in 32..0x10FFFF) {
+                    if (cp != null && cp in 32..0x10FFFF && cp !in 0xD800..0xDFFF) {
                         if (cp == 160) " " else String(Character.toChars(cp))
                     } else {
                         match.value
@@ -447,7 +446,7 @@ fun cleanSynopsis(raw: String): String {
                 }
                 entity.startsWith("#") -> {
                     val cp = entity.substring(1).toIntOrNull()
-                    if (cp != null && cp in 32..0x10FFFF) {
+                    if (cp != null && cp in 32..0x10FFFF && cp !in 0xD800..0xDFFF) {
                         if (cp == 160) " " else String(Character.toChars(cp))
                     } else {
                         match.value
@@ -550,7 +549,7 @@ fun buildFallbackVodVisual(item: Item, cleanTitle: String): VodFallbackVisual {
     val resolvedYear = argCleaned?.year ?: itemCleaned.year
 
     val seedSource = item.id.ifBlank { resolvedTitle }
-    val palette = cinemaPalettes[abs(seedSource.hashCode()) % cinemaPalettes.size]
+    val palette = cinemaPalettes[(seedSource.hashCode() and 0x7fffffff) % cinemaPalettes.size]
 
     val monogram = buildMonogram(resolvedTitle, isSeries)
     val badge =
@@ -567,10 +566,13 @@ fun buildFallbackVodVisual(item: Item, cleanTitle: String): VodFallbackVisual {
         item.genre
             .split(',', '/', '|', '·')
             .map { it.trim() }
-            .firstOrNull { it.isNotEmpty() }
+            .firstOrNull { it.isNotEmpty() && !it.equals("null", true) && !it.equals("n/a", true) }
             ?: if (isSeries) "Series" else "Cinema"
 
-    val cleanedDesc = cleanSynopsis(item.description)
+    val cleanedDesc =
+        cleanSynopsis(item.description)
+            .takeUnless { it.equals("null", true) || it.equals("n/a", true) }
+            .orEmpty()
     val fallbackSynopsis =
         if (cleanedDesc.isNotBlank()) {
             cleanedDesc
