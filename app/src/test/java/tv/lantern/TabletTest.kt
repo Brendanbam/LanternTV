@@ -60,6 +60,15 @@ abstract class Capture {
             )
             .forEach { (page, name) ->
                 if (page == 2) a.show = ""
+                if (page == SPORTS_PAGE) {
+                    val day = java.time.LocalDate.now().plusDays(1)
+                    a.scheduleCache[day] = listOf(
+                        Match("NHL", "Detroit Red Wings at Toronto Maple Leafs",
+                            listOf(Side("Detroit Red Wings", "DET"), Side("Toronto Maple Leafs", "TOR")),
+                            "pre", "5:00 PM", day.atTime(17, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                            listOf("ESPN+", "DSN"), "example-hockey"))
+                    p.save("team:Detroit Red Wings", true)
+                }
                 a.go(page)
                 idle(if (page == SPORTS_PAGE) 450 else 250)
                 assertEquals(page, a.page)

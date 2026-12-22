@@ -6,7 +6,7 @@ plugins {
 android {
  namespace 'tv.lantern'
  compileSdk 35
- defaultConfig { applicationId 'tv.lantern.us'; minSdk 26; targetSdk 35; versionCode 60; versionName "2.49" }
+ defaultConfig { applicationId 'tv.lantern.us'; minSdk 26; targetSdk 35; versionCode 61; versionName "2.50" }
  buildFeatures { compose true }
  buildTypes {
   release {

@@ -12,6 +12,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -439,6 +446,8 @@ class SportsHubOverhaulTest {
                     eventId = "401672002",
                 )
             )
+        // Keep the empty polling stub from replacing the populated board during taps.
+        main.p.foreground = false
         main.scoreNote = "Updated just now"
 
         composeRule.setContent {
@@ -455,25 +464,33 @@ class SportsHubOverhaulTest {
         // Verify live games, default favorites, action pills, feed toggles, and weekly schedule render cleanly
         composeRule.onNodeWithText("All").assertIsDisplayed()
         composeRule.onNodeWithText("My Teams").assertIsDisplayed()
-        composeRule.onNodeWithText("Manage Teams").assertIsDisplayed()
+        composeRule.onNodeWithText("Options").assertIsDisplayed()
         composeRule.onNodeWithText("Standings").assertIsDisplayed()
-        composeRule.onNodeWithText("Refresh").assertIsDisplayed()
+        composeRule.onNodeWithText("Scoreboard").assertIsDisplayed()
         assertTrue(
             composeRule.onAllNodesWithText("Detroit Lions", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
         assertTrue(
             composeRule.onAllNodesWithText("Detroit Red Wings", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
+        composeRule.onNodeWithTag("scoreboard-list").performScrollToNode(hasText("Canadiens", substring = true))
+        composeRule.onNode(hasAnyAncestor(hasTestTag("scoreboard-list")) and hasText("Canadiens", substring = true)).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasAnyAncestor(hasTestTag("featured-match")) and hasText("Canadiens", substring = true)).assertIsDisplayed()
+        composeRule.onNodeWithText("Feeds").performClick()
         assertTrue(
             composeRule.onAllNodesWithText("Canadiens Feed").fetchSemanticsNodes().isNotEmpty()
         )
         assertTrue(
             composeRule.onAllNodesWithText("Blue Jackets Feed").fetchSemanticsNodes().isNotEmpty()
         )
+        composeRule.onNodeWithText("Close").performClick()
         composeRule.onNodeWithText("Tomorrow").assertIsDisplayed()
 
         // Open and close Manage Teams dialog
-        composeRule.onNodeWithText("Manage Teams").performClick()
+        composeRule.onNodeWithText("Options").performClick()
+        composeRule.onNodeWithText("Refresh scores").assertIsDisplayed()
+        composeRule.onNodeWithText("Manage teams").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Close").performClick()
         composeRule.waitForIdle()
@@ -495,9 +512,11 @@ class SportsHubOverhaulTest {
         composeRule.onAllNodesWithText("All").onFirst().performClick()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithText("Options").performClick()
         composeRule.onNodeWithText("Hide scores").performClick()
         composeRule.waitForIdle()
         assertTrue(main.scoresHidden())
+        composeRule.onNodeWithText("Options").performClick()
         composeRule.onNodeWithText("Show scores").performClick()
         composeRule.waitForIdle()
         assertFalse(main.scoresHidden())
