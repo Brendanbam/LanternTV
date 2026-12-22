@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performScrollToNode
@@ -474,6 +475,8 @@ class SportsHubOverhaulTest {
         composeRule.onNodeWithTag("scoreboard-list").performScrollToNode(hasText("Canadiens", substring = true))
         composeRule.onAllNodesWithText("Canadiens", substring = true).onFirst().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        val stage = composeRule.onNodeWithTag("featured-match")
+        assertTrue(stage.printToString(), composeRule.onAllNodesWithText("Feeds").fetchSemanticsNodes().isNotEmpty())
         composeRule.onNodeWithText("Feeds").performClick()
         assertTrue(
             composeRule.onAllNodesWithText("Canadiens Feed").fetchSemanticsNodes().isNotEmpty()

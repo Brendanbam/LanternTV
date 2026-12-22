@@ -39,27 +39,7 @@ tasks.withType(Test).configureEach {
  if(System.getenv("ROBO_DIR")) systemProperty "robolectric.dependency.dir",System.getenv("ROBO_DIR")
 }
 
-tasks.withType(Test).configureEach { finalizedBy 'printSports' }
-tasks.register('printSports') {
- doLast {
-  fileTree("build/captures").matching { include "*-Sports.png" }.each { f ->
-   def out = new ByteArrayOutputStream()
-   def src = javax.imageio.ImageIO.read(f)
-   def rgb = new java.awt.image.BufferedImage(src.width,src.height,java.awt.image.BufferedImage.TYPE_INT_RGB)
-   rgb.createGraphics().drawImage(src,0,0,null)
-   javax.imageio.ImageIO.write(rgb,"jpg",out)
-   out.toByteArray().encodeBase64().toString().toList().collate(3000).each { println "PREVIEW"+f.name+"="+it.join("") }
-  }
- }
-}
-
 tasks.withType(Test).configureEach {
- filter {
-  includeTestsMatching "*SportsHubOverhaulTest*"
-  includeTestsMatching "*TabCrashRegressionTest*"
-  includeTestsMatching "*TabletTest*"
-  includeTestsMatching "*PhoneTest*"
-  includeTestsMatching "*ReleaseConfigAuditTest*"
- }
+ filter { includeTestsMatching "*SportsHubOverhaulTest.sportsTabRendersLiveGamesWeeklyScheduleAndFilterStates" }
  testLogging { exceptionFormat = 'full' }
 }

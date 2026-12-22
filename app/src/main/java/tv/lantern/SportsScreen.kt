@@ -384,7 +384,7 @@ private fun Main.MatchStage(
             B("Close") { picking = false }
         }
     }
-    Column(mod.clip(roundLg).background(boardInk).drawBehind {
+    Column(mod.testTag("featured-match").clip(roundLg).background(boardInk).drawBehind {
         val w = size.width
         val h = size.height
         drawRect(Brush.horizontalGradient(listOf(left.copy(alpha = .42f), Color.Transparent, right.copy(alpha = .42f))))
@@ -680,7 +680,13 @@ fun Main.OpenSports(wide: Boolean) {
         (spotlightGames + uiState.filteredMatches.map { it.match }).distinctBy(::matchStableKey)
     }
     var selectedKey by remember(selectedLeague) { mutableStateOf<String?>(null) }
-    val feature = games.find { matchStableKey(it) == selectedKey } ?: games.firstOrNull()
+    // Feed-only games can receive a fresh start time on every guide refresh.
+    fun selectionKey(m: Match) = when {
+        m.eventId.isNotBlank() -> m.league + ":" + m.eventId
+        m.live -> m.league + ":" + m.name
+        else -> matchStableKey(m)
+    }
+    val feature = games.find { selectionKey(it) == selectedKey } ?: games.firstOrNull()
     val scale = LocalDensity.current.fontScale
     val split = wide && LocalConfiguration.current.screenWidthDp >= 900 && scale <= 1.23f
     val stageHeight = if (split) (68 + minOf(4, maxOf(3, games.size)) * (73 + 44 * (scale - 1f).coerceAtLeast(0f))).dp else 300.dp
@@ -724,7 +730,9 @@ fun Main.OpenSports(wide: Boolean) {
             } else {
                 @Composable fun stage(mod: Modifier) {
                     MatchStage(feature, useLarge, matchStableKey(feature) in starred, masked(feature),
-                        liveFeedsByMatch[matchStableKey(feature)].orEmpty(),
+                        liveFeedsByMatch[matchStableKey(feature)].orEmpty().ifEmpty {
+                            buildGameFeedOptions(feature, emptyList(), emptyList(), { it.title }, prefsSnapshot)
+                        },
                         { revealed[scoreId(feature)] = true }, { openChannelPicker(feature) },
                         { teamPicker = feature }, { openStats(feature) }, mod.heightIn(min = stageHeight))
                 }
@@ -740,7 +748,7 @@ fun Main.OpenSports(wide: Boolean) {
                             LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("scoreboard-list")) {
                                 items(games, key = ::matchStableKey) { game ->
                                     ScoreLine(game, matchStableKey(game) == matchStableKey(feature), masked(game),
-                                        matchStableKey(game) in starred) { selectedKey = matchStableKey(game) }
+                                        matchStableKey(game) in starred) { selectedKey = selectionKey(game) }
                                 }
                             }
                         }
