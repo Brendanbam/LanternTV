@@ -111,9 +111,9 @@ class Main : ComponentActivity() {
         runCatching {
                 packageManager.getPackageInfo(packageName, 0).versionName
                     ?.takeIf { it.isNotBlank() }
-                    ?: "2.48"
+                    ?: "2.49"
             }
-            .getOrDefault("2.48")
+            .getOrDefault("2.49")
 
     fun checkUpdates(manual: Boolean = false) {
         if (checkingUpdate) return
