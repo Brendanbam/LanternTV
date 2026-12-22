@@ -232,7 +232,7 @@ internal fun JsonReader.nextScalarString(): String =
 internal fun JsonReader.nextNullableScalarString(): String? =
     when (peek()) {
         JsonToken.STRING,
-        JsonToken.NUMBER -> nextString()
+        JsonToken.NUMBER -> nextString().let { if (it == "null") null else it }
         JsonToken.BOOLEAN -> nextBoolean().toString()
         JsonToken.NULL -> {
             nextNull()
@@ -469,7 +469,12 @@ private fun readFileCatalogItem(reader: JsonReader): Item? {
             "artworkUrl" -> artworkUrl = reader.nextScalarString()
             "introMs" -> intro = reader.readMarkerSpan()
             "creditsMs" -> credits = reader.readMarkerSpan()
-            "postMs" -> post = reader.nextRequiredLong()
+            "postMs" ->
+                post =
+                    if (reader.peek() == JsonToken.NULL) {
+                        reader.nextNull()
+                        null
+                    } else reader.nextRequiredLong()
             "cast" -> castTokens = reader.readCastTokens(castTokens)
             "actors" -> actorTokens = reader.readCastTokens(actorTokens)
             else -> reader.skipValue()
@@ -630,18 +635,25 @@ fun playlist(input: InputStream): List<Item> {
                 s.startsWith("#EXTGRP:") ->
                     meta = meta + ("group-title" to s.substringAfter(':').trim())
                 s.isNotBlank() && !s.startsWith("#") -> {
-                    if (isWebAddress(s) && usChannel(meta, name, id))
+                    if (isWebAddress(s) && usChannel(meta, name, id)) {
+                        val cleanName =
+                            name.takeUnless {
+                                it.contains("://") || it.isBlank() || it.equals("null", true)
+                            } ?: "Channel ${out.size + 1}"
+                        val cleanId = id.trim().takeUnless { it.equals("null", true) }.orEmpty()
+                        val cleanGenre =
+                            meta["group-title"].orEmpty().trim().takeUnless { it.equals("null", true) }.orEmpty()
                         out +=
                             Item(
-                                name.takeUnless { it.contains("://") || it.isBlank() }
-                                    ?: "Channel ${out.size+1}",
+                                cleanName,
                                 s,
                                 R.drawable.field,
                                 true,
-                                id,
-                                genre = meta["group-title"].orEmpty(),
-                                artworkUrl = meta["tvg-logo"]?.takeIf(::isWebAddress),
+                                cleanId,
+                                genre = cleanGenre,
+                                artworkUrl = meta["tvg-logo"]?.trim()?.takeIf(::isWebAddress),
                             )
+                    }
                     name = ""
                     id = ""
                     meta = emptyMap()
@@ -669,8 +681,14 @@ private val xmltvFormatter = java.time.format.DateTimeFormatter.ofPattern("yyyyM
 internal fun parseXmltvTime(raw: String?): Long? {
     parseEpgTimestamp(raw)?.let { return it }
     if (raw == null) return null
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    if ('T' in trimmed) {
+        runCatching {
+            return java.time.OffsetDateTime.parse(trimmed).toInstant().toEpochMilli()
+        }
+    }
     return runCatching {
-            val trimmed = raw.trim()
             val normalized = if (trimmed.length == 14) "$trimmed +0000" else trimmed
             java.time.OffsetDateTime.parse(normalized, xmltvFormatter).toInstant().toEpochMilli()
         }
@@ -700,8 +718,9 @@ fun guide(input: InputStream, clock: Long): Map<String, List<Program>> {
                 var image: String? = null
 
                 override fun startElement(uri: String, l: String, q: String, a: Attributes) {
-                    if (q == "programme") {
-                        key = a.getValue("channel").orEmpty()
+                    val tag = q.ifEmpty { l }
+                    if (tag == "programme") {
+                        key = a.getValue("channel")?.trim().orEmpty()
                         start = parseXmltvTime(a.getValue("start"))
                         end = parseXmltvTime(a.getValue("stop"))
                         name = ""
@@ -709,15 +728,25 @@ fun guide(input: InputStream, clock: Long): Map<String, List<Program>> {
                         category = ""
                         image = null
                         field = ""
-                        if ((start ?: Long.MAX_VALUE) >= clock + 172800000 || (end ?: 0L) <= clock)
+                        val from = start
+                        val to = end
+                        if (
+                            key.isEmpty() ||
+                                from == null ||
+                                to == null ||
+                                to <= from ||
+                                from >= clock + 172800000 ||
+                                to <= clock
+                        ) {
                             key = ""
+                        }
                     }
                     if (key.isEmpty()) return
-                    when (q) {
+                    when (tag) {
                         "title",
                         "sub-title",
                         "category" -> {
-                            field = q
+                            field = tag
                             buffer.clear()
                         }
                         "icon" ->
@@ -733,9 +762,10 @@ fun guide(input: InputStream, clock: Long): Map<String, List<Program>> {
 
                 override fun endElement(uri: String, l: String, q: String) {
                     if (key.isEmpty()) return
-                    if (q == field) {
+                    val tag = q.ifEmpty { l }
+                    if (tag == field) {
                         val value = buffer.toString().trim()
-                        when (q) {
+                        when (tag) {
                             "title" -> if (name.isEmpty()) name = value
                             "sub-title" -> if (subtitle.isEmpty()) subtitle = value
                             "category" ->
@@ -744,7 +774,7 @@ fun guide(input: InputStream, clock: Long): Map<String, List<Program>> {
                         }
                         field = ""
                     }
-                    if (q == "programme") {
+                    if (tag == "programme") {
                         val from = start
                         val to = end
                         if (from != null && to != null && to > from && name.isNotBlank())

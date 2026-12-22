@@ -3,6 +3,7 @@ package tv.lantern
 import androidx.compose.ui.graphics.Color
 import java.util.Collections
 import java.util.LinkedHashMap
+import java.util.Locale
 
 /**
  * Brand metadata for major TV networks so channels without artwork or with broken logos
@@ -27,11 +28,16 @@ data class CleanedChannel(
 )
 
 object ChannelBrandCatalog {
+    private val whitespaceRegex = Regex("""\s+""")
+
     private data class BrandRule(
         val info: ChannelBrandInfo,
         val exactOrPrefixTerms: List<String>,
         val wordTerms: List<String> = emptyList(),
-    )
+    ) {
+        val wordRegexes: List<Regex> =
+            wordTerms.map { word -> Regex("""(?i)\b${Regex.escape(word)}\b""") }
+    }
 
     private val rules: List<BrandRule> =
         listOf(
@@ -369,7 +375,7 @@ object ChannelBrandCatalog {
      * produce false-positive substring matches.
      */
     fun match(cleanedName: String): ChannelBrandInfo? {
-        val norm = cleanedName.trim().lowercase().replace(Regex("""\s+"""), " ")
+        val norm = cleanedName.trim().lowercase(Locale.ROOT).replace(whitespaceRegex, " ")
         if (norm.isEmpty()) return null
         for (rule in rules) {
             for (term in rule.exactOrPrefixTerms) {
@@ -377,8 +383,8 @@ object ChannelBrandCatalog {
                     return rule.info
                 }
             }
-            for (word in rule.wordTerms) {
-                if (Regex("""(?i)\b${Regex.escape(word)}\b""").containsMatchIn(norm)) {
+            for (wordRegex in rule.wordRegexes) {
+                if (wordRegex.containsMatchIn(norm)) {
                     return rule.info
                 }
             }
@@ -394,12 +400,12 @@ object ChannelBrandCatalog {
         val words =
             displayTitle
                 .trim()
-                .split(Regex("""\s+"""))
+                .split(whitespaceRegex)
                 .filter { it.any(Char::isLetterOrDigit) }
         val monogram =
             when {
                 words.isEmpty() -> "TV"
-                words.size == 1 -> words[0].filter(Char::isLetterOrDigit).take(4).uppercase().ifEmpty { "TV" }
+                words.size == 1 -> words[0].filter(Char::isLetterOrDigit).take(4).uppercase(Locale.ROOT).ifEmpty { "TV" }
                 else ->
                     words
                         .take(3)
@@ -415,10 +421,10 @@ object ChannelBrandCatalog {
                 Color(0xFF133329) to Color(0xFF34D399),
                 Color(0xFF3B1A1E) to Color(0xFFF87171),
             )
-        val idx = kotlin.math.abs(displayTitle.lowercase().hashCode()) % palettePairs.size
+        val idx = (displayTitle.lowercase(Locale.ROOT).hashCode() and 0x7fffffff) % palettePairs.size
         val (accent, secondary) = palettePairs[idx]
         return ChannelBrandInfo(
-            canonicalKey = "custom_${monogram.lowercase()}",
+            canonicalKey = "custom_${monogram.lowercase(Locale.ROOT)}",
             monogram = monogram,
             accentColor = accent,
             secondaryColor = secondary,
@@ -785,17 +791,23 @@ object ChannelCleaner {
             "e! entertainment" to "E!",
         )
 
+    private val whitespaceRegex = Regex("""\s+""")
+    private val multiSpaceRegex = Regex("""\s{2,}""")
+    private val channelRegionSuffixRegex = Regex("""(?i)\.([a-z]{2})$""")
+
     fun cleanChannel(item: Item): CleanedChannel {
-        val rawTitle = item.title.ifBlank { item.channel }
+        val rawTitle =
+            item.title.takeUnless { it.isBlank() || it.equals("null", true) }
+                ?: item.channel.takeUnless { it.isBlank() || it.equals("null", true) }.orEmpty()
         val cleaned = cleanChannelName(rawTitle)
-        if (cleaned.regionBadge.isNotBlank() || item.channel.isBlank()) return cleaned
+        if (cleaned.regionBadge.isNotBlank() || item.channel.isBlank() || item.channel.equals("null", true)) return cleaned
         val inferredRegion = inferRegionFromChannelId(item.channel)
         return if (inferredRegion.isNotBlank()) cleaned.copy(regionBadge = inferredRegion) else cleaned
     }
 
     fun cleanChannelName(raw: String): CleanedChannel {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return CleanedChannel(displayTitle = "")
+        if (trimmed.isEmpty() || trimmed.equals("null", true)) return CleanedChannel(displayTitle = "")
         cache[trimmed]?.let { return it }
         val computed = computeCleanChannel(trimmed)
         cache[trimmed] = computed
@@ -803,8 +815,8 @@ object ChannelCleaner {
     }
 
     private fun inferRegionFromChannelId(channelId: String): String {
-        val m = Regex("""(?i)\.([a-z]{2})$""").find(channelId.trim()) ?: return ""
-        return regionMap[m.groupValues[1].uppercase()].orEmpty()
+        val m = channelRegionSuffixRegex.find(channelId.trim()) ?: return ""
+        return regionMap[m.groupValues[1].uppercase(Locale.ROOT)].orEmpty()
     }
 
     private fun computeCleanChannel(raw: String): CleanedChannel {
@@ -818,7 +830,7 @@ object ChannelCleaner {
         }
 
         fun recordQuality(rawToken: String) {
-            val norm = rawToken.trim().uppercase().replace(Regex("""\s+"""), "")
+            val norm = rawToken.trim().uppercase(Locale.ROOT).replace(whitespaceRegex, "")
             when (norm) {
                 "4KUHD" -> {
                     qualitySet += "4K"
@@ -829,7 +841,7 @@ object ChannelCleaner {
         }
 
         fun classifyToken(rawToken: String): Boolean {
-            val upper = rawToken.trim().uppercase().replace(Regex("""\s+"""), " ")
+            val upper = rawToken.trim().uppercase(Locale.ROOT).replace(whitespaceRegex, " ")
             val compact = upper.replace(" ", "")
             if (upper in regionMap || upper.removeSuffix(".") in regionMap) {
                 recordRegion(upper)
@@ -884,7 +896,7 @@ object ChannelCleaner {
         working =
             bracketOrParenRegex.replace(working) { m ->
                 val inner = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
-                val upper = inner.uppercase().replace(Regex("""\s+"""), " ")
+                val upper = inner.uppercase(Locale.ROOT).replace(whitespaceRegex, " ")
                 when {
                     upper == "EAST" -> " East "
                     upper == "WEST" -> " West "
@@ -895,7 +907,7 @@ object ChannelCleaner {
                 }
             }
 
-        working = working.replace(Regex("""\s{2,}"""), " ").trim()
+        working = working.replace(multiSpaceRegex, " ").trim()
 
         // 5. Strip trailing noise/quality/backup/region suffixes
         while (working.isNotEmpty()) {
@@ -948,7 +960,7 @@ object ChannelCleaner {
             working
                 .replace(leadingDecorRegex, "")
                 .replace(trailingDecorRegex, "")
-                .replace(Regex("""\s{2,}"""), " ")
+                .replace(multiSpaceRegex, " ")
                 .trim()
 
         val displayTitle = canonicalizeTitle(working.ifBlank { raw.trim() })
@@ -967,9 +979,9 @@ object ChannelCleaner {
     }
 
     private fun canonicalizeTitle(input: String): String {
-        val compact = input.replace(Regex("""\s+"""), " ").trim()
+        val compact = input.replace(whitespaceRegex, " ").trim()
         if (compact.isEmpty()) return ""
-        canonicalAliases[compact.lowercase()]?.let { return it }
+        canonicalAliases[compact.lowercase(Locale.ROOT)]?.let { return it }
 
         val words = compact.split(" ")
         val formatted =
@@ -977,12 +989,12 @@ object ChannelCleaner {
                 formatWord(word, isEdge = (idx == 0 || idx == words.lastIndex))
             }.joinToString(" ")
 
-        return canonicalAliases[formatted.lowercase()] ?: formatted
+        return canonicalAliases[formatted.lowercase(Locale.ROOT)] ?: formatted
     }
 
     private fun formatWord(word: String, isEdge: Boolean): String {
         if (word.isEmpty()) return word
-        val upper = word.uppercase()
+        val upper = word.uppercase(Locale.ROOT)
         if (upper in preservedAcronyms) return upper
 
         // Preserve intentional mixed-case words (e.g., beIN, truTV, NewsNation, MotorTrend)
@@ -990,24 +1002,24 @@ object ChannelCleaner {
         val hasLower = word.any(Char::isLowerCase)
         if (hasUpper && hasLower) return word
 
-        val lower = word.lowercase()
+        val lower = word.lowercase(Locale.ROOT)
         if (!isEdge && lower in lowercaseConnectors) return lower
 
         // Handle hyphenated sub-parts (e.g., "SAN FRANCISCO-OAKLAND")
         if ('-' in word) {
             return word.split('-').joinToString("-") { part ->
-                val partUpper = part.uppercase()
+                val partUpper = part.uppercase(Locale.ROOT)
                 if (partUpper in preservedAcronyms) partUpper
-                else part.lowercase().replaceFirstChar { it.uppercase() }
+                else part.lowercase(Locale.ROOT).replaceFirstChar { it.uppercase(Locale.ROOT) }
             }
         }
         // Handle apostrophe names (e.g., "O'REILLY")
         if ('\'' in word) {
             return word.split('\'').joinToString("'") { part ->
-                part.lowercase().replaceFirstChar { it.uppercase() }
+                part.lowercase(Locale.ROOT).replaceFirstChar { it.uppercase(Locale.ROOT) }
             }
         }
-        return lower.replaceFirstChar { it.uppercase() }
+        return lower.replaceFirstChar { it.uppercase(Locale.ROOT) }
     }
 }
 

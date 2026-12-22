@@ -95,6 +95,12 @@ class Main : ComponentActivity() {
     var updateError by mutableStateOf("")
     var downloadedApk by mutableStateOf<File?>(null)
 
+    internal val bgExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            runCatching { android.util.Log.w("LanternTV", "Background task failed", throwable) }
+        }
+    }
+
     fun currentAppVersion(): String =
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
             .getOrDefault("2.18")
@@ -103,20 +109,23 @@ class Main : ComponentActivity() {
         if (checkingUpdate) return
         checkingUpdate = true
         updateError = ""
-        lifecycleScope.launch {
-            val currentVer = currentAppVersion()
-            val result = runCatching { withContext(Dispatchers.IO) { AppUpdater.checkForUpdate(currentVer) } }
-            checkingUpdate = false
-            result.onSuccess { release ->
-                if (release != null) {
-                    availableUpdate = release
-                    updateDismissed = false
-                    if (manual) showUpdateDialog = true
-                } else if (manual) {
-                    p.notice = "Lantern TV is up to date (v$currentVer)."
+        lifecycleScope.launch(bgExceptionHandler) {
+            try {
+                val currentVer = currentAppVersion()
+                val result = runCatching { withContext(Dispatchers.IO) { AppUpdater.checkForUpdate(currentVer) } }
+                result.onSuccess { release ->
+                    if (release != null) {
+                        availableUpdate = release
+                        updateDismissed = false
+                        if (manual) showUpdateDialog = true
+                    } else if (manual) {
+                        p.notice = "Lantern TV is up to date (v$currentVer)."
+                    }
+                }.onFailure {
+                    if (manual) p.notice = "Couldn’t check for updates right now."
                 }
-            }.onFailure {
-                if (manual) p.notice = "Couldn’t check for updates right now."
+            } finally {
+                checkingUpdate = false
             }
         }
     }
@@ -134,23 +143,28 @@ class Main : ComponentActivity() {
         updateDownloading = true
         updateProgress = 0f
         updateError = ""
-        lifecycleScope.launch {
-            val result =
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        AppUpdater.downloadApk(applicationContext, release) { progress ->
-                            lifecycleScope.launch(Dispatchers.Main) { updateProgress = progress }
+        lifecycleScope.launch(bgExceptionHandler) {
+            try {
+                val result =
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            AppUpdater.downloadApk(applicationContext, release) { progress ->
+                                lifecycleScope.launch(Dispatchers.Main + bgExceptionHandler) {
+                                    updateProgress = progress
+                                }
+                            }
                         }
                     }
+                result.onSuccess { file ->
+                    downloadedApk = file
+                    if (!AppUpdater.installApk(this@Main, file)) {
+                        p.notice = "Allow Lantern TV to install updates, then tap Install again."
+                    }
+                }.onFailure {
+                    updateError = "Download failed. Check your connection and try again."
                 }
-            updateDownloading = false
-            result.onSuccess { file ->
-                downloadedApk = file
-                if (!AppUpdater.installApk(this@Main, file)) {
-                    p.notice = "Allow Lantern TV to install updates, then tap Install again."
-                }
-            }.onFailure {
-                updateError = "Download failed. Check your connection and try again."
+            } finally {
+                updateDownloading = false
             }
         }
     }
@@ -158,7 +172,7 @@ class Main : ComponentActivity() {
     fun ensureScorePolling() {
         if (scorePollingStarted) return
         scorePollingStarted = true
-        lifecycleScope.launch {
+        lifecycleScope.launch(bgExceptionHandler) {
             val paths = leagues.keys.toList()
             val limit = kotlinx.coroutines.sync.Semaphore(3)
             scoreNote = "Checking scores…"
@@ -340,31 +354,35 @@ class Main : ComponentActivity() {
         if (syncing || (connecting && provider == null)) return
         if (source == null && p.text("guideUri").isBlank()) return
         syncing = true
-        lifecycleScope.launch {
-            runCatching {
-                    val result =
-                        withContext(Dispatchers.IO) {
-                            GuideSync.refresh(applicationContext, source)
-                                ?: if (lastGuide != p.prefs.getLong("guideOK", 0))
-                                    file("guide").inputStream().use {
-                                        guide(it, System.currentTimeMillis())
-                                    }
-                                else null
+        lifecycleScope.launch(bgExceptionHandler) {
+            try {
+                runCatching {
+                        val result =
+                            withContext(Dispatchers.IO) {
+                                val guideFile = file("guide")
+                                GuideSync.refresh(applicationContext, source)
+                                    ?: if (lastGuide != p.prefs.getLong("guideOK", 0) && guideFile.exists())
+                                        guideFile.inputStream().use {
+                                            guide(it, System.currentTimeMillis())
+                                        }
+                                    else null
+                            }
+                        if (result != null) {
+                            programs = result
+                            lastGuide = p.prefs.getLong("guideOK", 0)
+                            clock = System.currentTimeMillis()
+                            GuideSync.schedule(applicationContext)
+                            if (source != null)
+                                p.notice = "Guide updated. Automatic refresh every 6 hours."
                         }
-                    if (result != null) {
-                        programs = result
-                        lastGuide = p.prefs.getLong("guideOK", 0)
-                        clock = System.currentTimeMillis()
-                        GuideSync.schedule(applicationContext)
-                        if (source != null)
-                            p.notice = "Guide updated. Automatic refresh every 6 hours."
                     }
-                }
-                .onFailure {
-                    if (source != null || provider != null)
-                        p.notice = "Couldn’t update the guide. Previous listings kept."
-                }
-            syncing = false
+                    .onFailure {
+                        if (source != null || provider != null)
+                            p.notice = "Couldn’t update the guide. Previous listings kept."
+                    }
+            } finally {
+                syncing = false
+            }
         }
     }
 
@@ -379,72 +397,80 @@ class Main : ComponentActivity() {
             return
         }
         importing = true
-        lifecycleScope.launch {
-            runCatching {
-                    val temp = file("incoming")
-                    val result =
-                        withContext(Dispatchers.IO) {
-                            contentResolver.openInputStream(uri)!!.use { src ->
-                                temp.outputStream().use { dst ->
-                                    val buf = ByteArray(32768)
-                                    var count = 0
-                                    while (true) {
-                                        val n = src.read(buf)
-                                        if (n < 0) break
-                                        count += n
-                                        require(count <= 64 * 1024 * 1024)
-                                        dst.write(buf, 0, n)
+        lifecycleScope.launch(bgExceptionHandler) {
+            try {
+                runCatching {
+                        val temp = file("incoming")
+                        val result =
+                            withContext(Dispatchers.IO) {
+                                val stream =
+                                    contentResolver.openInputStream(uri)
+                                        ?: throw java.io.IOException("Unable to open selected file")
+                                stream.use { src ->
+                                    temp.outputStream().use { dst ->
+                                        val buf = ByteArray(32768)
+                                        var count = 0
+                                        while (true) {
+                                            val n = src.read(buf)
+                                            if (n < 0) break
+                                            count += n
+                                            require(count <= 64 * 1024 * 1024)
+                                            dst.write(buf, 0, n)
+                                        }
                                     }
                                 }
+                                val parsed: Any =
+                                    when (key) {
+                                        "playlist" -> playlist(temp.inputStream())
+                                        "catalog" -> FileCatalog(temp).titles()
+                                        else -> error("Unexpected file type")
+                                    }
+                                java.nio.file.Files.move(
+                                    temp.toPath(),
+                                    file(key).toPath(),
+                                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                                )
+                                parsed
                             }
-                            val parsed: Any =
-                                when (key) {
-                                    "playlist" -> playlist(temp.inputStream())
-                                    "catalog" -> FileCatalog(temp).titles()
-                                    else -> error("Unexpected file type")
-                                }
-                            java.nio.file.Files.move(
-                                temp.toPath(),
-                                file(key).toPath(),
-                                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                            )
-                            parsed
-                        }
-                    @Suppress("UNCHECKED_CAST")
-                    when (key) {
-                        "playlist" -> {
-                            channels = result as List<Item>
-                            p.save("demoLive", false)
-                            p.release()
-                            p.current = channels.first()
-                            p.save("channel", p.current.id)
-                            p.save("current", p.current.id)
-                            p.length = 0
-                            p.position = 0
-                        }
-                        "catalog" -> {
-                            p.catalog = result as List<Item>
-                            p.save("demoVod", false)
-                            show = ""
-                            detail = null
-                        }
-                    }
-                    p.notice =
+                        @Suppress("UNCHECKED_CAST")
                         when (key) {
-                            "playlist" -> "${channels.size} US channels added."
-                            "catalog" -> "${p.catalog.size} US titles added."
-                            else -> "Guide updated for ${programs.size} channels."
+                            "playlist" -> {
+                                channels = result as List<Item>
+                                p.save("demoLive", false)
+                                p.release()
+                                channels.firstOrNull()?.let { firstCh ->
+                                    p.current = firstCh
+                                    p.save("channel", firstCh.id)
+                                    p.save("current", firstCh.id)
+                                }
+                                p.length = 0
+                                p.position = 0
+                            }
+                            "catalog" -> {
+                                p.catalog = result as List<Item>
+                                p.save("demoVod", false)
+                                show = ""
+                                detail = null
+                            }
                         }
-                }
-                .onFailure {
-                    file("incoming").delete()
-                    p.notice =
-                        if (it is NoUS)
-                            "No US entries found. Check country tags. Previous library kept."
-                        else
-                            "Couldn’t read that file. Check the format, times and stream addresses."
-                }
-            importing = false
+                        p.notice =
+                            when (key) {
+                                "playlist" -> "${channels.size} US channels added."
+                                "catalog" -> "${p.catalog.size} US titles added."
+                                else -> "Guide updated for ${programs.size} channels."
+                            }
+                    }
+                    .onFailure {
+                        file("incoming").delete()
+                        p.notice =
+                            if (it is NoUS)
+                                "No US entries found. Check country tags. Previous library kept."
+                            else
+                                "Couldn’t read that file. Check the format, times and stream addresses."
+                    }
+            } finally {
+                importing = false
+            }
         }
     }
 
@@ -458,7 +484,7 @@ class Main : ComponentActivity() {
     }
 
     fun restore(demo: Boolean = false) {
-        lifecycleScope.launch {
+        lifecycleScope.launch(bgExceptionHandler) {
             val skipLive = demo || p.flag("demoLive")
             val skipVod = demo || p.flag("demoVod")
             val (live, vod) =
@@ -484,7 +510,7 @@ class Main : ComponentActivity() {
             channels = live ?: Demo.channels
             p.catalog = vod ?: Demo.titles()
             if (vod == null && !p.flag("seed")) {
-                p.save("p" + p.catalog.first().id, 18000L)
+                p.catalog.firstOrNull()?.let { p.save("p" + it.id, 18000L) }
                 p.catalog
                     .filter { it.season == 1 || (it.season == 2 && it.episode < 3) }
                     .forEach { p.save("done" + it.id, true) }
@@ -494,7 +520,8 @@ class Main : ComponentActivity() {
             val m =
                 channels.firstOrNull { it.id == currentId }
                     ?: p.catalog.firstOrNull { it.id == currentId }
-                    ?: channels.first()
+                    ?: channels.firstOrNull()
+                    ?: Demo.channels.first()
             val preferred = if (demo) null else preferredStart()
             page =
                 if (demo) HOME_PAGE
@@ -595,8 +622,9 @@ class Main : ComponentActivity() {
             tv?.back()
             return
         }
-        if (detail != null && !full) {
-            watch(detail!!, cast = true)
+        val openDetail = detail
+        if (openDetail != null && !full) {
+            watch(openDetail, cast = true)
             return
         }
         if (page == 2 && !full && show != "") {
@@ -671,23 +699,23 @@ class Main : ComponentActivity() {
         else {
             if (p.text("guideUri") == XGUIDE) {
                 p.prefs.edit().remove("guideUri").remove("guideOK").remove("guideTry").apply()
-                lifecycleScope.launch(Dispatchers.IO) { file("guide").delete() }
+                lifecycleScope.launch(Dispatchers.IO + bgExceptionHandler) { runCatching { file("guide").delete() } }
             }
             restore()
         }
-        lifecycleScope.launch {
+        lifecycleScope.launch(bgExceptionHandler) {
             delay(4000)
             if (!android.os.Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
                 checkUpdates(manual = false)
             }
         }
-        lifecycleScope.launch {
+        lifecycleScope.launch(bgExceptionHandler) {
             while (isActive) {
                 delay(60000)
                 if (initialized && p.foreground) sync()
             }
         }
-        lifecycleScope.launch {
+        lifecycleScope.launch(bgExceptionHandler) {
             while (isActive) {
                 if (p.foreground) {
                     if (initialized) {

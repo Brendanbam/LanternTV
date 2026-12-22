@@ -60,7 +60,7 @@ fun Main.loadSection(
     if (provider !== api || kind in sectionsLoading) return
     sectionsLoading = sectionsLoading + kind
     catalogErrors = catalogErrors - kind
-    lifecycleScope.launch {
+    lifecycleScope.launch(bgExceptionHandler) {
         try {
             if (prioritizeLive) {
                 awaitLiveHeadStart(api)
@@ -123,6 +123,8 @@ fun Main.loadSection(
                     if (restore != null && (page == 2 || resume))
                         try {
                             boundedRead(25000) { api.episodes(restore) }
+                        } catch (ce: CancellationException) {
+                            throw ce
                         } catch (_: Exception) {
                             emptyList()
                         }
@@ -214,6 +216,7 @@ internal object LiveCache {
         val f = file(c, a)
         if (!f.exists()) return emptyList()
         val bytes = android.util.AtomicFile(f).readFully()
+        if (bytes.size <= 12) return emptyList()
         val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(
             javax.crypto.Cipher.DECRYPT_MODE,
@@ -223,19 +226,24 @@ internal object LiveCache {
         cipher.updateAAD(a.key.toByteArray())
         val data =
             org.json.JSONArray(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
-        return List(data.length()) { index ->
-            val r = data.getJSONArray(index)
-            val id = r.getString(3)
-            val ext = r.getString(4)
+        return (0 until data.length()).mapNotNull { index ->
+            val r = data.optJSONArray(index) ?: return@mapNotNull null
+            if (r.length() < 7) return@mapNotNull null
+            val title = r.optString(0).trim()
+            val id = r.optString(3).trim()
+            val ext = r.optString(4).trim()
+            if (title.isEmpty() || id.isEmpty() || ext.isEmpty()) return@mapNotNull null
+            val url = a.media("live", id, ext)
+            if (!isWebAddress(url)) return@mapNotNull null
             Item(
-                r.getString(0),
-                a.media("live", id, ext),
+                title,
+                url,
                 R.drawable.field,
                 true,
-                r.getString(1),
-                genre = r.getString(2),
-                version = "${a.key}:live:$id:$ext:${r.getString(5)}",
-                artworkUrl = r.getString(6).takeIf { it.isNotBlank() },
+                r.optString(1),
+                genre = r.optString(2),
+                version = "${a.key}:live:$id:$ext:${r.optString(5)}",
+                artworkUrl = r.optString(6).trim().takeIf(::isWebAddress),
             )
         }
     }
@@ -349,20 +357,28 @@ internal object CatalogCache {
             org.json.JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
         val catsArr = obj.optJSONArray("categories") ?: org.json.JSONArray()
         val categories =
-            List(catsArr.length()) { index ->
-                val row = catsArr.getJSONArray(index)
-                VodCategory(row.getString(0), row.getString(1))
+            (0 until catsArr.length()).mapNotNull { index ->
+                val row = catsArr.optJSONArray(index) ?: return@mapNotNull null
+                if (row.length() < 2) return@mapNotNull null
+                VodCategory(row.optString(0), row.optString(1))
             }
         val itemsArr = obj.optJSONArray("items") ?: org.json.JSONArray()
         val series = kind == "series"
         val items =
-            List(itemsArr.length()) { index ->
-                val r = itemsArr.getJSONArray(index)
-                val show = r.getString(2)
-                val castArr = r.getJSONArray(11)
-                val castNames = List(castArr.length()) { i -> castArr.getString(i) }
-                val version = r.getString(16)
-                val storedUrl = r.getString(17)
+            (0 until itemsArr.length()).mapNotNull { index ->
+                val r = itemsArr.optJSONArray(index) ?: return@mapNotNull null
+                if (r.length() < 18) return@mapNotNull null
+                val title = r.optString(0)
+                if (title.isBlank()) return@mapNotNull null
+                val show = r.optString(2)
+                val castArr = r.optJSONArray(11)
+                val castNames =
+                    if (castArr == null) emptyList()
+                    else (0 until castArr.length()).mapNotNull { i ->
+                        castArr.optString(i).takeIf { it.isNotBlank() }
+                    }
+                val version = r.optString(16)
+                val storedUrl = r.optString(17)
                 val url =
                     if (storedUrl.isNotEmpty() || series) storedUrl
                     else {
@@ -370,26 +386,27 @@ internal object CatalogCache {
                         if (parts.size == 5 && parts[0] == a.key) a.media("movie", parts[2], parts[3])
                         else ""
                     }
+                if (!series && !isWebAddress(url)) return@mapNotNull null
                 Item(
-                    title = r.getString(0),
+                    title = title,
                     url = url,
                     art = if (show.isNotBlank()) R.drawable.harbor else R.drawable.ridge,
                     live = false,
-                    channel = r.getString(12),
-                    genre = r.getString(1),
+                    channel = r.optString(12),
+                    genre = r.optString(1),
                     show = show,
-                    season = r.getInt(13),
-                    episode = r.getInt(14),
+                    season = r.optInt(13),
+                    episode = r.optInt(14),
                     version = version,
-                    description = r.getString(6),
-                    seriesId = r.getString(3),
-                    englishVod = r.getBoolean(4),
-                    parentSeriesId = r.getString(15),
-                    artworkUrl = r.getString(5).takeIf { it.isNotBlank() },
-                    addedAt = r.getLong(7),
-                    year = r.getString(8),
-                    duration = r.getString(9),
-                    rating = r.getString(10),
+                    description = r.optString(6),
+                    seriesId = r.optString(3),
+                    englishVod = r.optBoolean(4),
+                    parentSeriesId = r.optString(15),
+                    artworkUrl = r.optString(5).trim().takeIf(::isWebAddress),
+                    addedAt = r.optLong(7),
+                    year = r.optString(8),
+                    duration = r.optString(9),
+                    rating = r.optString(10),
                     castNames = castNames,
                 )
             }
