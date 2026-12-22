@@ -46,6 +46,10 @@ class LanternLoadErrorHandlingPolicy(
         }
 
         val errorCount = loadErrorInfo.errorCount.coerceAtLeast(1)
+        // Return control to the session recovery manager after the retry budget.
+        if (errorCount > getMinimumLoadableRetryCount(loadErrorInfo.mediaLoadData.dataType)) {
+            return C.TIME_UNSET
+        }
         val baseDelayMs = if (isLive) LIVE_BASE_DELAY_MS else VOD_BASE_DELAY_MS
         val maxDelayMs = if (isLive) LIVE_MAX_DELAY_MS else VOD_MAX_DELAY_MS
         val maxJitterMs = (baseDelayMs / 2L).coerceAtMost(MAX_JITTER_MS)
@@ -172,6 +176,7 @@ class StreamReconnectManager(
     }
 
     fun onError(error: Throwable?, isLive: Boolean): RecoveryAction {
+        if (providerRefused(error)) return RecoveryAction.FailoverOrFail
         if (isLive && isBehindLiveWindowError(error) && liveEdgeSnapCount < maxLiveEdgeSnaps) {
             liveEdgeSnapCount++
             return RecoveryAction.SeekLiveEdge
@@ -334,6 +339,23 @@ class PlaybackWatchdog(
                     else -> 40_000L
                 }
             }
+    }
+}
+
+private fun responseStatus(error: Throwable?): Int? =
+    error?.let { findCause<HttpDataSource.InvalidResponseCodeException>(it)?.responseCode }
+
+internal fun providerRefused(error: Throwable?): Boolean =
+    responseStatus(error) in listOf(401, 403, 429)
+
+internal fun playbackFailureMessage(error: Throwable?): String {
+    val code = responseStatus(error)
+    return when {
+        code == 401 || code == 403 -> "Provider denied playback ($code). Check your account or connection limit."
+        code == 429 -> "Provider is limiting requests (429). Wait a minute and retry."
+        code != null -> "Stream unavailable (HTTP $code). Try again later."
+        error == null || findCause<SocketTimeoutException>(error) != null -> "Playback timed out. Check Wi-Fi or retry."
+        else -> "Can’t play this stream."
     }
 }
 

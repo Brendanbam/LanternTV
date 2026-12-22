@@ -456,7 +456,7 @@ fun Main.Video(expanded: Boolean) {
                                 OsdPill(
                                     label =
                                         if (p.finished) "↻  Replay"
-                                        else if (p.playing) "❚❚  Pause"
+                                        else if (p.showPause) "❚❚  Pause"
                                         else "▶  Play",
                                     accent = true,
                                 ) { p.toggle() }
@@ -506,7 +506,7 @@ fun Main.Video(expanded: Boolean) {
                     ) {
                         H(Modifier.fillMaxWidth()) {
                             if (!p.failed) {
-                                OsdPill(if (p.playing) "❚❚  Pause" else "▶  Play") { p.toggle() }
+                                OsdPill(if (p.showPause) "❚❚  Pause" else "▶  Play") { p.toggle() }
                             }
                             if (local && compactControls) OsdPill("More") { more = true }
                             if (local && !compactControls) {
@@ -580,6 +580,7 @@ fun Main.Video(expanded: Boolean) {
                 backupChannel = backup,
                 cleanTitles = p.flag("cleanTitles", true),
                 onRetry = {
+                    p.pauseRequested = false
                     p.plan.tries = 0
                     p.reconnectManager.reset()
                     p.failoverManager.startSession(p.current)
@@ -593,7 +594,7 @@ fun Main.Video(expanded: Boolean) {
                     } else null,
                 modifier = Modifier.matchParentSize(),
             )
-        } else if (p.status != "") {
+        } else if (p.status != "" && (!local || !p.pauseRequested)) {
             Row(
                 Modifier.align(Alignment.Center)
                     .clip(pill)

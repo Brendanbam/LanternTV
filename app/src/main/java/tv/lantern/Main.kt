@@ -4,7 +4,6 @@ import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.util.Rational
@@ -25,7 +24,6 @@ class Main : ComponentActivity() {
     val healthSweeper: ChannelHealthSweeper by lazy { ChannelHealthSweeper(applicationContext) }
     private var cachedSportsPrefsRevision = -1
     private var cachedSportsPrefsSnapshot: Map<String, Any?> = emptyMap()
-    private var lastSweptChannels: List<Item> = emptyList()
     var vodCategories by mutableStateOf<Map<String, List<VodCategory>>>(emptyMap())
     var selectedVodCategories by mutableStateOf<Map<String, VodCategory>>(emptyMap())
     var refreshingCatalog by mutableStateOf<String?>(null)
@@ -37,14 +35,18 @@ class Main : ComponentActivity() {
     var connecting by mutableStateOf(false)
     var pendingSeries by mutableStateOf<Item?>(null)
     var episodeRequest = 0L
+    var episodeJob: Job? = null
     fun dismissPendingSeries() {
         episodeRequest++
+        episodeJob?.cancel()
+        episodeJob = null
         pendingSeries = null
     }
     val loadingEpisodes get() = pendingSeries != null
     val providerInfo = mutableStateMapOf<String, VodDetails>()
     val extraInfo = mutableStateMapOf<String, VodDetails>()
     fun clearTitleDetails() {
+        dismissPendingSeries()
         providerInfo.clear()
         extraInfo.clear()
         vodDetailsCache.clear()
@@ -632,13 +634,6 @@ class Main : ComponentActivity() {
         }
     }
 
-    internal fun triggerBackgroundHealthSweep(list: List<Item> = channels) {
-        if (Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) return
-        val webChannels = list.filter { it.live && !it.local && isWebAddress(it.url.trim()) }
-        if (webChannels.isEmpty()) return
-        healthSweeper.sweepInBackground(webChannels, lifecycleScope)
-    }
-
     fun liveChannel() {
         if (channels.isEmpty()) return
         val targetId = p.text("channel")
@@ -775,10 +770,8 @@ class Main : ComponentActivity() {
                 indexedChannels = snapshotChannels
                 indexedCatalog = snapshotCatalog
                 catalogIndex = built
-                if (snapshotChannels !== lastSweptChannels) {
-                    lastSweptChannels = snapshotChannels
-                    triggerBackgroundHealthSweep(snapshotChannels)
-                }
+
+                // Only actual playback should consume provider stream slots and update health.
             }
             LaunchedEffect(
                 snapshotLiveMatches,

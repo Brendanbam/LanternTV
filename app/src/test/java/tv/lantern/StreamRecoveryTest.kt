@@ -33,6 +33,54 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class StreamRecoveryTest {
 
+    @Test
+    fun providerDenialStopsSessionRetriesAndDoesNotIncludeRawError() {
+        for (code in listOf(401, 403, 429)) {
+            val error = IOException("secret", httpCodeException(code))
+            assertEquals(RecoveryAction.FailoverOrFail, StreamReconnectManager().onError(error, true))
+            assertTrue(playbackFailureMessage(error).contains(code.toString()))
+            assertFalse(playbackFailureMessage(error).contains("secret"))
+        }
+        assertTrue(StreamReconnectManager().onError(httpCodeException(503), false) is RecoveryAction.SilentReconnect)
+    }
+
+    @Test
+    fun vodHandsPersistentTimeoutBackToPlayer() {
+        val policy = LanternLoadErrorHandlingPolicy(false)
+        assertEquals(C.TIME_UNSET, policy.getRetryDelayMsFor(loadErrorInfo(SocketTimeoutException(), errorCount = 4)))
+    }
+
+    @Test
+    fun detailReadRetriesTimeoutOnceButNeverRetriesRejection() = kotlinx.coroutines.runBlocking {
+        var calls = 0
+        val result = providerRead {
+            if (++calls == 1) throw SocketTimeoutException()
+            "episodes"
+        }
+        assertEquals("episodes", result)
+        assertEquals(2, calls)
+        val failure = runCatching { providerRead<Unit> { calls++; throw Rejected() } }
+        assertTrue(failure.exceptionOrNull() is Rejected)
+        assertEquals(3, calls)
+    }
+
+    @Test
+    fun reconnectingControlsFollowPlaybackIntentEvenWhenNoFramesArePlaying() = kotlinx.coroutines.runBlocking {
+        val p = Playback(org.robolectric.RuntimeEnvironment.getApplication(), this)
+        val retry = kotlinx.coroutines.Job()
+        p.retry = retry
+        try {
+            assertFalse(p.playing)
+            assertTrue(p.showPause)
+            p.toggle()
+            assertFalse(p.showPause)
+            p.toggle()
+            assertTrue(p.showPause)
+        } finally {
+            retry.cancel()
+        }
+    }
+
     private fun loadErrorInfo(
         exception: IOException,
         errorCount: Int = 1,
@@ -159,7 +207,7 @@ class StreamRecoveryTest {
         assertTrue(d2 in 1_000L..1_250L)
         assertTrue(d3 in 2_000L..2_250L)
         assertTrue(d4 in 3_750L..4_000L)
-        assertTrue(d10 in 3_750L..4_000L)
+        assertEquals(C.TIME_UNSET, d10)
         assertTrue(d1 < d2 && d2 < d3 && d3 < d4)
     }
 

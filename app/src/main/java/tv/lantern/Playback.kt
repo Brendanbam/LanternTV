@@ -70,7 +70,9 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
     private var pendingChannelVolumeRamp = false
     var started = false
     var foreground = true
-    var pauseRequested = false
+    var pauseRequested by mutableStateOf(false)
+    val showPause: Boolean
+        get() = if (destination.isNotEmpty()) playing else !finished && !pauseRequested && (player != null || retry?.isActive == true)
     var bufferSince = 0L
     var readySince = 0L
     var counter by mutableIntStateOf(0)
@@ -555,13 +557,13 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                             position = p.currentPosition
                         }
                         releasePlayerOnly()
-                        if (current.live) {
+                        if (current.live && !providerRefused(error)) {
                             mirrorHealth.recordFailure(current.id)
                             if (!current.local && !testMode) {
                                 healthSweeper?.markStreamDead(current.id, current.url)
                             }
                         }
-                        if (current.live && flag("autoFailover", true)) {
+                        if (current.live && !providerRefused(error) && flag("autoFailover", true)) {
                             triedFailoverIds.add(current.id)
                             failoverManager.triedIds.addAll(triedFailoverIds)
                             val backup =
@@ -591,7 +593,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                         }
                         retry = null
                         failed = true
-                        status = "Can’t play this stream."
+                        status = playbackFailureMessage(error)
                     }
                 retry = job
             }
@@ -607,6 +609,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
             start(current, 0)
             return
         }
+        if (player == null && retry?.isActive == true) pauseRequested = !pauseRequested
         player?.let {
             pauseRequested = it.playWhenReady
             it.playWhenReady = !pauseRequested
@@ -679,6 +682,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
         remote?.poll()
         player?.let { p ->
             playing = p.isPlaying
+            pauseRequested = !p.playWhenReady
             if (!finished && p.playbackState == Player.STATE_READY) {
                 position = p.currentPosition.coerceAtLeast(0)
                 if (p.duration > 0) length = p.duration

@@ -17,7 +17,10 @@ internal class ReadHandle {
 internal val currentRead = ThreadLocal<ReadHandle>()
 @OptIn(ExperimentalCoroutinesApi::class) private val readers = Dispatchers.IO.limitedParallelism(4)
 
-internal suspend fun <T> boundedRead(ms: Long, read: () -> T): T {
+internal suspend fun <T> boundedRead(ms: Long, read: () -> T): T =
+    boundedRead(ms, readers, read)
+
+private suspend fun <T> boundedRead(ms: Long, dispatcher: CoroutineDispatcher, read: () -> T): T {
     val result = withTimeoutOrNull(ms) {
         suspendCancellableCoroutine<Result<T>> { reply ->
             val handle = ReadHandle()
@@ -37,10 +40,23 @@ internal suspend fun <T> boundedRead(ms: Long, read: () -> T): T {
                     Dispatchers.IO.dispatch(EmptyCoroutineContext, Runnable { runCatching { conn.disconnect() } })
                 }
             }
-            readers.dispatch(EmptyCoroutineContext, task)
+            dispatcher.dispatch(EmptyCoroutineContext, task)
         }
     } ?: throw SocketTimeoutException()
     return result.getOrThrow()
+}
+
+// A slow catalog refresh must not consume the deadline for an interactive request.
+@OptIn(ExperimentalCoroutinesApi::class)
+private val foregroundReaders = Dispatchers.IO.limitedParallelism(2)
+
+internal suspend fun <T> providerRead(timeoutMs: Long = 35_000L, read: () -> T): T {
+    try {
+        return boundedRead(timeoutMs, foregroundReaders, read)
+    } catch (_: SocketTimeoutException) {
+        delay(750)
+        return boundedRead(timeoutMs, foregroundReaders, read)
+    }
 }
 
 internal suspend fun Main.awaitLiveHeadStart(api: Xtream) {
@@ -120,7 +136,7 @@ fun Main.loadSection(
                     }
                 }
                 val episodes =
-                    if (restore != null && (page == 2 || resume))
+                    if (restore != null && !loadingEpisodes && (page == 2 || resume))
                         try {
                             boundedRead(25000) { api.episodes(restore) }
                         } catch (ce: CancellationException) {

@@ -266,7 +266,7 @@ fun Main.connect(
                         liveChannel()
                     }
 
-                    boundedRead(18000) { api.authenticate() }
+                    providerRead(18_000L) { api.authenticate() }
                     if (provider !== api) return@launch
                     if (!hasCache) sectionsLoading = emptySet()
 
@@ -463,9 +463,9 @@ fun Main.openSeries(m: Item) {
     if (loadingEpisodes) return
     val request = ++episodeRequest
     pendingSeries = m
-    lifecycleScope.launch(bgExceptionHandler) {
+    episodeJob = lifecycleScope.launch(bgExceptionHandler) {
         try {
-            val items = boundedRead(30000) { api.episodes(m) }
+            val items = providerRead { api.episodes(m) }
             if (request == episodeRequest && provider === api) {
                 p.catalog = p.catalog.filterNot { it.seriesKey == m.seriesKey } + items
                 if (page == 2 && !full) display()
@@ -475,7 +475,10 @@ fun Main.openSeries(m: Item) {
         } catch (e: Exception) {
             if (request == episodeRequest && provider === api) p.notice = problem(e)
         } finally {
-            if (request == episodeRequest) pendingSeries = null
+            if (request == episodeRequest) {
+                episodeJob = null
+                pendingSeries = null
+            }
         }
     }
 }

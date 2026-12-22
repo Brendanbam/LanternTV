@@ -3356,8 +3356,12 @@ private fun Main.titleDetails(m: Item, series: Boolean, waitingForEpisodes: Bool
     val id = if (series) "series:" + m.seriesKey else m.id
     LaunchedEffect(id, api, waitingForEpisodes) {
         if (api != null && !waitingForEpisodes && id !in providerInfo) {
-            val info = withContext(Dispatchers.IO) {
-                runCatching { if (series) api.seriesDetails(m) else api.vodInfo(m) }.getOrNull()
+            val info = try {
+                providerRead { if (series) api.seriesDetails(m) else api.vodInfo(m) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null // Keep the catalog and independent metadata available.
             }
             if (info != null && provider === api) providerInfo[id] = info
         }
