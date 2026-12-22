@@ -14,6 +14,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,14 +43,41 @@ fun TeamBadge(
     name: String,
     size: Dp = 30.dp,
     modifier: Modifier = Modifier,
+    league: String = "",
+    showBrandRing: Boolean = true,
 ) {
-    val cleanUrl = logo?.takeIf { it.isNotBlank() }
-    val maxDim = (size.value.toInt() * 3).coerceIn(96, 256)
-    val initial = remember(cleanUrl, maxDim) { cleanUrl?.let { ArtworkCache.peek(it, maxDim) } }
+    val cleanUrl =
+        remember(logo, name, abbrev, league) {
+            TeamBrandCatalog.resolveOfficialTeamLogo(
+                existingLogo = logo,
+                name = name,
+                abbrev = abbrev,
+                league = league,
+            )
+        }
+    val brandAccent =
+        remember(name, abbrev, league) {
+            TeamBrandCatalog.teamAccentColor(
+                name = name,
+                abbrev = abbrev,
+                league = league,
+            )
+        }
+    val density = LocalDensity.current
+    val maxDim =
+        remember(size, density.density) {
+            with(density) { size.coerceAtMost(40.dp).roundToPx() }.coerceAtLeast(1)
+        }
+    val initial =
+        remember(cleanUrl, maxDim) {
+            cleanUrl?.let { ArtworkCache.peek(it, maxDim) }?.takeIf { !it.isRecycled }
+        }
     val image by
         key(cleanUrl, maxDim) {
             produceState(initial, cleanUrl, maxDim) {
-                if (value == null && cleanUrl != null) value = ArtworkCache.load(cleanUrl, maxDim)
+                if (value == null && cleanUrl != null) {
+                    value = ArtworkCache.load(cleanUrl, maxDim)?.takeIf { !it.isRecycled }
+                }
             }
         }
     val code =
@@ -66,23 +94,33 @@ fun TeamBadge(
                 .uppercase()
         }
     val tint =
-        remember(code, name) {
-            val seed = name.ifBlank { code }
-            teamBadgePalette[(seed.hashCode() and 0x7fffffff) % teamBadgePalette.size]
+        remember(brandAccent, code, name) {
+            brandAccent
+                ?: run {
+                    val seed = name.ifBlank { code }
+                    teamBadgePalette[(seed.hashCode() and 0x7fffffff) % teamBadgePalette.size]
+                }
         }
+    val ringColor =
+        if (showBrandRing && brandAccent != null) brandAccent.copy(alpha = 0.62f)
+        else Color(0x38FFFFFF)
+    val ringWidth = if (showBrandRing && brandAccent != null) 1.25.dp else 1.dp
 
+    val bmp = image?.takeIf { !it.isRecycled }
     Box(
         modifier
             .size(size)
             .clip(CircleShape)
             .background(
-                if (image != null) Brush.verticalGradient(listOf(Color(0xFF1D2433), Color(0xFF121722)))
-                else Brush.radialGradient(listOf(tint.copy(alpha = 0.92f), tint.copy(alpha = 0.55f)))
+                if (bmp != null || brandAccent != null) {
+                    Brush.verticalGradient(listOf(Color(0xFF1A2232), Color(0xFF0E131E)))
+                } else {
+                    Brush.radialGradient(listOf(tint.copy(alpha = 0.92f), tint.copy(alpha = 0.55f)))
+                }
             )
-            .border(1.dp, Color(0x38FFFFFF), CircleShape),
+            .border(ringWidth, ringColor, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        val bmp = image
         if (bmp != null) {
             val img = remember(bmp) { bmp.asImageBitmap() }
             Image(
@@ -100,6 +138,34 @@ fun TeamBadge(
                 letterSpacing = 0.3.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Clip,
+            )
+        }
+    }
+}
+
+@Composable
+fun TeamAccentStrip(
+    sides: List<Side>,
+    league: String = "",
+    modifier: Modifier = Modifier,
+    height: Dp = 3.dp,
+) {
+    val resolved =
+        remember(sides, league) {
+            sides.take(2).map { s ->
+                TeamBrandCatalog.teamAccentColor(s.name, s.short, league)
+            }
+        }
+    if (resolved.all { it == null }) return
+    Row(
+        modifier.fillMaxWidth().height(height).clip(pill),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        resolved.forEach { color ->
+            Box(
+                Modifier.weight(1f)
+                    .fillMaxHeight()
+                    .background((color ?: amber).copy(alpha = if (color != null) 0.88f else 0.45f))
             )
         }
     }
@@ -577,6 +643,9 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (m.live && m.sides.isNotEmpty()) {
+                        TeamAccentStrip(sides = m.sides, league = m.league)
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -683,7 +752,7 @@ fun Main.ScoreRow(matches: List<Match>, now: List<Airing>) {
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(9.dp),
                                     ) {
-                                        TeamBadge(s.logo, s.short, s.name, size = 26.dp)
+                                        TeamBadge(s.logo, s.short, s.name, size = 26.dp, league = m.league)
                                         T(
                                             s.short.ifBlank { s.name },
                                             15,
