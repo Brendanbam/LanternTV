@@ -19,6 +19,9 @@ private fun problem(e: Throwable) =
         is NoUS -> "No US listings found. Check the provider’s country tags."
         is SSLException -> "Secure connection failed. Check your provider’s HTTPS address and port."
         is java.net.SocketTimeoutException -> "The server took too long. Try again."
+        is ProviderHttp ->
+            if (e.status == 404) "Server endpoint not found (HTTP 404). Check the address and port."
+            else "Your provider returned HTTP ${e.status}."
         is java.io.IOException -> "Can’t reach the provider. Check the address, port and Wi-Fi."
         is java.security.GeneralSecurityException ->
             "Couldn’t save securely. Try without Remember login."
@@ -285,6 +288,7 @@ fun Main.connect(
                     if (activeApi != null && !hasCache) sectionsLoading = emptySet()
                     loginStatus = problem(e)
                     if (initialized && sheet.isBlank()) p.notice = loginStatus
+                    if (e is Rejected) p.release()
                     if (e is Rejected || !hasCache) {
                         initialized = true
                         page = 3
