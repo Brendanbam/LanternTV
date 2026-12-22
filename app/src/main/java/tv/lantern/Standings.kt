@@ -202,7 +202,7 @@ fun Main.TeamDetailDialog(
     val appCtx = LocalContext.current.applicationContext
 
     LaunchedEffect(league, teamName) {
-        if (league in leagues) {
+        if (league in leagues && teamName.isNotBlank()) {
             val res =
                 runCatching {
                     withContext(Dispatchers.IO) {
@@ -251,9 +251,9 @@ fun Main.TeamDetailDialog(
                 }
                 if (loading) {
                     T("Loading team record…", 14, false, textSecondary)
-                } else if (standing != null) {
-                    val st = standing!!
-                    Row(
+                } else {
+                    standing?.let { st ->
+                        Row(
                         Modifier.fillMaxWidth()
                             .clip(round)
                             .background(Color(0xFF141A26))
@@ -264,6 +264,7 @@ fun Main.TeamDetailDialog(
                         Column { T("RECORD", 11, true, textMuted); T("${st.wins}-${st.losses}", 17, true, cream) }
                         Column { T("PCT / PTS", 11, true, textMuted); T(st.pctOrPts, 17, true, cream) }
                         Column { T("STREAK", 11, true, textMuted); T(st.streak, 17, true, amberHighlight) }
+                    }
                     }
                 }
                 if (upcoming.isNotEmpty()) {

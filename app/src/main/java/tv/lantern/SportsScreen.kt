@@ -655,6 +655,53 @@ private fun Main.SportsLiveSection(
     }
 }
 
+private fun filterSportsChannels(
+    healthSweeper: ChannelHealthSweeper,
+    channels: List<Item>,
+    mirrorHealth: MirrorHealth?,
+): List<Item> =
+    healthSweeper
+        .filterAndOrderChannels(channels, mirrorHealth)
+        .filter { sportsPattern.containsMatchIn(it.genre + " " + it.title + " " + it.now) }
+
+private fun tagAndSortSportsChannels(
+    sportsChannels: List<Item>,
+    programs: Map<String, List<Program>>,
+    nowMs: Long,
+    prefs: Map<String, *>,
+): List<Triple<Item, NowNextInfo, Pair<ParsedSportsMatchup?, Boolean>>> =
+    sportsChannels
+        .distinctBy { it.id }
+        .map { ch ->
+            val list = if (ch.local) emptyList() else programs[ch.channel].orEmpty()
+            val nowNext =
+                computeNowAndNext(
+                    programs = list,
+                    nowMs = nowMs,
+                    fallbackNow = ch.now.ifEmpty { "No guide" },
+                    fallbackNext = ch.next.ifEmpty { "—" },
+                )
+            val nowTitle = if (nowNext.nowTitle == "No guide") ch.now else nowNext.nowTitle
+            val matchup =
+                parseSportsMatchup(
+                    channelTitle = ch.title,
+                    programTitle = nowTitle,
+                    programDescription = ch.description,
+                    channelCategory = ch.genre,
+                )
+            val isFav =
+                matchup != null &&
+                    (matchup.isFavoriteMatch ||
+                        isFavoriteTeam(matchup.awayTeam, matchup.league, prefs) ||
+                        isFavoriteTeam(matchup.homeTeam, matchup.league, prefs))
+            Triple(ch, nowNext, matchup to isFav)
+        }
+        .sortedWith(
+            compareByDescending<Triple<Item, NowNextInfo, Pair<ParsedSportsMatchup?, Boolean>>> {
+                it.third.second
+            }.thenByDescending { it.third.first != null }
+        )
+
 @Composable
 fun Main.OpenSports(wide: Boolean) {
     val demo = channels.firstOrNull()?.local == true
@@ -676,13 +723,22 @@ fun Main.OpenSports(wide: Boolean) {
             listings.filter { it.program.start > clock && it.sport }
         }
     val prefsSnapshot = remember(p.revision) { p.prefs.all }
-    val sportsChannels =
-        remember(channels, p.revision) {
-            healthSweeper
-                .filterAndOrderChannels(channels, p.mirrorHealth)
-                .filter {
-                    sportsPattern.containsMatchIn(it.genre + " " + it.title + " " + it.now)
+    val sportsChannels: List<Item> =
+        if (channels.size <= 200) {
+            remember(channels, p.revision) {
+                filterSportsChannels(healthSweeper, channels, p.mirrorHealth)
+            }
+        } else {
+            val asyncSportsChannels by
+                produceState(emptyList<Item>(), channels, p.revision) {
+                    val currentChannels = channels
+                    val currentMirrorHealth = p.mirrorHealth
+                    value =
+                        withContext(Dispatchers.Default) {
+                            filterSportsChannels(healthSweeper, currentChannels, currentMirrorHealth)
+                        }
                 }
+            asyncSportsChannels
         }
     val favoriteGame =
         remember(board, prefsSnapshot) {
@@ -768,34 +824,38 @@ fun Main.OpenSports(wide: Boolean) {
         // Live Sports Channels On Now
         if (sportsChannels.isNotEmpty()) {
             item(key = "sports-channels", contentType = "channelShelf") {
-                val taggedSportsChannels =
-                    remember(sportsChannels, programs, clock / 60000L, prefsSnapshot) {
-                        sportsChannels
-                            .distinctBy { it.id }
-                            .map { ch ->
-                                val nowNext = nowAndNext(ch)
-                                val nowTitle = if (nowNext.nowTitle == "No guide") ch.now else nowNext.nowTitle
-                                val matchup =
-                                    parseSportsMatchup(
-                                        channelTitle = ch.title,
-                                        programTitle = nowTitle,
-                                        programDescription = ch.description,
-                                        channelCategory = ch.genre,
-                                    )
-                                val isFav =
-                                    matchup != null &&
-                                        (matchup.isFavoriteMatch ||
-                                            isFavoriteTeam(matchup.awayTeam, matchup.league, prefsSnapshot) ||
-                                            isFavoriteTeam(matchup.homeTeam, matchup.league, prefsSnapshot))
-                                Triple(ch, nowNext, matchup to isFav)
+                val taggedSportsChannels: List<Triple<Item, NowNextInfo, Pair<ParsedSportsMatchup?, Boolean>>> =
+                    if (sportsChannels.size <= 200) {
+                        remember(sportsChannels, programs, clock / 60000L, prefsSnapshot) {
+                            tagAndSortSportsChannels(sportsChannels, programs, clock, prefsSnapshot)
+                        }
+                    } else {
+                        val asyncTagged by
+                            produceState(
+                                emptyList<Triple<Item, NowNextInfo, Pair<ParsedSportsMatchup?, Boolean>>>(),
+                                sportsChannels,
+                                programs,
+                                clock / 60000L,
+                                prefsSnapshot,
+                            ) {
+                                val currentChannels = sportsChannels
+                                val currentPrograms = programs
+                                val currentClock = clock
+                                val currentPrefs = prefsSnapshot
+                                value =
+                                    withContext(Dispatchers.Default) {
+                                        tagAndSortSportsChannels(
+                                            currentChannels,
+                                            currentPrograms,
+                                            currentClock,
+                                            currentPrefs,
+                                        )
+                                    }
                             }
-                            .sortedWith(
-                                compareByDescending<Triple<Item, NowNextInfo, Pair<ParsedSportsMatchup?, Boolean>>> {
-                                    it.third.second
-                                }.thenByDescending { it.third.first != null }
-                            )
+                        asyncTagged
                     }
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (taggedSportsChannels.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     T("Sports Channels", 20, true, cream)
                     LazyRow(
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
@@ -886,11 +946,12 @@ fun Main.OpenSports(wide: Boolean) {
                         }
                     }
                 }
+                }
             }
         }
 
         if (liveSports.isNotEmpty()) {
-            item {
+            item(key = "live-sports-now", contentType = "eventRow") {
                 EventRow(
                     "Live Sports Now",
                     remember(liveSports, board) {
@@ -904,7 +965,9 @@ fun Main.OpenSports(wide: Boolean) {
         }
 
         if (upcomingSports.isNotEmpty()) {
-            item { EventRow("Upcoming Sports Today", upcomingSports) }
+            item(key = "upcoming-sports-today", contentType = "eventRow") {
+                EventRow("Upcoming Sports Today", upcomingSports)
+            }
         }
     }
 }
