@@ -36,21 +36,26 @@ fun BroadcastArt(entry: Airing, mod: Modifier) {
         val image by
             key(url) {
                 produceState(initial, url) {
-                    if (value == null && url != null) value = ArtworkCache.load(url, 480)
+                    val cur = value
+                    if ((cur == null || cur.isRecycled) && url != null) {
+                        value = ArtworkCache.load(url, 480)?.takeIf { !it.isRecycled }
+                    }
                 }
             }
-        val art = image
+        val art = image?.takeIf { !it.isRecycled }
         when {
             art != null -> {
-                val img = remember(art) { art.asImageBitmap() }
-                Image(
-                    img,
-                    null,
-                    Modifier.matchParentSize(),
-                    contentScale = ContentScale.Crop,
-                )
+                val img = remember(art) { if (art.isRecycled) null else art.asImageBitmap() }
+                if (img != null) {
+                    Image(
+                        img,
+                        null,
+                        Modifier.matchParentSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
             }
-            entry.channel.local -> Art(entry.channel, Modifier.matchParentSize())
+            entry.channel.local && entry.channel.art != 0 -> Art(entry.channel, Modifier.matchParentSize())
             else -> Box(Modifier.padding(16.dp)) { Logo(entry.channel.artworkUrl, 132) }
         }
     }
@@ -232,8 +237,8 @@ fun Main.Finder(close: () -> Unit) {
                                 }
                             val uniqueHits =
                                 remember(hits) {
-                                    hits.orEmpty().distinctBy {
-                                        "${it.item.id}|${it.program?.start ?: 0L}|${it.program?.label.orEmpty()}"
+                                    hits.orEmpty().distinctBy { h ->
+                                        "hit-${if (h.program != null) "p" else "i"}-${h.item.id}|${h.program?.start ?: 0L}|${h.program?.label.orEmpty()}"
                                     }
                                 }
                             LazyColumn(
@@ -276,7 +281,9 @@ fun Main.Finder(close: () -> Unit) {
                                 }
                                 items(
                                     uniqueHits,
-                                    key = { h -> "${h.item.id}|${h.program?.start ?: 0L}|${h.program?.label.orEmpty()}" },
+                                    key = { h ->
+                                        "hit-${if (h.program != null) "p" else "i"}-${h.item.id}|${h.program?.start ?: 0L}|${h.program?.label.orEmpty()}"
+                                    },
                                     contentType = { h -> if (h.program != null) "searchProgram" else "searchItem" },
                                 ) { hit ->
                                     val ch = hit.item
@@ -432,7 +439,7 @@ fun Main.Surf(close: () -> Unit) {
                     ) {
                     items(
                         rows,
-                        key = { ch -> ch.id },
+                        key = { ch -> "surf-ch-${ch.id}" },
                         contentType = { "surfChannel" },
                     ) { ch ->
                         val active = ch.id == p.current.id

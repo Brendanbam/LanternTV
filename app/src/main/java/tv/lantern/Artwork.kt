@@ -57,7 +57,8 @@ internal object ArtworkCache {
                 minOf(96 * 1024 * 1024, (Runtime.getRuntime().maxMemory() / 5).toInt())
                     .coerceAtLeast(24 * 1024 * 1024)
             ) {
-            override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+            override fun sizeOf(key: String, value: Bitmap): Int =
+                if (value.isRecycled) 1 else value.allocationByteCount.coerceAtLeast(1)
         }
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
     private val unavailable = LruCache<String, Long>(512)
@@ -95,7 +96,13 @@ internal object ArtworkCache {
 
     fun peek(url: String?, maxDim: Int = 360): Bitmap? {
         if (url.isNullOrBlank()) return null
-        return images.get(cacheKey(url, maxDim))
+        val key = cacheKey(url, maxDim)
+        val bmp = images.get(key) ?: return null
+        if (bmp.isRecycled) {
+            images.remove(key)
+            return null
+        }
+        return bmp
     }
 
     fun peekMatch(query: ArtworkQuery?): ArtworkMatch? = query?.let { matches.get(it) }
@@ -131,7 +138,8 @@ internal object ArtworkCache {
                 .distinct()
                 .filter { url ->
                     val key = cacheKey(url, maxDim)
-                    images.get(key) == null && !inFlight.containsKey(key)
+                    val cached = images.get(key)
+                    (cached == null || cached.isRecycled) && !inFlight.containsKey(key)
                 }
                 .toList()
         for (url in urls) {
@@ -142,16 +150,18 @@ internal object ArtworkCache {
     suspend fun load(url: String, maxDim: Int = 360): Bitmap? {
         if (!isWebAddress(url)) return null
         val key = cacheKey(url, maxDim)
-        images.get(key)?.let { return it }
+        images.get(key)?.let { if (!it.isRecycled) return it else images.remove(key) }
         val fresh = CompletableDeferred<Bitmap?>()
         val existing = inFlight.putIfAbsent(key, fresh)
-        if (existing != null) return existing.await()
+        if (existing != null) return existing.await()?.takeIf { !it.isRecycled }
         return try {
             val image =
                 withContext(dispatcher) {
-                    images.get(key)?.let { return@withContext it }
+                    images.get(key)?.let {
+                        if (!it.isRecycled) return@withContext it else images.remove(key)
+                    }
                     val diskKey = hash(key)
-                    readFromDisk(diskKey, maxDim)?.let { diskBmp ->
+                    readFromDisk(diskKey, maxDim)?.takeIf { !it.isRecycled }?.let { diskBmp ->
                         images.put(key, diskBmp)
                         return@withContext diskBmp
                     }
@@ -161,17 +171,17 @@ internal object ArtworkCache {
                     val fetched =
                         runCatching {
                                 val bytes = networkBytesFetcher?.invoke(url) ?: fetchHttpBytes(url)
-                                val bmp = bytes?.let { decodeSampledBitmap(it, maxDim) }
+                                val bmp = bytes?.let { decodeSampledBitmap(it, maxDim) }?.takeIf { !it.isRecycled }
                                 if (bmp != null) writeToDisk(diskKey, bmp)
                                 bmp
                             }
                             .getOrNull()
-                    if (fetched != null) {
+                    if (fetched != null && !fetched.isRecycled) {
                         images.put(key, fetched)
                     } else {
                         unavailable.put(url, SystemClock.elapsedRealtime() + 90_000L)
                     }
-                    fetched
+                    fetched?.takeIf { !it.isRecycled }
                 }
             fresh.complete(image)
             image
@@ -231,6 +241,7 @@ internal object ArtworkCache {
         maxDim: Int,
         mimeType: String? = null,
     ): Bitmap {
+        if (decoded.isRecycled) return decoded
         val dw = decoded.width
         val dh = decoded.height
         if (dw <= 0 || dh <= 0) return decoded
@@ -274,6 +285,7 @@ internal object ArtworkCache {
     }
 
     private fun writeToDisk(diskKey: String, bitmap: Bitmap) {
+        if (bitmap.isRecycled) return
         val dir = diskCacheDir ?: return
         if (!dir.exists() && !dir.mkdirs()) return
         val target = File(dir, diskKey)
@@ -342,26 +354,27 @@ private fun artworkFrame(m: Item, maxDim: Int): ArtworkFrame {
     val context = LocalContext.current
     remember(context) { ArtworkCache.init(context.applicationContext ?: context) }
     val url = m.artworkUrl
-    val query = remember(m.id) { m.artworkQuery() }
+    val query = remember(m.id, m.title, m.show, m.year) { m.artworkQuery() }
     val initial =
         remember(url, query, maxDim) {
-            val cached = ArtworkCache.peek(url, maxDim)
+            val cached = ArtworkCache.peek(url, maxDim)?.takeIf { !it.isRecycled }
             if (cached != null) ArtworkFrame(cached)
             else {
                 val mCached = ArtworkCache.peekMatch(query)
-                val bCached = ArtworkCache.peek(mCached?.imageUrl, maxDim)
+                val bCached = ArtworkCache.peek(mCached?.imageUrl, maxDim)?.takeIf { !it.isRecycled }
                 if (bCached != null) ArtworkFrame(bCached, mCached) else ArtworkFrame()
             }
         }
     return key(url, query, maxDim) {
         produceState(initial, url, query, maxDim) {
-                if (value.bitmap != null) return@produceState
-                val provider = url?.let { ArtworkCache.load(it, maxDim) }
+                val currentBmp = value.bitmap
+                if (currentBmp != null && !currentBmp.isRecycled) return@produceState
+                val provider = url?.let { ArtworkCache.load(it, maxDim) }?.takeIf { !it.isRecycled }
                 if (provider != null) {
                     value = ArtworkFrame(provider)
                 } else if (query != null) {
                     val match = ArtworkCache.find(query)
-                    val found = match?.let { ArtworkCache.load(it.imageUrl, maxDim) }
+                    val found = match?.let { ArtworkCache.load(it.imageUrl, maxDim) }?.takeIf { !it.isRecycled }
                     if (found != null) value = ArtworkFrame(found, match)
                 }
             }
@@ -383,7 +396,7 @@ private fun ArtworkCredit(match: ArtworkMatch, mod: Modifier) {
 }
 
 fun isPortraitBitmap(bitmap: Bitmap?): Boolean =
-    bitmap != null && bitmap.height > bitmap.width * 1.1f
+    bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > bitmap.width * 1.1f
 
 @Composable
 fun artworkBitmap(m: Item, maxDim: Int = 960): Bitmap? = artworkFrame(m, maxDim).bitmap
@@ -396,31 +409,35 @@ fun Art(
     maxDim: Int = 960,
 ) {
     val frame = artworkFrame(m, maxDim)
-    val bitmap = frame.bitmap
+    val bitmap = frame.bitmap?.takeIf { !it.isRecycled }
     val imageAlpha by
         animateFloatAsState(
             targetValue = if (bitmap != null) 1f else 0f,
             animationSpec = tween(durationMillis = 180),
             label = "ArtFade",
         )
-    if ((m.local || m.live) && (bitmap == null || imageAlpha < 1f)) {
+    if ((m.local || m.live) && m.art != 0 && (bitmap == null || imageAlpha < 1f)) {
         Image(painterResource(m.art), null, mod, alignment, ContentScale.Crop)
     }
     if (bitmap != null) {
-        Image(
-            remember(bitmap) { bitmap.asImageBitmap() },
-            null,
-            mod.graphicsLayer { alpha = imageAlpha },
-            alignment,
-            ContentScale.Crop,
-        )
+        val imageBitmap = remember(bitmap) { if (bitmap.isRecycled) null else bitmap.asImageBitmap() }
+        if (imageBitmap != null) {
+            Image(
+                imageBitmap,
+                null,
+                mod.graphicsLayer { alpha = imageAlpha },
+                alignment,
+                ContentScale.Crop,
+            )
+        }
     }
 }
 
 @Composable
 fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
+    val safeRatio = if (ratio.isFinite() && ratio > 0f) ratio else 2f / 3f
     val frame = artworkFrame(m, 360)
-    val bitmap = frame.bitmap
+    val bitmap = frame.bitmap?.takeIf { !it.isRecycled }
     val imageAlpha by
         animateFloatAsState(
             targetValue = if (bitmap != null) 1f else 0f,
@@ -429,12 +446,12 @@ fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
         )
     Box(
         Modifier.fillMaxWidth()
-            .aspectRatio(ratio)
+            .aspectRatio(safeRatio)
             .clip(round)
             .border(0.75.dp, glassBorder, round)
     ) {
         if (bitmap == null || imageAlpha < 1f) {
-            if (m.local || m.live) {
+            if ((m.local || m.live) && m.art != 0) {
                 Image(
                     painterResource(m.art),
                     null,
@@ -443,7 +460,7 @@ fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
                 )
             } else {
                 val fallback =
-                    remember(m.id, cleanTitle) {
+                    remember(m.id, cleanTitle, m.title, m.show) {
                         buildFallbackVodVisual(m, cleanTitle)
                     }
                 val label =
@@ -510,12 +527,15 @@ fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
             }
         }
         if (bitmap != null) {
-            Image(
-                remember(bitmap) { bitmap.asImageBitmap() },
-                null,
-                Modifier.matchParentSize().graphicsLayer { alpha = imageAlpha },
-                contentScale = ContentScale.Crop,
-            )
+            val imageBitmap = remember(bitmap) { if (bitmap.isRecycled) null else bitmap.asImageBitmap() }
+            if (imageBitmap != null) {
+                Image(
+                    imageBitmap,
+                    null,
+                    Modifier.matchParentSize().graphicsLayer { alpha = imageAlpha },
+                    contentScale = ContentScale.Crop,
+                )
+            }
         }
         frame.match?.let { ArtworkCredit(it, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
     }
@@ -524,7 +544,8 @@ fun LibraryArtwork(m: Item, ratio: Float, cleanTitle: String = "") {
 private val accentCache = LruCache<Int, Color>(64)
 
 fun extractDominantAccent(bitmap: Bitmap?): Color {
-    if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) return amber
+    if (bitmap == null || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return amber
+    if (android.os.Build.VERSION.SDK_INT >= 26 && bitmap.config == Bitmap.Config.HARDWARE) return amber
     val key = System.identityHashCode(bitmap)
     accentCache.get(key)?.let { return it }
     val w = bitmap.width
@@ -533,25 +554,31 @@ fun extractDominantAccent(bitmap: Bitmap?): Color {
     var bestColor = amber
     val hsv = FloatArray(3)
     val steps = 10
-    for (iy in 1 until steps) {
-        val y = (h * iy) / steps
-        for (ix in 1 until steps) {
-            val x = (w * ix) / steps
-            val px = bitmap.getPixel(x, y)
-            if (android.graphics.Color.alpha(px) < 180) continue
-            android.graphics.Color.colorToHSV(px, hsv)
-            val sat = hsv[1]
-            val valBr = hsv[2]
-            if (sat < 0.22f || valBr < 0.18f || valBr > 0.96f) continue
-            val score = sat * 1.4f + valBr * 0.6f
-            if (score > bestScore) {
-                bestScore = score
-                hsv[1] = sat.coerceIn(0.45f, 0.85f)
-                hsv[2] = valBr.coerceIn(0.55f, 0.88f)
-                bestColor = Color(android.graphics.Color.HSVToColor(hsv))
+    val ok =
+        runCatching {
+                for (iy in 1 until steps) {
+                    val y = (h * iy) / steps
+                    for (ix in 1 until steps) {
+                        if (bitmap.isRecycled) return amber
+                        val x = (w * ix) / steps
+                        val px = bitmap.getPixel(x, y)
+                        if (android.graphics.Color.alpha(px) < 180) continue
+                        android.graphics.Color.colorToHSV(px, hsv)
+                        val sat = hsv[1]
+                        val valBr = hsv[2]
+                        if (sat < 0.22f || valBr < 0.18f || valBr > 0.96f) continue
+                        val score = sat * 1.4f + valBr * 0.6f
+                        if (score > bestScore) {
+                            bestScore = score
+                            hsv[1] = sat.coerceIn(0.45f, 0.85f)
+                            hsv[2] = valBr.coerceIn(0.55f, 0.88f)
+                            bestColor = Color(android.graphics.Color.HSVToColor(hsv))
+                        }
+                    }
+                }
             }
-        }
-    }
+            .isSuccess
+    if (!ok) return amber
     accentCache.put(key, bestColor)
     return bestColor
 }

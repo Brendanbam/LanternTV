@@ -69,7 +69,10 @@ fun Main.CategoryManagerDialog(
 ) {
     val hidden = hiddenCategories(scope)
     val pinned = pinnedCategories(scope)
-    val manageable = remember(categories) { categories.filter { it !in protectedCategories }.distinct() }
+    val manageable =
+        remember(categories) {
+            categories.filter { it.isNotBlank() && it !in protectedCategories }.distinct()
+        }
 
     Dialog(onDismissRequest = onClose) {
         GlassCard(
@@ -103,7 +106,7 @@ fun Main.CategoryManagerDialog(
                     ) {
                         items(
                             uniqueManageable,
-                            key = { it },
+                            key = { "cat-mgr-$it" },
                             contentType = { "manageCategory" },
                         ) { cat ->
                             val isHidden = cat in hidden
