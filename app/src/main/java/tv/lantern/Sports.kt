@@ -122,7 +122,9 @@ fun gameStats(root: JSONObject): GameStats {
         competitors.joinToString("    ") {
             (it.optJSONObject("team")?.optString("abbreviation").orEmpty()) +
                 "  " +
-                it.optString("score", "–")
+                it.optString("score", "–").trim().let { s ->
+                    if (s.isEmpty() || s.equals("null", true)) "–" else s
+                }
         }
     require(score.isNotBlank())
     val box = root.optJSONObject("boxscore") ?: JSONObject()
@@ -164,7 +166,10 @@ fun gameStats(root: JSONObject): GameStats {
                 id = tid,
                 name = t.optString("displayName", t.optString("name")),
                 abbrev = t.optString("abbreviation"),
-                score = c.optString("score", "–"),
+                score =
+                    c.optString("score", "–").trim().let { s ->
+                        if (s.isEmpty() || s.equals("null", true)) "–" else s
+                    },
                 logo = logo,
                 stats = teamStatMaps[tid].orEmpty(),
             )
@@ -455,7 +460,9 @@ fun Main.StatsPanel(
                     }
             }
             T(
-                if (failed) "Update failed · Last check $updated"
+                if (failed) {
+                    if (updated.isBlank()) "Update failed · Unavailable" else "Update failed · Last check $updated"
+                }
                 else if (busy && updated == "") "Checking scores…"
                 else (data?.state ?: "Choose a game") + " · ESPN $updated",
                 13,

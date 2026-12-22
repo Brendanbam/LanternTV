@@ -724,9 +724,7 @@ class Xtream(
                 }
             } finally {
                 futures.forEach { it.cancel(true) }
-                if (parentRead?.cancelled == true || Thread.currentThread().isInterrupted) {
-                    conns.forEach { conn -> runCatching { conn.disconnect() } }
-                }
+                conns.forEach { conn -> runCatching { conn.disconnect() } }
             }
 
             var succeeded = 0

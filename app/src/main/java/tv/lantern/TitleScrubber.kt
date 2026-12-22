@@ -50,7 +50,7 @@ private fun toTitleCase(input: String): String =
  */
 fun formatRating(raw: String): String {
     val value = raw.trim().toDoubleOrNull() ?: return ""
-    if (value <= 0.0) return ""
+    if (!value.isFinite() || value <= 0.0) return ""
     return String.format(Locale.US, "%.1f", value)
 }
 

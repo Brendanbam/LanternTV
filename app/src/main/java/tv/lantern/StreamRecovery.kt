@@ -23,7 +23,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.Collections
 import java.util.IdentityHashMap
-import kotlin.math.abs
 
 /**
  * Media3 [LoadErrorHandlingPolicy] tailored for LanternTV live and VOD playback.
@@ -98,7 +97,7 @@ class LanternLoadErrorHandlingPolicy(
         seed = 31L * seed + event.uri.toString().hashCode().toLong()
         seed = 31L * seed + loadErrorInfo.exception.javaClass.name.hashCode().toLong()
         val mixed = (seed xor (seed ushr 16)) * 0x45d9f3bL
-        return abs(mixed) % (jitterRangeMs + 1L)
+        return (mixed and Long.MAX_VALUE) % (jitterRangeMs + 1L)
     }
 
     companion object {
@@ -218,7 +217,7 @@ class StreamReconnectManager(
         if (maxJitterMs == 0L) return 0L
         val seed = 31L * attempt + (if (isLive) 7L else 13L) + 17L * liveEdgeSnapCount
         val mixed = (seed xor (seed ushr 12)) * 0x45d9f3bL
-        return abs(mixed) % (maxJitterMs + 1L)
+        return (mixed and Long.MAX_VALUE) % (maxJitterMs + 1L)
     }
 }
 
