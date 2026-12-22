@@ -281,15 +281,23 @@ fun Main.Video(expanded: Boolean) {
                 modifier = Modifier.matchParentSize(),
                 update = { v ->
                     if (v.player !== ex) v.player = ex
-                    v.resizeMode =
+                    val nextResizeMode =
                         when (aspectMode) {
                             "Fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                             "Zoom" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                         }
-                    applyTvCaptionStyle(v.subtitleView, size, expanded, controls || !p.playing)
+                    if (v.resizeMode != nextResizeMode) v.resizeMode = nextResizeMode
+                    val captionKey = Triple(size, expanded, controls || !p.playing)
+                    if (v.tag != captionKey) {
+                        v.tag = captionKey
+                        applyTvCaptionStyle(v.subtitleView, size, expanded, controls || !p.playing)
+                    }
                 },
-                onRelease = { it.player = null },
+                onRelease = {
+                    it.player = null
+                    it.tag = null
+                },
             )
         }
         Box(
@@ -628,7 +636,7 @@ fun Main.Video(expanded: Boolean) {
                         }
                         if (p.undo != null) B("Undo") { p.undoSkip() }
                     }
-                    val upNext = p.next()
+                    val upNext = remember(m.id, p.catalog) { p.next() }
                     if (upNext != null && (p.counter > 0 || p.finished)) {
                         GlassCard(
                             Modifier.widthIn(max = 360.dp),

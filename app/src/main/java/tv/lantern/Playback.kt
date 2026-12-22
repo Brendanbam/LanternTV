@@ -84,15 +84,30 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
     var finished by mutableStateOf(false)
     var lastWrite = 0L
 
-    fun next(m: Item = current) =
-        if (m.show.isEmpty()) null
-        else
-            catalog
+    private var cachedNextCatalog: List<Item>? = null
+    private var cachedNextForId: String? = null
+    private var cachedNextSeriesKey: String? = null
+    private var cachedNextItem: Item? = null
+
+    fun next(m: Item = current): Item? {
+        if (m.show.isEmpty()) return null
+        val cat = catalog
+        if (cachedNextCatalog === cat && cachedNextForId == m.id && cachedNextSeriesKey == m.seriesKey) {
+            return cachedNextItem
+        }
+        val found =
+            cat
                 .filter { it.seriesKey == m.seriesKey }
                 .sortedWith(compareBy({ it.season }, { it.episode }))
                 .zipWithNext()
                 .find { it.first.id == m.id }
                 ?.second
+        cachedNextCatalog = cat
+        cachedNextForId = m.id
+        cachedNextSeriesKey = m.seriesKey
+        cachedNextItem = found
+        return found
+    }
 
     fun checkpoint() {
         if (!current.live && length > 0) {
@@ -324,37 +339,43 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
                     .setMediaSourceFactory(mediaSourceFactory)
                     .build()
             )
-        runCatching {
-            if (
-                ctx.checkSelfPermission(android.Manifest.permission.WAKE_LOCK) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) {
-                p.setWakeMode(C.WAKE_MODE_NETWORK)
+        try {
+            runCatching {
+                if (
+                    ctx.checkSelfPermission(android.Manifest.permission.WAKE_LOCK) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    p.setWakeMode(C.WAKE_MODE_NETWORK)
+                }
             }
-        }
-        var trackParams =
-            trackPreferences.applyPreferences(
-                base = p.trackSelectionParameters,
-                item = current,
-                globalCaptionsEnabled = flag("cc"),
-            )
-        if (steady && flag("autoBuffer", true)) {
-            val maxBitrate = if (plan.level >= 2) 1200000 else 1800000
-            val maxWidth = if (plan.level >= 2) 960 else 1280
-            val maxHeight = if (plan.level >= 2) 540 else 720
-            trackParams =
-                trackParams
-                    .buildUpon()
-                    .setMaxVideoBitrate(maxBitrate)
-                    .setMaxVideoSize(maxWidth, maxHeight)
-                    .build()
-        }
-        p.trackSelectionParameters = trackParams
-        player = p
-        p.setAudioAttributes(AudioAttributes.DEFAULT, true)
-        p.setHandleAudioBecomingNoisy(true)
-        if (pendingChannelVolumeRamp && current.live && !pauseRequested) {
-            runCatching { p.volume = AudioLoudnessController.CHANNEL_RAMP_START_VOLUME }
+            var trackParams =
+                trackPreferences.applyPreferences(
+                    base = p.trackSelectionParameters,
+                    item = current,
+                    globalCaptionsEnabled = flag("cc"),
+                )
+            if (steady && flag("autoBuffer", true)) {
+                val maxBitrate = if (plan.level >= 2) 1200000 else 1800000
+                val maxWidth = if (plan.level >= 2) 960 else 1280
+                val maxHeight = if (plan.level >= 2) 540 else 720
+                trackParams =
+                    trackParams
+                        .buildUpon()
+                        .setMaxVideoBitrate(maxBitrate)
+                        .setMaxVideoSize(maxWidth, maxHeight)
+                        .build()
+            }
+            p.trackSelectionParameters = trackParams
+            player = p
+            p.setAudioAttributes(AudioAttributes.DEFAULT, true)
+            p.setHandleAudioBecomingNoisy(true)
+            if (pendingChannelVolumeRamp && current.live && !pauseRequested) {
+                runCatching { p.volume = AudioLoudnessController.CHANNEL_RAMP_START_VOLUME }
+            }
+        } catch (t: Throwable) {
+            if (player === p) player = null
+            lifecycleGuard.safeRelease(p, null)
+            throw t
         }
         val listener =
             object : Player.Listener {

@@ -2,6 +2,8 @@ package tv.lantern
 
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -9,8 +11,14 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Lightweight local LAN HTTP/1.1 relay for DLNA TVs (such as Samsung Tizen).
@@ -20,8 +28,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 class LanStreamProxy {
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
+    private var clientExecutor: ExecutorService? = null
     private val running = AtomicBoolean(false)
-    private val activeSockets = CopyOnWriteArrayList<Socket>()
+    private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val clientThreadCounter = AtomicInteger(1)
 
     @Volatile private var targetUrl: String = ""
     @Volatile private var targetMime: String = "video/mp2t"
@@ -50,7 +60,23 @@ class LanStreamProxy {
         }
 
         val server = runCatching { ServerSocket(0) }.getOrNull() ?: return null
+        val executor =
+            ThreadPoolExecutor(
+                2,
+                MAX_CLIENT_THREADS,
+                30L,
+                TimeUnit.SECONDS,
+                SynchronousQueue(),
+                ThreadFactory { r ->
+                    Thread(r, "lan-proxy-${clientThreadCounter.getAndIncrement()}").apply {
+                        isDaemon = true
+                    }
+                },
+            ).apply {
+                allowCoreThreadTimeOut(true)
+            }
         serverSocket = server
+        clientExecutor = executor
         running.set(true)
         acceptThread =
             Thread {
@@ -61,13 +87,25 @@ class LanStreamProxy {
                         } catch (_: Exception) {
                             break
                         }
+                    if (!running.get()) {
+                        runCatching { client.close() }
+                        break
+                    }
                     activeSockets.add(client)
-                    Thread { handleClient(client) }.apply {
-                        isDaemon = true
-                        start()
+                    if (!running.get()) {
+                        activeSockets.remove(client)
+                        runCatching { client.close() }
+                        break
+                    }
+                    val submitted =
+                        runCatching { executor.execute { handleClient(client) } }.isSuccess
+                    if (!submitted) {
+                        activeSockets.remove(client)
+                        runCatching { client.close() }
                     }
                 }
             }.apply {
+                name = "lan-proxy-accept"
                 isDaemon = true
                 start()
             }
@@ -79,6 +117,8 @@ class LanStreamProxy {
         running.set(false)
         runCatching { serverSocket?.close() }
         serverSocket = null
+        clientExecutor?.shutdownNow()
+        clientExecutor = null
         activeSockets.forEach { runCatching { it.close() } }
         activeSockets.clear()
         acceptThread = null
@@ -190,7 +230,7 @@ class LanStreamProxy {
                     contentType.contains("mpegurl", ignoreCase = true) ||
                         finalUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
                 if (isHls) {
-                    val rawPlaylist = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                    val rawPlaylist = readLimitedText(conn.inputStream, MAX_HLS_PLAYLIST_BYTES) ?: return
                     val rewritten = rewriteHlsPlaylist(rawPlaylist, finalUrl)
                     val bytes = rewritten.toByteArray(StandardCharsets.UTF_8)
                     val headers =
@@ -230,9 +270,9 @@ class LanStreamProxy {
 
                 val buf = ByteArray(32 * 1024)
                 val upstreamIn = if (code in 200..299) conn.inputStream else conn.errorStream
-                if (upstreamIn != null) {
+                upstreamIn?.use { stream ->
                     while (running.get()) {
-                        val n = upstreamIn.read(buf)
+                        val n = stream.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
                     }
@@ -295,7 +335,7 @@ class LanStreamProxy {
                 val next = conn.getHeaderField("Location")?.trim().orEmpty()
                 conn.disconnect()
                 if (next.isBlank()) return null
-                current = URL(URL(current), next).toString()
+                current = runCatching { URL(URL(current), next).toString() }.getOrNull() ?: return null
             } else {
                 return conn to current
             }
@@ -312,7 +352,25 @@ class LanStreamProxy {
         }
     }
 
+    private fun readLimitedText(input: InputStream, maxBytes: Int): String? {
+        input.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (running.get()) {
+                val n = stream.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) return null
+                out.write(buf, 0, n)
+            }
+            return String(out.toByteArray(), StandardCharsets.UTF_8)
+        }
+    }
+
     companion object {
+        private const val MAX_CLIENT_THREADS = 16
+        private const val MAX_HLS_PLAYLIST_BYTES = 2 * 1024 * 1024
         internal fun findLanIpv4(receiverHost: String): String? {
             if (receiverHost == "127.0.0.1" || receiverHost.equals("localhost", true)) {
                 return "127.0.0.1"

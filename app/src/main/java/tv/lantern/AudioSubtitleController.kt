@@ -260,12 +260,15 @@ class AudioLoudnessController(
             return
         }
         releaseEnhancer()
+        var instance: LoudnessEnhancer? = null
         val created =
             runCatching {
-                LoudnessEnhancer(audioSessionId).apply {
+                LoudnessEnhancer(audioSessionId).also { instance = it }.apply {
                     setTargetGain(targetGainMb)
                     this.enabled = true
                 }
+            }.onFailure {
+                runCatching { instance?.release() }
             }.getOrNull()
         if (created != null) {
             enhancer = created
