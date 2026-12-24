@@ -28,7 +28,7 @@ class Main : ComponentActivity() {
     var selectedVodCategories by mutableStateOf<Map<String, VodCategory>>(emptyMap())
     var refreshingCatalog by mutableStateOf<String?>(null)
     var catalogErrors by mutableStateOf<Map<String, String>>(emptyMap())
-    var vodLoads by mutableStateOf<Map<String, CatalogLoad?>>(emptyMap())
+    var vodLoads by mutableStateOf<Map<String, CatalogLoad?>>(emptyMap(), referentialEqualityPolicy())
     var provider by mutableStateOf<Xtream?>(null)
     var loginStatus by mutableStateOf("")
     var sectionsLoading by mutableStateOf(emptySet<String>())
@@ -52,13 +52,13 @@ class Main : ComponentActivity() {
         vodDetailsCache.clear()
     }
     var tv: Television? = null
-    var channels by mutableStateOf(Demo.channels)
+    var channels by mutableStateOf(Demo.channels, referentialEqualityPolicy())
     var catalogIndex by mutableStateOf(CatalogIndex.EMPTY)
     internal var indexedChannels: List<Item> = emptyList()
         private set
     internal var indexedCatalog: List<Item> = emptyList()
         private set
-    var programs by mutableStateOf<Map<String, List<Program>>>(emptyMap())
+    var programs by mutableStateOf<Map<String, List<Program>>>(emptyMap(), referentialEqualityPolicy())
     var page by mutableIntStateOf(0)
     internal var sportsReader: (String, String?) -> org.json.JSONObject = SportsFeed::read
     internal var xtreamFactory: (Account, Boolean) -> Xtream = { account, includeUntagged ->
@@ -109,13 +109,16 @@ class Main : ComponentActivity() {
         }
     }
 
-    fun currentAppVersion(): String =
+    fun currentAppVersion(): String = installedVersion
+
+    private val installedVersion by lazy {
         runCatching {
                 packageManager.getPackageInfo(packageName, 0).versionName
                     ?.takeIf { it.isNotBlank() }
                     ?: "2.50"
             }
             .getOrDefault("2.50")
+    }
 
     fun checkUpdates(manual: Boolean = false) {
         if (checkingUpdate) return
@@ -765,7 +768,9 @@ class Main : ComponentActivity() {
             val snapshotClockMinute = clock / 60_000L
             val snapshotRevision = p.revision
             val snapshotScoreNote = scoreNote
-            LaunchedEffect(snapshotChannels, snapshotCatalog) {
+            LaunchedEffect(LibraryKey(snapshotChannels), LibraryKey(snapshotCatalog)) {
+                // Coalesce consecutive cache and provider updates before indexing.
+                delay(120)
                 val built = CatalogIndex.buildAsync(snapshotChannels, snapshotCatalog)
                 indexedChannels = snapshotChannels
                 indexedCatalog = snapshotCatalog
@@ -775,8 +780,8 @@ class Main : ComponentActivity() {
             }
             LaunchedEffect(
                 snapshotLiveMatches,
-                snapshotChannels,
-                snapshotPrograms,
+                LibraryKey(snapshotChannels),
+                LibraryKey(snapshotPrograms),
                 snapshotClockMinute,
                 snapshotRevision,
                 snapshotScoreNote,
@@ -859,4 +864,11 @@ class Main : ComponentActivity() {
         if (::p.isInitialized) p.release()
         super.onDestroy()
     }
+}
+
+// Immutable library snapshots are replaced wholesale. Never traverse their contents
+// to decide whether an effect needs restarting on the UI thread.
+internal class LibraryKey(private val snapshot: Any) {
+    override fun equals(other: Any?) = other is LibraryKey && snapshot === other.snapshot
+    override fun hashCode() = System.identityHashCode(snapshot)
 }

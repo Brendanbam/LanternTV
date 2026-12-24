@@ -356,7 +356,7 @@ fun Main.Lantern() {
                 }
 
                 val hasActiveSeries =
-                    remember(p.catalog, show) {
+                    page == 2 && remember(LibraryKey(p.catalog), show) {
                         show != "" && p.catalog.any { it.seriesKey == show && it.seriesId.isEmpty() }
                     }
                 val isFullBleedPage =

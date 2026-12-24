@@ -13,6 +13,46 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class StartupTest {
     @Test
+    fun libraryEffectKeysNeverWalkTheContents() {
+        val huge = object : AbstractList<Int>() {
+            override val size = 100_000
+            override fun get(index: Int): Int = error("UI key traversed library")
+        }
+        assertEquals(LibraryKey(huge), LibraryKey(huge))
+        assertNotEquals(LibraryKey(huge), LibraryKey(List(2) { it }))
+        assertEquals(System.identityHashCode(huge), LibraryKey(huge).hashCode())
+    }
+
+    @Test
+    fun concurrentLibraryUpdatesKeepBothSectionsAndDiscardDismissedEpisodes() {
+        val ctrl = org.robolectric.Robolectric.buildActivity(Main::class.java).setup()
+        val a = ctrl.get()
+        try {
+            val api = Xtream(Account.parse("https://example.invalid", "", "u", "p"))
+            val movie = Item("Movie", "", 0, version = "movie")
+            val series = Item("Show", "", 0, show = "Show", seriesId = "1", version = "series")
+            a.provider = api
+            a.p.catalog = emptyList()
+            runBlocking {
+                val movies = async { a.mergeSection(api, false, CatalogLoad(listOf(movie), 0)) }
+                val shows = async { a.mergeSection(api, true, CatalogLoad(listOf(series), 0)) }
+                movies.await()
+                shows.await()
+                assertEquals(setOf(movie, series), a.p.catalog.toSet())
+                val before = a.p.catalog
+                a.mergeSection(api, true, CatalogLoad(listOf(series), 0))
+                assertSame(before, a.p.catalog)
+                val request = a.episodeRequest
+                a.dismissPendingSeries()
+                assertFalse(a.replaceEpisodes(api, series, emptyList(), request))
+                assertSame(before, a.p.catalog)
+            }
+        } finally {
+            ctrl.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun timedOutWorkerIsInterrupted() {
         val stopped = CountDownLatch(1)
         val failure = runCatching {

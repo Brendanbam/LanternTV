@@ -70,6 +70,57 @@ internal suspend fun Main.awaitLiveHeadStart(api: Xtream) {
     }
 }
 
+internal data class SectionMerge(val items: List<Item>, val previous: List<Item>)
+
+// Compute against an immutable snapshot. If another section finishes while we
+// work, rebase on its result instead of overwriting it when we return to Main.
+internal suspend fun Main.mergeSection(api: Xtream, series: Boolean, load: CatalogLoad): SectionMerge? {
+    while (provider === api) {
+        val snapshot = p.catalog
+        val result = withContext(Dispatchers.Default) {
+            val (previous, other) = snapshot.partition { it.show.isNotBlank() == series }
+            val episodes = if (series)
+                previous.filter { it.seriesId.isEmpty() }.groupBy { it.seriesKey }
+            else emptyMap()
+            val fresh = if (episodes.isEmpty()) load.items else buildList {
+                for (item in load.items) {
+                    val existing = episodes[item.seriesKey]
+                    if (existing == null || item.seriesId.isEmpty()) add(item) else addAll(existing)
+                }
+            }
+            val updated = if (load.partial) (fresh + previous).distinctBy {
+                if (series && it.seriesId.isNotEmpty()) it.seriesKey else it.id
+            } else fresh
+            val next = when {
+                previous == updated -> snapshot
+                other.isEmpty() -> updated
+                else -> other + updated
+            }
+            SectionMerge(next, previous)
+        }
+        if (provider !== api) return null
+        if (p.catalog !== snapshot) continue
+        p.catalog = result.items
+        return result
+    }
+    return null
+}
+
+internal suspend fun Main.replaceEpisodes(api: Xtream, series: Item, items: List<Item>, request: Long): Boolean {
+    val key = series.seriesKey
+    while (provider === api && request == episodeRequest) {
+        val snapshot = p.catalog
+        val next = withContext(Dispatchers.Default) {
+            snapshot.filterNot { it.seriesKey == key } + items
+        }
+        if (provider !== api || request != episodeRequest) return false
+        if (p.catalog !== snapshot) continue
+        p.catalog = next
+        return true
+    }
+    return false
+}
+
 fun Main.loadSection(
     api: Xtream,
     kind: String,
@@ -99,10 +150,17 @@ fun Main.loadSection(
                         catalogErrors = catalogErrors + ("live" to "Some channel groups could not load.")
                         p.notice = "Showing available channels. Retry for the full list."
                     }
-                    channels = if (load.partial) (entries + channels).distinctBy { it.id } else entries
-                    if (p.current.url.isEmpty() && !full)
-                        p.current =
-                            entries.firstOrNull { it.id == p.text("channel") } ?: entries.first()
+                    val priorChannels = channels
+                    val nextChannels = withContext(Dispatchers.Default) {
+                        val next = if (load.partial) (entries + priorChannels).distinctBy { it.id } else entries
+                        if (next == priorChannels) priorChannels else next
+                    }
+                    if (provider !== api || channels !== priorChannels) return@launch
+                    channels = nextChannels
+                    if (p.current.url.isEmpty() && !full) {
+                        val savedId = p.text("channel")
+                        p.current = entries.firstOrNull { it.id == savedId } ?: entries.first()
+                    }
                     if (page == 0 && !full && p.foreground && p.player == null) liveChannel()
                     if (Vault.saved(applicationContext) && !load.partial)
                         withContext(Dispatchers.IO) {
@@ -111,18 +169,11 @@ fun Main.loadSection(
                 } else catalogErrors = catalogErrors + (kind to "No US channels were found.")
             } else {
                 val series = kind == "series"
-                val restore =
+                val restore = withContext(Dispatchers.Default) {
                     if (series && prior.isNotBlank()) entries.find { it.seriesKey == prior }
                         ?: entries.singleOrNull { it.show == prior } else null
-                val other = p.catalog.filterNot { it.show.isNotBlank() == series }
-                val updatedSection =
-                    if (load.partial) {
-                        val previous = p.catalog.filter { it.show.isNotBlank() == series }
-                        (entries + previous).distinctBy {
-                            if (series && it.seriesId.isNotEmpty()) it.seriesKey else it.id
-                        }
-                    } else entries
-                p.catalog = if (other.isEmpty()) updatedSection else other + updatedSection
+                }
+                mergeSection(api, series, load) ?: return@launch
                 if (
                     Vault.saved(applicationContext) &&
                         !load.partial &&
@@ -140,6 +191,7 @@ fun Main.loadSection(
                         }
                     }
                 }
+                val restoreRequest = episodeRequest
                 val episodes =
                     if (restore != null && !loadingEpisodes && (page == 2 || resume))
                         try {
@@ -154,7 +206,7 @@ fun Main.loadSection(
                 if (
                     episodes.isNotEmpty() && restore != null && show.isEmpty() && !loadingEpisodes
                 ) {
-                    p.catalog = p.catalog.filterNot { it.seriesKey == restore.seriesKey } + episodes
+                    if (!replaceEpisodes(api, restore, episodes, restoreRequest)) return@launch
                     if (page == 2) show = restore.seriesKey
                 }
                 if (
@@ -286,6 +338,8 @@ internal object CatalogCache {
         for (kind in kinds) file(c, a, kind).delete()
     }
 
+    // Serialize large JSON allocations on IO workers to reduce peak heap pressure.
+    @Synchronized
     fun save(
         c: android.content.Context,
         a: Account,
@@ -357,6 +411,7 @@ internal object CatalogCache {
         }
     }
 
+    @Synchronized
     fun readKind(
         c: android.content.Context,
         a: Account,

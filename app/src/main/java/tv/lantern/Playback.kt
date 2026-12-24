@@ -47,7 +47,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
             )
     }
 
-    var catalog by mutableStateOf(Demo.titles())
+    var catalog by mutableStateOf(Demo.titles(), referentialEqualityPolicy())
     var current by mutableStateOf(Demo.channels.first())
     var player by mutableStateOf<ExoPlayer?>(null)
     var position by mutableLongStateOf(0)

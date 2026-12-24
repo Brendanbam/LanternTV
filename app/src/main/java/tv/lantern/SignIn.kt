@@ -56,24 +56,10 @@ fun Main.refreshCatalog(kind: String, category: VodCategory? = selectedVodCatego
                     api.loadCatalog(kind, categoryFirst = true, category = category)
                 }
             if (provider !== api) return@launch
-            val previous = p.catalog.filter { it.show.isNotBlank() == (kind == "series") }
+            val previous = mergeSection(api, kind == "series", load)?.previous ?: return@launch
             if (category != null && selectedVodCategories[kind] == null)
                 actorLibrary = actorLibrary + (kind to previous)
             if (category == null) actorLibrary = actorLibrary - kind
-            val other = p.catalog.filterNot { it.show.isNotBlank() == (kind == "series") }
-            val refreshed =
-                if (kind == "series") {
-                    val loadedEpisodes =
-                        previous.filter { it.seriesId.isEmpty() }.groupBy { it.seriesKey }
-                    load.items.flatMap { loadedEpisodes[it.seriesKey] ?: listOf(it) }
-                } else load.items
-            p.catalog =
-                other +
-                    if (load.partial)
-                        (refreshed + previous).distinctBy {
-                            if (kind == "series" && it.seriesId.isNotEmpty()) it.seriesKey else it.id
-                        }
-                    else refreshed
             selectedVodCategories =
                 if (category == null) selectedVodCategories - kind
                 else selectedVodCategories + (kind to category)
@@ -482,7 +468,7 @@ fun Main.openSeries(m: Item) {
         try {
             val items = providerRead { api.episodes(m) }
             if (request == episodeRequest && provider === api) {
-                p.catalog = p.catalog.filterNot { it.seriesKey == m.seriesKey } + items
+                if (!replaceEpisodes(api, m, items, request)) return@launch
                 if (page == 2 && !full) display()
             }
         } catch (e: CancellationException) {
