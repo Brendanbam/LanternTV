@@ -118,6 +118,7 @@ class Main : ComponentActivity() {
                     ?: "2.51"
             }
             .getOrDefault("2.51")
+    }
 
     fun checkUpdates(manual: Boolean = false) {
         if (checkingUpdate) return
