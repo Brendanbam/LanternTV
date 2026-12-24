@@ -864,11 +864,15 @@ fun Main.Live(wide: Boolean) {
     val liveCategories =
         remember(channels) {
             channels
-                .mapNotNull { it.genre.trim().takeIf { g -> g.isNotEmpty() } }
+                .mapNotNull { it.genre.trim().takeIf { g -> g.isNotEmpty() && !isNonEnglishLiveCategory(g) } }
                 .groupingBy { it }
                 .eachCount()
                 .entries
-                .sortedByDescending { it.value }
+                .sortedWith(
+                    compareBy<Map.Entry<String, Int>> { liveCategorySortRank(it.key) }
+                        .thenByDescending { it.value }
+                        .thenBy { it.key.lowercase() }
+                )
                 .map { it.key to it.value }
         }
 
@@ -968,7 +972,7 @@ fun Main.Live(wide: Boolean) {
                 liveCategories.filter { (cat, _) ->
                     q.isEmpty() ||
                         cat.contains(q, true) ||
-                        scrubTitle(cat, cleanOn).title.contains(q, true)
+                        formatLiveCategoryLabel(cat).contains(q, true)
                 }
             }
         Dialog(onDismissRequest = { pickingLiveCategory = false }) {
@@ -1048,7 +1052,7 @@ fun Main.Live(wide: Boolean) {
                             key = { (cat, _) -> "prov-$cat" },
                             contentType = { "category" },
                         ) { (cat, count) ->
-                            val label = scrubTitle(cat, cleanOn).title.ifBlank { cat }
+                            val label = formatLiveCategoryLabel(cat)
                             B("$label ($count)", providerCategory == cat, Modifier.fillMaxWidth()) {
                                 providerCategory = cat
                                 filter = "All"
@@ -1969,6 +1973,57 @@ private fun AboutAndCastSection(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+internal fun formatVodCategoryLabel(raw: String): String {
+    val stripped = raw.trim().replace(Regex("""(?i)^\[EN\]\s*"""), "").trim()
+    if (stripped.isEmpty()) return raw.trim()
+    val upper = stripped.uppercase(java.util.Locale.ROOT)
+    return when (upper) {
+        "MOVIES 4K" -> "Movies 4K"
+        "SERIES 4K" -> "Series 4K"
+        "HBO" -> "HBO"
+        "TVSHOWS" -> "TV Shows"
+        "UK SERIES" -> "UK Series"
+        "SCI-FI/FANTASY" -> "Sci-Fi / Fantasy"
+        "ACTION/WAR" -> "Action / War"
+        "DRAMA/ROMANCE" -> "Drama / Romance"
+        "CRIME/MYSTERY" -> "Crime / Mystery"
+        "FAMILY/CHILDREN" -> "Family / Children"
+        "MUSIC/CONCERT/FESTIVAL" -> "Music / Concert"
+        "AMAZON PRIME+" -> "Amazon Prime+"
+        "STAND-UP COMEDY" -> "Stand-Up Comedy"
+        else ->
+            stripped
+                .replace("/", " / ")
+                .replace(Regex("""\s{2,}"""), " ")
+                .split(' ')
+                .joinToString(" ") { w ->
+                    when (w.uppercase(java.util.Locale.ROOT)) {
+                        "4K", "HBO", "UK", "TV", "3D", "HD" -> w.uppercase(java.util.Locale.ROOT)
+                        "/" -> "/"
+                        else -> w.lowercase(java.util.Locale.ROOT).replaceFirstChar { it.uppercaseChar() }
+                    }
+                }
+    }
+}
+
+private fun vodQualityPriority(item: Item, series: Boolean): Int {
+    val raw = if (series) item.show.ifBlank { item.title } else item.title
+    val upper = raw.uppercase(java.util.Locale.ROOT)
+    val scrubbed = scrubTitle(raw, enabled = true, fallbackYear = item.releaseYear)
+    var score = 20
+    if ("4K" in scrubbed.badges || "UHD" in scrubbed.badges || upper.contains("[4K]") || item.genre.contains("4K", ignoreCase = true)) {
+        score += 20
+    }
+    if (isSubbedOrCamVodTitle(raw)) {
+        score -= if (upper.contains("CAM") || upper.contains("HDTS")) 70 else 50
+    }
+    if (item.artworkUrl != null) score += 5
+    return score
+}
+
+private fun isOldAnimeDump(item: Item): Boolean =
+    item.genre.contains("ANIME", ignoreCase = true) && item.releaseYear in 1..2015
+
 internal fun filterAndSortLibraryItems(
     list: List<Item>,
     query: String,
@@ -1986,17 +2041,44 @@ internal fun filterAndSortLibraryItems(
                         (if (series) it.displayShow else it.displayTitle).contains(qTrimmed, true))
             }
         }
+    val deduped =
+        matches
+            .groupBy { item ->
+                val raw = if (series) item.show.ifBlank { item.title } else item.title
+                val clean = scrubTitle(raw, enabled = true, fallbackYear = item.releaseYear).title.lowercase(java.util.Locale.ROOT)
+                "$clean|${item.releaseYear}"
+            }
+            .values
+            .map { group ->
+                if (group.size == 1) group.first()
+                else group.maxWith(
+                    compareBy<Item> { vodQualityPriority(it, series) }
+                        .thenBy { it.rating.trim().toDoubleOrNull() ?: 0.0 }
+                        .thenBy { it.addedAt }
+                )
+            }
     val sorted =
         when (sort) {
-            2 -> matches.sortedByDescending { it.releaseYear }
-            3 -> matches.sortedByDescending { it.addedAt }
+            4 ->
+                deduped.sortedWith(
+                    compareByDescending<Item> { it.rating.trim().toDoubleOrNull() ?: 0.0 }
+                        .thenByDescending { it.releaseYear }
+                        .thenByDescending { it.addedAt }
+                )
+            3 ->
+                deduped.sortedWith(
+                    compareBy<Item> { isSubbedOrCamVodTitle(if (series) it.show.ifBlank { it.title } else it.title) }
+                        .thenBy { isOldAnimeDump(it) }
+                        .thenByDescending { it.addedAt }
+                )
+            2 -> deduped.sortedByDescending { it.releaseYear }
             1 ->
-                matches.sortedBy {
+                deduped.sortedBy {
                     (if (series) it.displayShow else it.displayTitle).lowercase(
                         java.util.Locale.ROOT
                     )
                 }
-            else -> matches
+            else -> deduped
         }
     return sorted.distinctBy { it.id }
 }
@@ -2072,7 +2154,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                         key = { entry -> "vod-cat-val-${entry.id}" },
                         contentType = { "category" },
                     ) { entry ->
-                        B(entry.name, entry == activeCategory, Modifier.fillMaxWidth()) {
+                        B(formatVodCategoryLabel(entry.name), entry == activeCategory, Modifier.fillMaxWidth()) {
                             pickingCategory = false
                             refreshCatalog(kind, entry)
                         }
@@ -2228,7 +2310,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                                 ) { pickingCategory = true }
                         }
                         var choosingSort by remember { mutableStateOf(false) }
-                        val orders = listOf("Provider order", "A–Z", "Release year", "Recently added")
+                        val orders = listOf("Provider order", "A–Z", "Release year", "Recently added", "Top rated")
                         Box {
                             LibraryPill(
                                 if (wide) orders.getOrElse(sort) { orders.last() } + " ▾" else "Sort ▾",
@@ -3346,6 +3428,116 @@ fun Main.Editor(m: Item) {
     }
     if (msg != "") T(msg, 16, true, amber)
     B("Other titles") { editing = null }
+}
+
+internal fun isNonEnglishLiveCategory(category: String): Boolean {
+    val norm = category.trim().uppercase(java.util.Locale.ROOT)
+    return norm.contains("LATINO") ||
+        norm.contains("UNIVISION") ||
+        norm.contains("TELEMUNDO") ||
+        norm.contains("FRANÇAIS") ||
+        norm.contains("FRANCAIS") ||
+        norm.contains("ESPANOL") ||
+        norm.contains("ESPAÑOL") ||
+        norm.contains("VIX") ||
+        norm.contains("ACCOUT INFORMATION") ||
+        norm.contains("ACCOUNT INFORMATION")
+}
+
+internal fun formatLiveCategoryLabel(raw: String): String {
+    val stripped = raw.trim().replace(Regex("""(?i)^AM\s*\|\s*"""), "").trim()
+    if (stripped.isEmpty()) return raw.trim()
+    val regionPrefix =
+        when {
+            stripped.uppercase(java.util.Locale.ROOT).startsWith("USA ") -> "USA · "
+            stripped.uppercase(java.util.Locale.ROOT).startsWith("CANADA ") -> "Canada · "
+            else -> ""
+        }
+    val body =
+        stripped
+            .replace(Regex("""(?i)^(?:USA|CANADA)\s+"""), "")
+            .trim()
+    val upperBody = body.uppercase(java.util.Locale.ROOT)
+    val prettyBody =
+        when (upperBody) {
+            "KIDS&FAMLIY", "KIDS & FAMILY" -> "Kids & Family"
+            "24/7 SEREIS", "24/7 SERIES" -> "24/7 Series"
+            "PPV-LIVE EVENTS" -> "PPV & Live Events"
+            "METV & ION" -> "MeTV & ION"
+            "ESPN PLUS" -> "ESPN+"
+            "FOX SPORT" -> "Fox Sports"
+            "NBC SPORT" -> "NBC Sports"
+            "FANDUEL" -> "FanDuel"
+            "PLAY KIDZ" -> "Play Kidz"
+            "SPORTS/EVENTS" -> "Sports & Events"
+            "ABC", "CBS", "FOX", "NBC", "CW", "PBS", "ESPN", "NFL", "NHL", "NBA", "MLB", "NCAA", "MLS", "BTN", "HBO MAX" ->
+                upperBody
+            else ->
+                body
+                    .replace("&", " & ")
+                    .replace("/", " / ")
+                    .replace(Regex("""\s{2,}"""), " ")
+                    .split(' ')
+                    .joinToString(" ") { w ->
+                        when (w.uppercase(java.util.Locale.ROOT)) {
+                            "TV", "HD", "4K", "PPV", "VIP", "ION", "MY" -> w.uppercase(java.util.Locale.ROOT)
+                            "&", "/" -> w
+                            else -> w.lowercase(java.util.Locale.ROOT).replaceFirstChar { it.uppercaseChar() }
+                        }
+                    }
+        }
+    return regionPrefix + prettyBody
+}
+
+internal fun liveCategorySortRank(category: String): Int {
+    val norm = category.trim().uppercase().removePrefix("AM | ").trim()
+    return when {
+        // Tier 5: High-volume overflow / niche / non-English folders
+        norm.contains("FLO") ||
+            norm.contains("CINEMANIA") ||
+            norm.contains("24/7") ||
+            norm.contains("MILB") ||
+            norm.contains("OHL") ||
+            norm.contains("WHL") ||
+            norm.contains("QMJHL") ||
+            norm.contains("DIRTVISION") ||
+            norm.contains("VICTORY+") ||
+            norm.contains("TRILLER") ||
+            norm.contains("VIX") ||
+            norm.contains("LATINO") ||
+            norm.contains("UNIVISION") ||
+            norm.contains("TELEMUNDO") ||
+            norm.contains("FRANÇAIS") ||
+            norm.contains("FRANCAIS") -> 5
+        // Tier 0: Major US/CA Sports
+        norm == "USA SPORTS" ||
+            norm == "USA ESPN" ||
+            norm == "USA NFL" ||
+            norm == "USA NHL" ||
+            norm == "USA NBA" ||
+            norm == "USA MLB" ||
+            norm == "USA NCAA" ||
+            norm == "USA FOX SPORT" ||
+            norm == "USA NBC SPORT" ||
+            norm == "USA FANDUEL" ||
+            norm.startsWith("CANADA SPORTS") -> 0
+        // Tier 1: Core Entertainment & News
+        norm == "USA GENERAL" ||
+            norm == "USA ENTERTAINMENT" ||
+            norm == "USA NEWS" ||
+            norm == "USA CINEMA" ||
+            norm == "USA DOCUMENTARY" ||
+            norm.startsWith("USA KIDS") ||
+            norm == "CANADA GENERAL" ||
+            norm == "CANADA ENTERTAINMENT" ||
+            norm == "CANADA CINEMA" -> 1
+        // Tier 2: Major Broadcast Networks
+        norm in setOf("USA ABC", "USA CBS", "USA FOX", "USA NBC", "USA CW", "USA PBS", "USA MY", "USA METV & ION", "CANADA LOCAL CHANNELS") -> 2
+        // Tier 3: Streaming / Premium / PPV Sports
+        norm in setOf("USA HBO MAX", "USA HULU", "USA APPLE TV+", "USA PEACOCK", "USA PARAMOUNT", "USA MUSIC", "USA ESPN PLUS", "USA MAX PPV", "USA PPV-LIVE EVENTS", "USA BTN") -> 3
+        // Tier 4: Other US/Canada categories
+        else -> 4
+    }
 }
 
 /** Show either source as soon as it arrives. Keep provider precedence regardless of completion order. */

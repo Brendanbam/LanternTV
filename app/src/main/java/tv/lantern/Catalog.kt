@@ -26,6 +26,8 @@ fun hash(value: String): String {
 }
 
 private val releaseYearRegex = Regex("""[(]((?:19|20)[0-9]{2})[)]""")
+private val trailingHyphenReleaseYearRegex =
+    Regex("""\s+[-–—]\s+((?:19|20)[0-9]{2})(?:\s*[\[(][^\]\)]*[\])])*\s*$""")
 
 private fun computeReleaseYear(year: String, title: String): Int {
     if (year.length >= 4) {
@@ -40,8 +42,10 @@ private fun computeReleaseYear(year: String, title: String): Int {
     } else if (year.isNotEmpty()) {
         year.toIntOrNull()?.let { return it }
     }
-    if ('(' !in title) return 0
-    return releaseYearRegex.find(title)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    if ('(' !in title && '-' !in title && '–' !in title && '—' !in title) return 0
+    return releaseYearRegex.find(title)?.groupValues?.get(1)?.toIntOrNull()
+        ?: trailingHyphenReleaseYearRegex.find(title)?.groupValues?.get(1)?.toIntOrNull()
+        ?: 0
 }
 
 data class Span(val start: Long, val end: Long) {

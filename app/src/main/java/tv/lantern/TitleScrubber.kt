@@ -21,6 +21,17 @@ private val trailingRegionParenRegex =
 private val trailingTagParenRegex =
     Regex("""(?i)\s*\((MULTI[\s\-]?SUB|MULTI|SUBBED|DUBBED|CAM|TS|HDR10\+?|HDR|4K(?:\s+UHD)?|UHD|FHD|HD|HDTV|RAW|2160p|1080p|720p|NEW\s+SERIES)\)\s*$""")
 
+private val trailingTagBracketRegex =
+    Regex("""(?i)\s*\[(MULTI[\s\-]?SUB|MULTI[\s\-]?AUDIO|SUB|VOSTFR|CAM|HDCAM|HDTS|TS|HDR10\+?|HDR|4K(?:\s+UHD)?|UHD|FHD|HD|2160p|1080p|720p)\]\s*$""")
+
+private val trailingHyphenYearRegex = Regex("""^(.+?)\s+[-–—]\s+((?:19|20)\d{2})\s*$""")
+
+private val subbedOrCamVodRegex =
+    Regex("""(?i)(?:\[(?:MULTI[\s\-]?SUB|SUB|VOSTFR|CAM|HDCAM|HDTS)\]|\((?:MULTI[\s\-]?SUB|CAM)\))""")
+
+fun isSubbedOrCamVodTitle(title: String): Boolean =
+    subbedOrCamVodRegex.containsMatchIn(title)
+
 private val tagParenFollowedByAllCapsRegex =
     Regex("""^(.+?)\s+\((?i)(MULTI[\s\-]?SUB|MULTI|SUBBED|DUBBED)\)\s+([A-Z][A-Z\s.'\-]{3,})$""")
 
@@ -132,6 +143,12 @@ private fun computeScrubTitle(
             working = working.removeRange(tagMatch.range).trimEnd()
             continue
         }
+        val bracketMatch = trailingTagBracketRegex.find(working)
+        if (bracketMatch != null) {
+            addBadge(bracketMatch.groupValues[1])
+            working = working.removeRange(bracketMatch.range).trimEnd()
+            continue
+        }
         val qualMatch = trailingQualityWordRegex.find(working)
         if (qualMatch != null) {
             addBadge(qualMatch.groupValues[1])
@@ -162,8 +179,16 @@ private fun computeScrubTitle(
             val yearStr = yearMatch.groupValues[1]
             addBadge(yearStr)
             working = working.removeRange(yearMatch.range).replace(Regex("""\s{2,}"""), " ").trim()
-        } else if (fallbackYear > 0) {
-            addBadge(fallbackYear.toString())
+        } else {
+            val hyphenMatch = trailingHyphenYearRegex.find(working)
+            if (hyphenMatch != null) {
+                working = hyphenMatch.groupValues[1].trim()
+                val yearStr = hyphenMatch.groupValues[2]
+                addBadge(yearStr)
+                if (subtitle.isEmpty()) subtitle = yearStr
+            } else if (fallbackYear > 0) {
+                addBadge(fallbackYear.toString())
+            }
         }
     }
 

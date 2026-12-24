@@ -5,6 +5,31 @@ import java.util.Collections
 import java.util.LinkedHashMap
 import java.util.Locale
 
+private val asciiSeparatorTitleRegex = Regex("""^[#*=_\-\s]{3,}$""")
+private val decorativeSymbolTitleRegex = Regex("""[✦●★◆■▪▫•]+""")
+private val idleEventSlotRegex = Regex("""(?i)\[\s*EVENTS?\s+ONLY\s*\]|\(\s*EVENTS?\s+ONLY\s*\)""")
+private val backupChannelTitleRegex =
+    Regex("""(?i)(?:\bbackup\b|\bbk\d*\b|\[bk\d*\]|\(bk\d*\)|\[backup\]|\(backup\))""")
+private val spanishOrAltFeedRegex =
+    Regex("""(?i)(?:\(esp\)|\[esp\]|\ben\s+espa[nñ]ol\b|\bdeportes\b|\blatin\s+espn\b|\buniverso\b|\btelemundo\b)""")
+
+fun isDecorativeSeparatorTitle(title: String): Boolean {
+    val t = title.trim()
+    if (t.isEmpty()) return true
+    if (t.equals("Account Information", ignoreCase = true)) return true
+    if (asciiSeparatorTitleRegex.containsMatchIn(t)) return true
+    return decorativeSymbolTitleRegex.containsMatchIn(t)
+}
+
+fun isIdleEventSlotTitle(title: String): Boolean =
+    idleEventSlotRegex.containsMatchIn(title)
+
+fun isBackupChannelTitle(title: String): Boolean =
+    backupChannelTitleRegex.containsMatchIn(title)
+
+fun isSpanishOrAlternateFeed(title: String): Boolean =
+    spanishOrAltFeedRegex.containsMatchIn(title)
+
 /**
  * Brand metadata for major TV networks so channels without artwork or with broken logos
  * can render crisp, recognizable network badges.
@@ -117,6 +142,30 @@ object ChannelBrandCatalog {
             BrandRule(
                 ChannelBrandInfo("sky_sports", "SKY", Color(0xFF0072C9), Color(0xFFE11D48)),
                 exactOrPrefixTerms = listOf("sky sports", "sky news", "sky cinema"),
+            ),
+            BrandRule(
+                ChannelBrandInfo("detroit_sportsnet", "DET", Color(0xFFCE1126), Color(0xFF141822)),
+                exactOrPrefixTerms = listOf("detroit sportsnet"),
+            ),
+            BrandRule(
+                ChannelBrandInfo("chsn", "CHSN", Color(0xFFCF0A2C), Color(0xFF141822)),
+                exactOrPrefixTerms = listOf("chicago sports network", "chsn"),
+            ),
+            BrandRule(
+                ChannelBrandInfo("schn", "SCHN", Color(0xFFCE1141), Color(0xFF141822)),
+                exactOrPrefixTerms = listOf("space city home network"),
+            ),
+            BrandRule(
+                ChannelBrandInfo("marquee", "MARQ", Color(0xFF0E3386), Color(0xFF141822)),
+                exactOrPrefixTerms = listOf("marquee sports network"),
+            ),
+            BrandRule(
+                ChannelBrandInfo("altitude", "ALT", Color(0xFF6F263D), Color(0xFF141822)),
+                exactOrPrefixTerms = listOf("altitude sports"),
+            ),
+            BrandRule(
+                ChannelBrandInfo("sny", "SNY", Color(0xFF002D72), Color(0xFFFF5910)),
+                exactOrPrefixTerms = listOf("sportsnet new york", "sny"),
             ),
             BrandRule(
                 ChannelBrandInfo("tsn", "TSN", Color(0xFFDC2626), Color(0xFF18181B)),

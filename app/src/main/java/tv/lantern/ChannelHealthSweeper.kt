@@ -302,12 +302,18 @@ class ChannelHealthSweeper @JvmOverloads constructor(
             val status: StreamHealthStatus,
             val degraded: Boolean,
             val healthScore: Int,
+            val isBackup: Boolean,
+            val isIdleEvent: Boolean,
+            val isSpanish: Boolean,
+            val qualityRank: Int,
+            val isEast: Boolean,
         )
 
         val evaluated = ArrayList<Evaluated>(channels.size)
         val familiesWithNonDead = HashSet<String>()
 
         for ((index, item) in channels.withIndex()) {
+            if (isDecorativeSeparatorTitle(item.title)) continue
             val status = getStreamStatus(item)
             val family = channelFamilyKey(item)
             val degraded = mirrorHealth?.isDegraded(item.id) == true
@@ -315,10 +321,35 @@ class ChannelHealthSweeper @JvmOverloads constructor(
             if (status != StreamHealthStatus.DEAD) {
                 familiesWithNonDead.add(family)
             }
-            evaluated.add(Evaluated(item, index, family, status, degraded, score))
+            val cleaned = ChannelCleaner.cleanChannel(item)
+            val qRank =
+                when {
+                    "4K" in cleaned.qualityBadges || "UHD" in cleaned.qualityBadges || "2160P" in cleaned.qualityBadges -> 4
+                    "FHD" in cleaned.qualityBadges || "1080P" in cleaned.qualityBadges -> 3
+                    "HD" in cleaned.qualityBadges || "720P" in cleaned.qualityBadges -> 2
+                    "SD" in cleaned.qualityBadges -> 0
+                    else -> 1
+                }
+            val upperTitle = item.title.uppercase(Locale.ROOT)
+            evaluated.add(
+                Evaluated(
+                    item = item,
+                    originalIndex = index,
+                    family = family,
+                    status = status,
+                    degraded = degraded,
+                    healthScore = score,
+                    isBackup = cleaned.isBackupFeed || isBackupChannelTitle(item.title),
+                    isIdleEvent = isIdleEventSlotTitle(item.title),
+                    isSpanish = isSpanishOrAlternateFeed(item.title),
+                    qualityRank = qRank,
+                    isEast = upperTitle.contains("EAST"),
+                )
+            )
         }
 
         val working = ArrayList<Evaluated>(evaluated.size)
+        val idleEventList = ArrayList<Evaluated>()
         val degradedList = ArrayList<Evaluated>()
         val deadList = ArrayList<Evaluated>()
 
@@ -330,13 +361,15 @@ class ChannelHealthSweeper @JvmOverloads constructor(
                 deadList.add(entry)
             } else if (entry.degraded) {
                 degradedList.add(entry)
+            } else if (entry.isIdleEvent) {
+                idleEventList.add(entry)
             } else {
                 working.add(entry)
             }
         }
 
         // Within working feeds, preserve relative order across different channel families while
-        // promoting confirmed-healthy / higher-MirrorHealth mirrors within the same family.
+        // promoting confirmed-healthy, primary (non-backup), English, higher-quality feeds.
         if (working.size > 1) {
             val familyBuckets = HashMap<String, MutableList<Evaluated>>()
             for (entry in working) {
@@ -345,6 +378,10 @@ class ChannelHealthSweeper @JvmOverloads constructor(
             val comparator =
                 compareBy<Evaluated>(
                     { it.status != StreamHealthStatus.HEALTHY },
+                    { it.isBackup },
+                    { it.isSpanish },
+                    { -it.qualityRank },
+                    { !it.isEast },
                     { -it.healthScore },
                     { it.originalIndex },
                 )
@@ -369,9 +406,10 @@ class ChannelHealthSweeper @JvmOverloads constructor(
             degradedList.sortWith(compareBy<Evaluated>({ -it.healthScore }, { it.originalIndex }))
         }
 
-        val result = ArrayList<Item>(working.size + degradedList.size + deadList.size)
+        val result = ArrayList<Item>(working.size + degradedList.size + idleEventList.size + deadList.size)
         working.forEach { result.add(it.item) }
         degradedList.forEach { result.add(it.item) }
+        idleEventList.forEach { result.add(it.item) }
         deadList.forEach { result.add(it.item) }
         return result
     }

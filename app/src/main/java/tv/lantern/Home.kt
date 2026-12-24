@@ -75,11 +75,25 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
     val continuing = remember(catalog, account, p.revision) { libraryState.continuing(catalog, account).distinctBy { it.id } }
     val saved = remember(catalog, account, p.revision) { libraryState.bookmarks(catalog, account).distinctBy { it.id } }
     val prefsSnapshot = remember(p.revision) { p.prefs.all }
-    val latest = remember(catalog) { catalog.sortedByDescending { it.addedAt } }
-    val movies = remember(latest) { latest.asSequence().filter { it.show.isBlank() }.take(14).toList() }
+    val movies =
+        remember(catalog) {
+            filterAndSortLibraryItems(
+                catalog.filter { it.show.isBlank() && !it.live },
+                query = "",
+                genre = "All",
+                sort = 3,
+                series = false,
+            ).take(14)
+        }
     val shows =
-        remember(latest) {
-            latest.asSequence().filter { it.show.isNotBlank() }.distinctBy { it.seriesKey }.take(14).toList()
+        remember(catalog) {
+            filterAndSortLibraryItems(
+                catalog.filter { it.show.isNotBlank() },
+                query = "",
+                genre = "All",
+                sort = 3,
+                series = true,
+            ).take(14)
         }
     val favorites =
         remember(channels, p.revision) {
@@ -108,13 +122,27 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         remember(catalog, p.revision) {
             buildFranchiseCollections(catalog, p.flag("cleanTitles", true))
         }
-    val recommendations = remember(latest, continuing, saved) {
-        moreLikeThese(latest, continuing + saved)
+    val recommendations = remember(movies, shows, continuing, saved) {
+        moreLikeThese((movies + shows), continuing + saved)
     }
     val smartRows =
         remember(catalog) {
-            val allMovies = catalog.filter { it.show.isBlank() && !it.live }
-            val allShows = catalog.filter { it.show.isNotBlank() }.distinctBy { it.seriesKey }
+            val allMovies =
+                filterAndSortLibraryItems(
+                    catalog.filter { it.show.isBlank() && !it.live },
+                    query = "",
+                    genre = "All",
+                    sort = 3,
+                    series = false,
+                )
+            val allShows =
+                filterAndSortLibraryItems(
+                    catalog.filter { it.show.isNotBlank() },
+                    query = "",
+                    genre = "All",
+                    sort = 3,
+                    series = true,
+                )
             buildSmartRows(allMovies, allShows)
         }
     var openCollection by remember { mutableStateOf<Pair<String, List<Item>>?>(null) }

@@ -223,15 +223,25 @@ fun networkOptions(game: Match, channels: List<Item>) =
         game.networks.any { n -> n.length >= 2 && !n.contains("+") && words(n) in words(c.title) }
     }
 
-private val separatorChannelRegex = Regex("""^[#*=_\-\s]{3,}""")
-
 private fun isSeparatorChannel(c: Item): Boolean =
-    c.url.isBlank() || separatorChannelRegex.containsMatchIn(c.title.trim())
+    c.url.isBlank() || isDecorativeSeparatorTitle(c.title) || isIdleEventSlotTitle(c.title)
+
+private val numberedEventSlotRegex =
+    Regex("""(?i)\b(?:espn\s*(?:\+|plus)|peacock\s+ppv|paramount\s+ppv|max\s+ppv|dazn\s+us|nfl\s+live|nba\s+live(?:\s*\[km\])?|nhl\s+live|mlb\s+live|ncaaf|ncaam)\s*\d{1,4}\b""")
+
+private val spinOffExclusionRegex =
+    Regex("""(?i)\b(?:cbsn|cbs\s+news|cbs\s+sports\s+hq|cbs\s+sports\s+golazo|fox\s+news|fox\s+business|fox\s+soul|fox\s+weather|fox\s+soccer|fox\s+deportes|nbc\s+news|nbc\s+lx|nbc\s+universo|nbc\s+golf|abc\s+localish|abc\s+news)\b""")
+
+private val espnSpinOffRegex =
+    Regex("""(?i)\b(?:espn\s*\+|espn\s+plus|espn\s*2|espn\s+news|espnews|espn\s*u|espnu|espn\s+sec|espn\s+deportes|espn8|espn\s+play)\b""")
 
 private fun networkAliases(network: String): List<String> {
     val norm = network.trim().uppercase()
     val aliases =
         when (norm) {
+            "ESPN" -> listOf("espn 1", "espn")
+            "ESPN2" -> listOf("espn 2", "espn2")
+            "ESPNU" -> listOf("espn u", "espnu")
             "ESPN+" -> listOf("espn+", "espn plus")
             "CBSSN" -> listOf("cbssn", "cbs sports network", "cbs sports")
             "FS1" -> listOf("fs1", "fox sports 1")
@@ -251,7 +261,9 @@ private fun networkAliases(network: String): List<String> {
             "NBCSCH" -> listOf("nbc sports chicago", "nbcs chicago", "nbcsch")
             "SN", "SN1", "SNW", "SNO", "SNP", "SNE" -> return listOf("sportsnet")
             "SPECTRUM SPORTSNET", "SPSN" -> listOf("spectrum sports", "spectrum sportsnet")
-            "FDSN", "BALLY" -> listOf("fanduel sports", "bally sports")
+            "FDSN", "BALLY" -> listOf("detroit sportsnet", "fanduel sports", "bally sports")
+            "CHSN" -> listOf("chicago sports network", "chsn")
+            "SCHN" -> listOf("space city home network")
             "YES" -> return listOf("yes network")
             "USA" -> return listOf("usa network")
             else -> emptyList()
@@ -335,14 +347,19 @@ fun matchGameChannels(game: Match, now: List<Airing>, channels: List<Item>): Lis
         addAll(tier3)
     }
 
-    // 4. Broadcast network aliases (e.g., ESPN+, NBCSCA, CBSSN, FS1, TNT, NBA TV)
+    // 4. Broadcast network aliases (e.g., ESPN, CBSSN, FS1, TNT, NBA TV)
     val aliases = game.networks.flatMap(::networkAliases).distinct()
     if (aliases.isNotEmpty()) {
         val tier4 =
             validChannels.filter { c ->
+                if (numberedEventSlotRegex.containsMatchIn(c.title)) return@filter false
+                if (spinOffExclusionRegex.containsMatchIn(c.title)) return@filter false
                 val titleWords = words(c.title)
                 aliases.any { alias ->
-                    if (alias == "espn+") {
+                    if (alias == "espn" || alias == "espn 1") {
+                        !espnSpinOffRegex.containsMatchIn(c.title) &&
+                            " ${words(alias).trim()} " in titleWords
+                    } else if (alias == "espn+") {
                         c.title.contains("espn+", ignoreCase = true) || " espn plus " in titleWords
                     } else {
                         " ${words(alias).trim()} " in titleWords

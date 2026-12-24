@@ -166,7 +166,7 @@ private val knownTeams: List<TeamRosterEntry> = buildList {
     add(teamEntry("NHL", "Carolina Hurricanes", "CAR", "canes", "carolina"))
     add(teamEntry("NHL", "Chicago Blackhawks", "CHI", "blackhawks", "chicago"))
     add(teamEntry("NHL", "Colorado Avalanche", "COL", "avs", "colorado"))
-    add(teamEntry("NHL", "Columbus Blue Jackets", "CBJ", "blue jackets", "jackets", "columbus"))
+    add(teamEntry("NHL", "Columbus Blue Jackets", "CBJ", "blue jackets", "jackets", "columbus", "columb blue jackets"))
     add(teamEntry("NHL", "Dallas Stars", "DAL", "dallas"))
     add(teamEntry("NHL", "Detroit Red Wings", "DET", "red wings", "wings", "det red wings"))
     add(teamEntry("NHL", "Edmonton Oilers", "EDM", "edmonton"))
@@ -720,6 +720,13 @@ fun parseSportsMatchup(
     programDescription: String = "",
     channelCategory: String = "",
 ): ParsedSportsMatchup? {
+    if (isDecorativeSeparatorTitle(channelTitle) || isIdleEventSlotTitle(channelTitle)) return null
+    if (channelTitle.contains("•") || programTitle.contains("•")) return null
+    val replayOrStudioRegex =
+        Regex("""(?i)\b(?:full\s+game|202[0-5]\s+(?:divisional|wk|week)|good\s+morning\s+football|nfl\s+live|nfl\s+fantasy\s+live|nba\s+layup\s+lines|nba\s+tip[_\s]off|pat\s+mcafee|ncaa\s+women.s\s+basketball)\b""")
+    if (replayOrStudioRegex.containsMatchIn(channelTitle) || replayOrStudioRegex.containsMatchIn(programTitle)) {
+        return null
+    }
     // Reject non-game shows in channel or program title immediately
     if (channelTitle.isNotBlank() && nonGamePattern.containsMatchIn(channelTitle)) return null
     if (programTitle.isNotBlank() && nonGamePattern.containsMatchIn(programTitle)) return null
@@ -1090,7 +1097,7 @@ fun enrichAndRankSportsMatches(
 
     val detected = mutableListOf<LiveChannelGame>()
     for (channel in channels) {
-        if (channel.url.isBlank() || separatorChannelCheck.containsMatchIn(channel.title.trim())) continue
+        if (channel.url.isBlank() || isDecorativeSeparatorTitle(channel.title) || isIdleEventSlotTitle(channel.title)) continue
         val currentProgram =
             if (channel.channel.isNotBlank()) {
                 programs[channel.channel].orEmpty().firstOrNull { it.start <= nowMs && it.stop > nowMs }

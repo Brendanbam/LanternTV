@@ -314,9 +314,74 @@ private val englishCollections =
         "TOP IMDB/OSCAR MOVIES",
     )
 
-private fun isEnglishVodGroup(name: String): Boolean {
+private val excludedEnglishVodGroups =
+    setOf(
+        "[EN] TURKISH SERIES",
+        "[EN] KOREAN SERIES",
+        "[EN] WORLD CUP 2026",
+        "[EN] 3D MOVIES",
+        "[EN] YOGA/EXERCISE/FITNESS",
+        "[EN] QUIBI ORIGINALS",
+    )
+
+internal fun isEnglishVodGroup(name: String): Boolean {
     val label = name.trim().uppercase(java.util.Locale.ROOT).replace(whitespaceRegex, " ")
+    if (label in excludedEnglishVodGroups) return false
     return englishPrefix.containsMatchIn(label) || label in englishCollections
+}
+
+internal fun vodCategorySortRank(name: String, series: Boolean): Int {
+    val norm =
+        name.trim()
+            .uppercase(java.util.Locale.ROOT)
+            .replace(Regex("""^\[EN\]\s*"""), "")
+            .replace(whitespaceRegex, " ")
+            .trim()
+    return if (series) {
+        when {
+            norm == "SERIES 4K" || norm == "4K" || norm == "LATEST SERIES" -> 0
+            norm.startsWith("NETFLIX") ||
+                norm.startsWith("AMAZON PRIME") ||
+                norm.startsWith("HULU") ||
+                norm.startsWith("HBO") ||
+                norm.startsWith("APPLE") ||
+                norm.startsWith("DISNEY") -> 1
+            norm in setOf("SERIES", "TVSHOWS", "TV SHOWS", "UK SERIES", "CLASSIC SERIES") -> 2
+            norm in setOf("DOCUMENTARY", "KIDS") -> 3
+            else -> 4
+        }
+    } else {
+        when {
+            norm == "MOVIES 4K" || norm == "4K" || norm == "NEW RELEASES" -> 0
+            norm.startsWith("NETFLIX") ||
+                norm.startsWith("HBO") ||
+                norm.startsWith("AMAZON PRIME") ||
+                norm.startsWith("DISNEY") && !norm.contains("SHORTS") ||
+                norm.startsWith("APPLE") -> 1
+            norm in
+                setOf(
+                    "ACTION/WAR",
+                    "THRILLER",
+                    "COMEDY",
+                    "DRAMA/ROMANCE",
+                    "CRIME/MYSTERY",
+                    "SCI-FI/FANTASY",
+                    "ADVENTURE",
+                    "SUPER HEROS",
+                ) -> 2
+            norm in
+                setOf(
+                    "CLASSIC",
+                    "WESTERN",
+                    "FAMILY/CHILDREN",
+                    "DOCUMENTARY",
+                    "HORROR",
+                    "STAND-UP COMEDY",
+                    "BRITISH",
+                ) -> 3
+            else -> 4
+        }
+    }
 }
 
 class Xtream(
@@ -474,10 +539,12 @@ class Xtream(
                 id.numeric() && usChannel(mapOf("group-title" to name), "", "")
             }
             else
-                groups.entries.filter { (id, name) ->
-                    id.numeric() &&
-                        (includeUntaggedVod || isUSVodGroup(name) || isEnglishVodGroup(name))
-                }
+                groups.entries
+                    .filter { (id, name) ->
+                        id.numeric() &&
+                            (includeUntaggedVod || isUSVodGroup(name) || isEnglishVodGroup(name))
+                    }
+                    .sortedBy { (_, name) -> vodCategorySortRank(name, series) }
 
         val available = eligible.map { VodCategory(it.key, it.value) }
         val englishCatalog = !live && available.any { isEnglishVodGroup(it.name) }

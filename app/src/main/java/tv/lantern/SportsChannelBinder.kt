@@ -31,7 +31,32 @@ private val binderSportsExtraRegex =
         """(?i)\b(espn\+?|fs[12]|fox\s+sports|cbs\s+sports|cbssn|nbc\s+sports|nbcsn|nbcs[a-z]{1,3}|tsn\d*|rds|tva\s+sports|sportsnet|sn\s*(?:1|one|360|east|west|ontario|pacific)|nesn|msg|yes\s+network|bally\s+sports|fanduel\s+sports|bein\s+sports?|sky\s+sports|sec\s+network|secn|acc\s+network|accn|big\s+ten|btn|nba\s+tv|nbatv|nhl\s+network|nhln|nfl\s+network|nfln|mlb\s+network|mlbn|redzone|center\s+ice|league\s+pass|sunday\s+ticket|extra\s+innings|ppv)\b"""
     )
 
-private val binderBackupRegex = Regex("""(?i)(?:\bbackup\b|\bbk\b|\[bk\]|\(bk\)|\(backup\)|\[backup\])""")
+private val binderBackupRegex = Regex("""(?i)(?:\bbackup\b|\bbk\d*\b|\[bk\d*\]|\(bk\d*\)|\(backup\)|\[backup\])""")
+
+private val binderNumberedSlotRegex =
+    Regex("""(?i)\b(?:espn\s*(?:\+|plus)|peacock\s+ppv|paramount\s+ppv|max\s+ppv|dazn\s+us|nfl\s+live|nba\s+live(?:\s*\[km\])?|nhl\s+live|mlb\s+live|ncaaf|ncaam)\s*\d{1,4}\b""")
+
+private val binderSpinOffRegex =
+    Regex("""(?i)\b(?:cbsn|cbs\s+news|cbs\s+sports\s+hq|cbs\s+sports\s+golazo|fox\s+news|fox\s+business|fox\s+soul|fox\s+weather|fox\s+soccer|fox\s+deportes|nbc\s+news|nbc\s+lx|nbc\s+universo|nbc\s+golf|abc\s+localish|abc\s+news)\b""")
+
+private val binderEspnSpinOffRegex =
+    Regex("""(?i)\b(?:espn\s*\+|espn\s+plus|espn\s*2|espn\s+news|espnews|espn\s*u|espnu|espn\s+sec|espn\s+deportes|espn8|espn\s+play)\b""")
+
+private val binderReplayStudioRegex =
+    Regex("""(?i)\b(?:full\s+game|202[0-5]\s+(?:divisional|wk|week)|good\s+morning\s+football|football:\s*nfl\s+live|nfl\s+fantasy\s+live|nba\s+layup\s+lines|nba\s+tip[_\s]off|pat\s+mcafee)\b""")
+
+private val binderLocalCallsignRegex = Regex("""\([WK][A-Z]{2,4}(?:-[A-Z0-9]+)?\)""")
+
+private val binderKnownTeamCities =
+    listOf(
+        "detroit", "green bay", "chicago", "new york", "boston", "philadelphia", "dallas", "denver",
+        "seattle", "houston", "miami", "atlanta", "baltimore", "pittsburgh", "tampa bay", "tampa",
+        "minnesota", "san francisco", "los angeles", "kansas city", "buffalo", "cincinnati",
+        "cleveland", "indianapolis", "jacksonville", "las vegas", "new orleans", "nashville",
+        "phoenix", "portland", "sacramento", "orlando", "charlotte", "milwaukee", "memphis",
+        "oklahoma city", "salt lake", "san antonio", "st louis", "columbus", "raleigh",
+        "washington", "toronto", "montreal", "ottawa", "edmonton", "calgary", "vancouver", "winnipeg",
+    )
 
 private val binderLeagueChannelPatterns: Map<String, Regex> =
     mapOf(
@@ -95,6 +120,14 @@ private val binderNationalBrands =
 
 private val binderRsnTeamHints: List<Pair<Regex, Set<String>>> =
     listOf(
+        Regex("""(?i)\bdetroit\s+sportsnet\b""") to setOf("red wings", "pistons", "tigers"),
+        Regex("""(?i)\b(?:chicago\s+sports\s+network|chsn)\b""") to setOf("blackhawks", "bulls", "white sox"),
+        Regex("""(?i)\bspace\s+city\s+home\s+network\b""") to setOf("rockets", "astros"),
+        Regex("""(?i)\bmarquee\s+sports\s+network\b""") to setOf("cubs"),
+        Regex("""(?i)\baltitude\s+sports\b""") to setOf("avalanche", "nuggets"),
+        Regex("""(?i)\b(?:sportsnet\s+new\s+york|sny)\b""") to setOf("mets"),
+        Regex("""(?i)\byes\s+network\b""") to setOf("yankees", "nets"),
+        Regex("""(?i)\bmsg\b""") to setOf("knicks", "rangers", "islanders", "devils", "sabres"),
         Regex("""(?i)\bnesn\b""") to setOf("bruins", "red sox"),
         Regex("""(?i)\brds\b""") to setOf("canadiens"),
         Regex("""(?i)\b(?:nbc\s+sports\s+california|nbcs\s*ca|nbcsca)\b""") to setOf("sharks", "kings"),
@@ -153,7 +186,7 @@ private fun binderNetworkAliases(network: String): List<String> {
             "NBCSCH" -> listOf("nbc sports chicago", "nbcs chicago", "nbcsch")
             "SN", "SN1", "SNW", "SNO", "SNP", "SNE" -> return listOf("sportsnet")
             "SPECTRUM SPORTSNET", "SPSN" -> listOf("spectrum sports", "spectrum sportsnet")
-            "FDSN", "BALLY" -> listOf("fanduel sports", "bally sports")
+            "FDSN", "BALLY" -> listOf("detroit sportsnet", "fanduel sports", "bally sports")
             "YES" -> return listOf("yes network")
             "USA" -> return listOf("usa network")
             else -> emptyList()
@@ -214,9 +247,11 @@ private fun sideMatchTerms(side: Side, allowGenericSingle: Boolean): List<String
 
 private fun computeQualityScore(titleWords: String): Int {
     var score = 0
-    if (" 4k " in titleWords || " uhd " in titleWords || " 2160p " in titleWords) score += 15
-    else if (" fhd " in titleWords || " 1080p " in titleWords) score += 10
-    else if (" hd " in titleWords || " 720p " in titleWords) score += 5
+    if (" 4k " in titleWords || " uhd " in titleWords || " 2160p " in titleWords) score += 30
+    else if (" fhd " in titleWords || " 1080p " in titleWords) score += 15
+    else if (" hd " in titleWords || " 720p " in titleWords) score += 8
+    if (" east " in titleWords) score += 10
+    if (" sd " in titleWords) score -= 20
     return score
 }
 
@@ -274,7 +309,7 @@ class SportsChannelIndex(
         val allSports = mutableListOf<IndexedChannel>()
 
         for (c in channels) {
-            if (c.url.isBlank() || binderSeparatorChannelRegex.containsMatchIn(c.title.trim())) continue
+            if (c.url.isBlank() || isDecorativeSeparatorTitle(c.title) || isIdleEventSlotTitle(c.title)) continue
             if (c.id in validById) continue
 
             val titleWords = binderWords(c.title)
@@ -495,6 +530,7 @@ class SportsChannelIndex(
             val pool1 = candidatesForTeamTerms(twoSideTerms[1])
             val smallerPool = if (pool0.size <= pool1.size) pool0 else pool1
             for (ch in smallerPool) {
+                if (binderReplayStudioRegex.containsMatchIn(ch.item.title)) continue
                 val text = if (ch.nowWords.length <= 1) ch.titleWords else "${ch.titleWords}${ch.nowWords}"
                 if (twoSideTerms.all { terms -> terms.any { t -> " $t " in text } }) {
                     recordCandidate(ch, 300)
@@ -508,6 +544,7 @@ class SportsChannelIndex(
             val leagueWord = binderWords(game.league).trim()
             for (terms in distinctiveTeams) {
                 for (ch in candidatesForTeamTerms(terms)) {
+                    if (binderReplayStudioRegex.containsMatchIn(ch.item.title)) continue
                     val isLeagueOrSports =
                         ch.isSports || (leagueWord.length >= 2 && " $leagueWord " in ch.metaWords)
                     if (!isLeagueOrSports) continue
@@ -526,13 +563,13 @@ class SportsChannelIndex(
                 val espnPlusBucket = byTitleToken["espn+"]
                 if (espnPlusBucket != null) {
                     for (ch in espnPlusBucket) {
-                        if (ch.hasEspnPlus) recordCandidate(ch, 100)
+                        if (ch.hasEspnPlus && !binderNumberedSlotRegex.containsMatchIn(ch.item.title)) recordCandidate(ch, 100)
                     }
                 }
                 val plusBucket = byTitleToken["plus"]
                 if (plusBucket != null) {
                     for (ch in plusBucket) {
-                        if (" espn plus " in ch.titleWords) recordCandidate(ch, 100)
+                        if (" espn plus " in ch.titleWords && !binderNumberedSlotRegex.containsMatchIn(ch.item.title)) recordCandidate(ch, 100)
                     }
                 }
             } else {
@@ -542,6 +579,9 @@ class SportsChannelIndex(
                     aliasNorm.split(' ').filter { it.length >= 2 }.maxByOrNull { it.length } ?: continue
                 val bucket = byTitleToken[keyWord] ?: continue
                 for (ch in bucket) {
+                    if (binderNumberedSlotRegex.containsMatchIn(ch.item.title)) continue
+                    if (binderSpinOffRegex.containsMatchIn(ch.item.title)) continue
+                    if ((aliasNorm == "espn" || aliasNorm == "espn 1") && binderEspnSpinOffRegex.containsMatchIn(ch.item.title)) continue
                     if (" $aliasNorm " in ch.titleWords) {
                         recordCandidate(ch, 100)
                     }
@@ -628,12 +668,31 @@ class SportsChannelIndex(
                 rawLabel
             }
 
+        val isSpanish = isSpanishOrAlternateFeed(ch.title)
+        val hasLocalCallsign = binderLocalCallsignRegex.containsMatchIn(ch.title)
+        val gameCities =
+            game.sides.mapNotNull { side ->
+                val w = binderWords(side.name)
+                binderKnownTeamCities.firstOrNull { city -> " $city " in w }
+            }
+        val matchesTeamCity =
+            hasLocalCallsign && gameCities.any { city -> " $city " in candidate.indexed.titleWords }
+        val isNationalFeed = !hasLocalCallsign && candidate.tierScore == 100
+        val cityOrNationalBonus =
+            when {
+                matchesTeamCity -> 75
+                isNationalFeed -> 60
+                hasLocalCallsign -> -45
+                else -> 0
+            }
+        val penalty = (if (candidate.indexed.isBackup) 90 else 0) + (if (isSpanish) 120 else 0)
         val totalScore =
             candidate.tierScore +
                 candidate.indexed.qualityScore +
                 (if (feedBadge.endsWith("Feed") && feedBadge != "Live Feed" && feedBadge != "National Feed") 15 else 0) +
-                (if (networkBadge.isNotBlank()) 5 else 0) -
-                (if (candidate.indexed.isBackup) 150 else 0)
+                (if (networkBadge.isNotBlank()) 5 else 0) +
+                cityOrNationalBonus -
+                penalty
 
         return ChannelFeedChoice(
             channel = ch,
