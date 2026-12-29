@@ -1,4 +1,13 @@
-# Lantern TV US · 2.34
+# Lantern TV US · 2.54
+
+## New in 2.54
+
+- Home reuses featured shelves and franchise collections when you return to an unchanged library. Large movie and TV grids prepare rows in the background.
+- Featured artwork has stronger text contrast. Compact layouts give actions, team names and video controls more room.
+- Guide highlights rank each event group once. Failed poster requests respect the network client’s cooldown.
+- Videos with an unknown duration keep Resume without showing a guessed percentage.
+
+Install LanternTV-US-v2.54.apk over v2.53 to keep your settings.
 
 ## New in 2.34
 
