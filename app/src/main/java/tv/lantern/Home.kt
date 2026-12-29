@@ -102,6 +102,24 @@ internal fun buildHomeShelves(catalog: List<Item>): HomeShelves {
     return HomeShelves(movies.take(14), shows.take(14), buildSmartRows(movies, shows))
 }
 
+// Keep one snapshot above tab navigation. Personal rows and playback progress
+// remain live. A new provider list or title preference creates new lazy values.
+internal class HomeCatalog(val items: List<Item>, clean: Boolean) {
+    val shelves = lazy { buildHomeShelves(items) }
+    val franchises = lazy { buildFranchiseCollections(items, clean) }
+}
+
+@Composable
+internal fun Main.rememberHomeCatalog(): HomeCatalog {
+    val items = p.catalog
+    val clean = p.flag("cleanTitles", true)
+    return remember(LibraryKey(items), clean) { HomeCatalog(items, clean) }
+}
+
+@Composable
+private fun <T : Any> Lazy<T>.onWorker(): T? =
+    if (isInitialized()) value else libraryResult(this) { value }
+
 internal class HomeGuide(
     val current: List<Airing>,
     val later: List<Airing>,
@@ -136,14 +154,18 @@ internal fun splitHomeGuide(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp) {
+internal fun Main.OpenHome(
+    savedOnly: Boolean,
+    wide: Boolean,
+    overlayTopInset: Dp = 74.dp,
+    snapshot: HomeCatalog = rememberHomeCatalog(),
+) {
     val account = provider?.account
-    val catalog = p.catalog
+    val catalog = snapshot.items
     val source = LibraryKey(catalog)
     val live = channels
     val liveKey = LibraryKey(live)
     val prefsSnapshot = remember(p.revision) { p.prefs.all }
-    val clean = p.flag("cleanTitles", true)
     val state = libraryState
     val personal = libraryResult(source, account, p.revision, savedOnly) {
         val history = if (savedOnly) emptyList() else state.continuing(catalog, account).distinctBy { it.id }
@@ -151,7 +173,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
     }
     val continuing = personal?.first.orEmpty()
     val saved = personal?.second.orEmpty()
-    val shelves = if (savedOnly) null else libraryResult(source) { buildHomeShelves(catalog) }
+    val shelves = if (savedOnly) null else snapshot.shelves.onWorker()
     val movies = shelves?.movies.orEmpty()
     val shows = shelves?.shows.orEmpty()
     val favorites = if (savedOnly) emptyList() else libraryResult(liveKey, p.revision) {
@@ -180,9 +202,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         }
     }
     val feature = heroSlides.getOrNull(heroSlideIdx) ?: heroSlides.firstOrNull()
-    val collections = if (savedOnly) emptyList() else libraryResult(source, clean) {
-        buildFranchiseCollections(catalog, clean)
-    }.orEmpty()
+    val collections = if (savedOnly) emptyList() else snapshot.franchises.onWorker().orEmpty()
     val recommendations = remember(movies, shows, continuing, saved) {
         moreLikeThese((movies + shows), continuing + saved)
     }

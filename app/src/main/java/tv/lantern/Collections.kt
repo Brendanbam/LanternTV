@@ -45,27 +45,35 @@ fun buildSmartRows(
     shows: List<Item>,
 ): List<Pair<String, List<Item>>> {
     val rows = mutableListOf<Pair<String, List<Item>>>()
-    val topRated =
-        movies
-            .filter { (it.rating?.toFloatOrNull() ?: 0f) >= 7.4f }
-            .sortedByDescending { it.rating?.toFloatOrNull() ?: 0f }
-            .take(24)
+    val topRated = highestRated(movies, 7.4f)
     if (topRated.size >= 3) rows += "Top Rated Movies" to topRated
 
     val classics =
-        movies
+        movies.asSequence()
             .filter { it.releaseYear in 1975..2004 }
             .take(24)
+            .toList()
     if (classics.size >= 3) rows += "90s & Classic Hits" to classics
 
-    val topShows =
-        shows
-            .filter { (it.rating?.toFloatOrNull() ?: 0f) >= 7.5f }
-            .sortedByDescending { it.rating?.toFloatOrNull() ?: 0f }
-            .take(24)
+    val topShows = highestRated(shows, 7.5f)
     if (topShows.size >= 3) rows += "Acclaimed Series" to topShows
 
     return rows
+}
+
+// Parse each rating once. Later titles lose ties, matching the stable full sort.
+private fun highestRated(items: List<Item>, minimum: Float): List<Item> {
+    data class Ranked(val item: Item, val score: Float, val order: Int)
+    val worstFirst = compareBy<Ranked> { it.score }.thenByDescending { it.order }
+    val best = java.util.PriorityQueue(24, worstFirst)
+    items.forEachIndexed { index, item ->
+        val score = item.rating.toFloatOrNull() ?: return@forEachIndexed
+        if (score >= minimum && (best.size < 24 || score > best.peek().score)) {
+            if (best.size == 24) best.poll()
+            best.add(Ranked(item, score, index))
+        }
+    }
+    return best.sortedWith(worstFirst.reversed()).map { it.item }
 }
 
 /** Use only this account's loaded genres and watch list. No remote profiling. */

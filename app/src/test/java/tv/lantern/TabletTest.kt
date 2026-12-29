@@ -282,3 +282,47 @@ class CompactLargeTextTest : Capture() {
         runTablet("Compact")
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CatalogSnapshotTest {
+    @Test fun reuseAcrossTabsAndInvalidateOnReplacementOrPreferenceChange() {
+        val ctrl = Robolectric.buildActivity(Main::class.java).setup()
+        try {
+            val a = ctrl.get()
+            repeat(30) {
+                if (!a.initialized) {
+                    Thread.sleep(20)
+                    Shadows.shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+                }
+            }
+            assertTrue(a.initialized)
+            val p = a.p
+            fun idle() = Shadows.shadowOf(Looper.getMainLooper()).idleFor(250, TimeUnit.MILLISECONDS)
+            var active: HomeCatalog? = null
+            a.setContent {
+                active = a.rememberHomeCatalog()
+                a.Lantern()
+            }
+            idle()
+            val original = requireNotNull(active)
+            a.go(1)
+            idle()
+            a.go(HOME_PAGE)
+            idle()
+            assertSame(original, active)
+            val replacement = listOf(Item("Replacement", "replacement", 0))
+            p.catalog = replacement
+            idle()
+            assertNotSame(original, active)
+            assertSame(replacement, requireNotNull(active).items)
+            val refreshed = active
+            val clean = p.flag("cleanTitles", true)
+            p.save("cleanTitles", !clean)
+            idle()
+            assertNotSame(refreshed, active)
+        } finally {
+            ctrl.pause().stop().destroy()
+        }
+    }
+}

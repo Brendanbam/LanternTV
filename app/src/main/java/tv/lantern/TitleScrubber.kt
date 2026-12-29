@@ -39,6 +39,7 @@ private val trailingQualityWordRegex =
     Regex("""(?i)\s+(4K\s+UHD|4K|UHD|FHD|HDTV|RAW|SD|HEVC|H265|BK|DIRECT|2160p|1080p|720p|HDR10\+?|HDR|60FPS|NEW\s+SERIES)\s*$""")
 
 private val yearParenRegex = Regex("""\(((?:19|20)\d{2})\)""")
+private val repeatedSpaces = Regex("""\s{2,}""")
 
 private val trailingAllCapsDirectorRegex =
     Regex("""^(.+?)\s*\(((?:19|20)\d{2})\)\s+([A-Z][A-Z\s.'\-]{3,})$""")
@@ -178,7 +179,7 @@ private fun computeScrubTitle(
         if (yearMatch != null) {
             val yearStr = yearMatch.groupValues[1]
             addBadge(yearStr)
-            working = working.removeRange(yearMatch.range).replace(Regex("""\s{2,}"""), " ").trim()
+            working = working.removeRange(yearMatch.range).replace(repeatedSpaces, " ").trim()
         } else {
             val hyphenMatch = trailingHyphenYearRegex.find(working)
             if (hyphenMatch != null) {

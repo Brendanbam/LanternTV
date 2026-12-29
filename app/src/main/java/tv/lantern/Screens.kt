@@ -335,6 +335,7 @@ fun Main.Lantern() {
                     return@BoxWithConstraints
                 }
                 val savedScreens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                val homeCatalog = rememberHomeCatalog()
                 val wide = maxWidth >= 880.dp && maxWidth > maxHeight
                 val useTopPill = maxWidth >= 900.dp && maxHeight >= 500.dp && maxWidth > maxHeight && fontScale <= 1.32f
                 val stacked = !useTopPill
@@ -505,8 +506,8 @@ fun Main.Lantern() {
                                                 Series(wide, overlayTopInset)
                                             else Library(true, wide, overlayTopInset)
                                         3 -> Settings(wide)
-                                        HOME_PAGE -> OpenHome(false, wide, overlayTopInset)
-                                        LIST_PAGE -> OpenHome(true, wide, overlayTopInset)
+                                        HOME_PAGE -> OpenHome(false, wide, overlayTopInset, homeCatalog)
+                                        LIST_PAGE -> OpenHome(true, wide, overlayTopInset, homeCatalog)
                                         SPORTS_PAGE -> OpenSports(wide)
                                         else -> Unit
                                     }
