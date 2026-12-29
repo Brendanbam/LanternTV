@@ -13,6 +13,59 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class StartupTest {
     @Test
+    fun blockedSavedGuideDoesNotHoldUpOtherStartupResults() = runBlocking {
+        val gate = CountDownLatch(1)
+        try {
+            val guide = async { startupRead(200) { gate.await(10, TimeUnit.SECONDS) } }
+            val live = async { startupRead(3000) { "channels" } }
+            assertNull(guide.await())
+            assertEquals("channels", live.await())
+            assertTrue(isActive)
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    @Test
+    fun skippingStartupCacheInterruptsWorkerAndKeepsParentActive() = runBlocking {
+        val started = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        val cache = async(Dispatchers.IO) {
+            startupRead(8000) {
+                started.countDown()
+                try { Thread.sleep(10000) } finally { stopped.countDown() }
+            }
+        }
+        assertTrue(started.await(3, TimeUnit.SECONDS))
+        cache.cancelAndJoin()
+        assertTrue(stopped.await(2, TimeUnit.SECONDS))
+        assertTrue(isActive)
+    }
+
+    @Test
+    fun staleGuideCannotReplaceCurrentAccountGuide() {
+        val dir = org.robolectric.RuntimeEnvironment.getApplication().cacheDir
+        val target = java.io.File(dir, "startup-guide")
+        val temp = java.io.File(dir, "startup-guide.part")
+        val xml = """<tv><programme channel="abc.us" start="20261221180000Z" stop="20261221190000Z"><title>News</title></programme></tv>"""
+        try {
+            target.writeText("current guide")
+            val error = runCatching {
+                GuideSync.replace(temp, target, xml.byteInputStream(),
+                    java.time.Instant.parse("2026-12-21T18:30:00Z").toEpochMilli()) {
+                    error("stale session")
+                }
+            }.exceptionOrNull()
+            assertEquals("stale session", error?.message)
+            assertEquals("current guide", target.readText())
+            assertFalse(temp.exists())
+        } finally {
+            target.delete()
+            temp.delete()
+        }
+    }
+
+    @Test
     fun libraryEffectKeysNeverWalkTheContents() {
         val huge = object : AbstractList<Int>() {
             override val size = 100_000

@@ -323,6 +323,9 @@ fun Main.Lantern() {
                             strokeWidth = 2.5.dp,
                             modifier = Modifier.size(28.dp),
                         )
+                        startupCacheJob?.let { job ->
+                            B("Skip saved listings") { job.cancel() }
+                        }
                     }
                     return@BoxWithConstraints
                 }

@@ -17,10 +17,13 @@ fun due(now: Long, success: Long, attempt: Long) =
 
 object GuideSync {
     private var session: Account? = null
+    private var generation = 0L
+    private val downloadLock = Any()
 
     @Synchronized
     fun activate(c: Context, a: Account, remember: Boolean, restore: Boolean) {
         if (!restore) Vault.write(c, if (remember) a else null)
+        generation++
         session = a
         val prefs = c.getSharedPreferences("lantern", 0)
         if (!restore || prefs.getString("guideUri", "") != XGUIDE) {
@@ -32,6 +35,7 @@ object GuideSync {
     @Synchronized
     fun disconnect(c: Context) {
         Vault.write(c, null)
+        generation++
         session = null
         val prefs = c.getSharedPreferences("lantern", 0)
         if (prefs.getString("guideUri", "") == XGUIDE) {
@@ -53,7 +57,9 @@ object GuideSync {
             )
     }
 
-    fun replace(temp: File, target: File, src: InputStream, now: Long): Map<String, List<Program>> {
+    fun replace(temp: File, target: File, src: InputStream, now: Long,
+        beforeCommit: () -> Unit = {},
+    ): Map<String, List<Program>> {
         try {
             val buf = src.buffered()
             buf.mark(2)
@@ -75,31 +81,38 @@ object GuideSync {
             }
             val result = temp.inputStream().buffered(65536).use { guide(it, now) }
             require(result.isNotEmpty())
-            java.nio.file.Files.move(
-                temp.toPath(),
-                target.toPath(),
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-            )
+            synchronized(this) {
+                beforeCommit()
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
             return result
         } finally {
             temp.delete()
         }
     }
 
-    @Synchronized
-    fun refresh(c: Context, newSource: String? = null): Map<String, List<Program>>? {
+    // Serialize downloads, but never hold the account monitor during network I/O or XML parsing.
+    fun refresh(c: Context, newSource: String? = null): Map<String, List<Program>>? =
+        synchronized(downloadLock) { download(c, newSource) }
+
+    private fun download(c: Context, newSource: String?): Map<String, List<Program>>? {
         val prefs = c.getSharedPreferences("lantern", 0)
-        val ref = newSource ?: prefs.getString("guideUri", null) ?: return null
-        val source =
-            if (ref == XGUIDE) (session ?: if (Vault.saved(c)) Vault.read(c) else return null).guide
-            else ref
         val now = System.currentTimeMillis()
-        if (
-            newSource == null &&
+        val (ref, source, token) = synchronized(this) {
+            val ref = newSource ?: prefs.getString("guideUri", null) ?: return null
+            val source =
+                if (ref == XGUIDE) (session ?: if (Vault.saved(c)) Vault.read(c) else return null).guide
+                else ref
+            if (newSource == null &&
                 !due(now, prefs.getLong("guideOK", 0), prefs.getLong("guideTry", 0))
-        )
-            return null
-        prefs.edit().putLong("guideTry", now).apply()
+            ) return null
+            prefs.edit().putLong("guideTry", now).apply()
+            Triple(ref, source, generation)
+        }
         var connection: HttpURLConnection? = null
         try {
             val input =
@@ -119,9 +132,14 @@ object GuideSync {
                 }
             val data =
                 input.use {
-                    replace(File(c.filesDir, "guide.part"), File(c.filesDir, "guide"), it, now)
+                    replace(File(c.filesDir, "guide.part"), File(c.filesDir, "guide"), it, now) {
+                        check(token == generation) { "Account changed during guide refresh" }
+                    }
                 }
-            prefs.edit().putString("guideUri", ref).putLong("guideOK", now).apply()
+            synchronized(this) {
+                if (generation != token) return null
+                prefs.edit().putString("guideUri", ref).putLong("guideOK", now).apply()
+            }
             return data
         } finally {
             connection?.disconnect()

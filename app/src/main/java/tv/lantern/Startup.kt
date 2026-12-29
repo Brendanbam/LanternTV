@@ -46,6 +46,16 @@ private suspend fun <T> boundedRead(ms: Long, dispatcher: CoroutineDispatcher, r
     return result.getOrThrow()
 }
 
+// Time out individual optional files without cancelling the account session.
+internal suspend fun <T> startupRead(timeoutMs: Long, read: () -> T): T? =
+    try {
+        boundedRead(timeoutMs, read)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
 // A slow catalog refresh must not consume the deadline for an interactive request.
 @OptIn(ExperimentalCoroutinesApi::class)
 private val foregroundReaders = Dispatchers.IO.limitedParallelism(2)
@@ -300,6 +310,7 @@ internal object LiveCache {
         val data =
             org.json.JSONArray(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
         return (0 until data.length()).mapNotNull { index ->
+            if (index % 128 == 0) currentRead.get()?.checkActive()
             val r = data.optJSONArray(index) ?: return@mapNotNull null
             if (r.length() < 7) return@mapNotNull null
             val title = r.optString(0).trim()
@@ -417,6 +428,7 @@ internal object CatalogCache {
         a: Account,
         kind: String,
     ): Pair<List<Item>, List<VodCategory>> {
+        currentRead.get()?.checkActive()
         require(kind in kinds) { "Unsupported catalog cache kind: $kind" }
         val f = file(c, a, kind)
         if (!f.exists()) return emptyList<Item>() to emptyList()
@@ -434,6 +446,7 @@ internal object CatalogCache {
         val catsArr = obj.optJSONArray("categories") ?: org.json.JSONArray()
         val categories =
             (0 until catsArr.length()).mapNotNull { index ->
+                if (index % 128 == 0) currentRead.get()?.checkActive()
                 val row = catsArr.optJSONArray(index) ?: return@mapNotNull null
                 if (row.length() < 2) return@mapNotNull null
                 VodCategory(row.optString(0), row.optString(1))
@@ -442,6 +455,7 @@ internal object CatalogCache {
         val series = kind == "series"
         val items =
             (0 until itemsArr.length()).mapNotNull { index ->
+                if (index % 128 == 0) currentRead.get()?.checkActive()
                 val r = itemsArr.optJSONArray(index) ?: return@mapNotNull null
                 if (r.length() < 18) return@mapNotNull null
                 val title = r.optString(0)

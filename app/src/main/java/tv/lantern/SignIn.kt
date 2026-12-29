@@ -146,56 +146,53 @@ fun Main.connect(
     loginStatus = if (onlyTest) "Testing connection…" else "Checking account…"
     if (restoreLogin && !onlyTest) {
         val job =
-            lifecycleScope.launch(bgExceptionHandler) {
+            lifecycleScope.launch(bgExceptionHandler, start = CoroutineStart.LAZY) {
                 var activeApi: Xtream? = null
                 var hasCache = false
                 try {
-                    val loaded =
-                        withContext(Dispatchers.IO) {
-                            val savedAccount = account ?: Vault.read(applicationContext)
-                            GuideSync.activate(applicationContext, savedAccount, persist, true)
-                            if (persist) runCatching { GuideSync.schedule(applicationContext) }
-                            val guideFile = file("guide")
-                            coroutineScope {
-                                val liveDef = async {
-                                    runCatching { LiveCache.read(applicationContext, savedAccount) }
-                                        .getOrDefault(emptyList())
-                                }
-                                val vodDef = async {
-                                    runCatching {
-                                            CatalogCache.readKind(
-                                                applicationContext,
-                                                savedAccount,
-                                                "vod",
-                                            )
-                                        }
-                                        .getOrNull()
-                                }
-                                val seriesDef = async {
-                                    runCatching {
-                                            CatalogCache.readKind(
-                                                applicationContext,
-                                                savedAccount,
-                                                "series",
-                                            )
-                                        }
-                                        .getOrNull()
-                                }
-                                val guideDef = async {
-                                    if (guideFile.exists()) {
-                                        runCatching { guideFile.inputStream().use { guide(it, clock) } }
-                                            .getOrDefault(emptyMap())
-                                    } else emptyMap()
-                                }
-                                RestoreCache(
-                                    savedAccount,
-                                    liveDef.await(),
-                                    vodDef.await(),
-                                    seriesDef.await(),
-                                    guideDef.await(),
-                                )
+                    val ctx = applicationContext
+                    loginStatus = "Opening saved login…"
+                    val savedAccount = account ?: try {
+                        boundedRead(8_000L) { Vault.read(ctx) }
+                    } catch (_: java.net.SocketTimeoutException) {
+                        loginStatus = "Couldn’t open the saved login in time. Tap Refresh account to retry."
+                        initialized = true
+                        page = 3
+                        sheet = LOGIN
+                        return@launch
+                    }
+                    withContext(Dispatchers.IO) {
+                        GuideSync.activate(ctx, savedAccount, persist, true)
+                    }
+                    if (persist) lifecycleScope.launch(Dispatchers.IO + bgExceptionHandler) {
+                        GuideSync.schedule(ctx)
+                    }
+
+                    loginStatus = "Opening saved listings…"
+                    val guideFile = file("guide")
+                    val guideClock = clock
+                    val cacheJob = async(Dispatchers.IO) {
+                        val live = async { startupRead(4_000L) { LiveCache.read(ctx, savedAccount) } }
+                        val vod = async { startupRead(6_000L) { CatalogCache.readKind(ctx, savedAccount, "vod") } }
+                        val series = async { startupRead(6_000L) { CatalogCache.readKind(ctx, savedAccount, "series") } }
+                        val savedGuide = async {
+                            startupRead(1_500L) {
+                                guideFile.inputStream().use { guide(it, guideClock) }
                             }
                         }
+                        RestoreCache(savedAccount, live.await().orEmpty(), vod.await(),
+                            series.await(), savedGuide.await().orEmpty())
+                    }
+                    startupCacheJob = cacheJob
+                    val loaded = try {
+                        cacheJob.await()
+                    } catch (e: CancellationException) {
+                        // Skip cancels only the cache child. Activity shutdown must still propagate.
+                        currentCoroutineContext().ensureActive()
+                        RestoreCache(savedAccount, emptyList(), null, null, emptyMap())
+                    } finally {
+                        if (startupCacheJob === cacheJob) startupCacheJob = null
+                    }
 
                     val api = xtreamFactory(loaded.account, includeUntaggedVod)
                     activeApi = api
@@ -244,8 +241,9 @@ fun Main.connect(
                     p.failed = false
                     p.finished = false
                     p.status = ""
+                    val savedChannelId = p.text("channel")
                     p.current =
-                        channels.firstOrNull { it.id == p.text("channel") }
+                        channels.firstOrNull { it.id == savedChannelId }
                             ?: channels.firstOrNull()
                             ?: Demo.channels.first().copy(url = "")
                     page =
@@ -298,11 +296,14 @@ fun Main.connect(
                         sheet = LOGIN
                     }
                 } finally {
-                    connecting = false
-                    if (restoreAuthJob === coroutineContext[Job]) restoreAuthJob = null
+                    if (restoreAuthJob === coroutineContext[Job]) {
+                        connecting = false
+                        restoreAuthJob = null
+                    }
                 }
             }
         restoreAuthJob = job
+        job.start()
         return
     }
     lifecycleScope.launch(bgExceptionHandler) {

@@ -65,6 +65,7 @@ class Main : ComponentActivity() {
         Xtream(account, includeUntagged)
     }
     internal var restoreAuthJob: Job? = null
+    internal var startupCacheJob by mutableStateOf<Job?>(null)
     var statsOpen by mutableStateOf(false)
     var full by mutableStateOf(false)
     var inPipMode by mutableStateOf(false)
@@ -435,6 +436,7 @@ class Main : ComponentActivity() {
         if (syncing || (connecting && provider == null)) return
         if (source == null && p.text("guideUri").isBlank()) return
         syncing = true
+        val expectedProvider = provider
         lifecycleScope.launch(bgExceptionHandler) {
             try {
                 runCatching {
@@ -448,7 +450,7 @@ class Main : ComponentActivity() {
                                         }
                                     else null
                             }
-                        if (result != null) {
+                        if (result != null && provider === expectedProvider) {
                             programs = result
                             lastGuide = p.prefs.getLong("guideOK", 0)
                             clock = System.currentTimeMillis()
