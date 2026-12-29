@@ -10,6 +10,16 @@ import androidx.media3.common.*
 import androidx.media3.exoplayer.*
 import kotlinx.coroutines.*
 
+// Only the bundled demo clips have a known fallback runtime.
+internal fun Item.watchedFraction(positionMs: Long, durationMs: Long): Float {
+    val total = when {
+        durationMs > 0 -> durationMs
+        local -> 48_000L
+        else -> return 0f
+    }
+    return (positionMs.toFloat() / total).coerceIn(0f, 1f)
+}
+
 class Playback(val ctx: Context, val scope: CoroutineScope) {
     val prefs = ctx.getSharedPreferences("lantern", 0)
     var revision by mutableIntStateOf(0)
@@ -40,11 +50,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
     fun ratio(m: Item): Float {
         revision
         return if (flag("done" + m.id)) 1f
-        else
-            (progress(m).toFloat() / prefs.getLong("d" + m.id, 48000L).coerceAtLeast(1)).coerceIn(
-                0f,
-                1f,
-            )
+        else m.watchedFraction(progress(m), prefs.getLong("d" + m.id, 0L))
     }
 
     var catalog by mutableStateOf(Demo.titles(), referentialEqualityPolicy())
@@ -69,7 +75,7 @@ class Playback(val ctx: Context, val scope: CoroutineScope) {
     private var activeListener: Player.Listener? = null
     private var pendingChannelVolumeRamp = false
     var started = false
-    var foreground = true
+    var foreground by mutableStateOf(true)
     var pauseRequested by mutableStateOf(false)
     val showPause: Boolean
         get() = if (destination.isNotEmpty()) playing else !finished && !pauseRequested && (player != null || retry?.isActive == true)

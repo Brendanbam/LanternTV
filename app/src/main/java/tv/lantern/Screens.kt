@@ -114,6 +114,7 @@ private val destinations =
 
 @Composable
 private fun Main.BottomNavigation() {
+    val shortLabels = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 360f
     val visibleTabs = destinations.filter { it.page != LIST_PAGE && it.page != 3 }
     Column(Modifier.fillMaxWidth().background(surfaceElevated)) {
         HorizontalDivider(thickness = 1.dp, color = glassBorder)
@@ -156,7 +157,11 @@ private fun Main.BottomNavigation() {
                         )
                     }
                     T(
-                        tab.label,
+                        when {
+                            shortLabels && tab.page == 2 -> "Shows"
+                            shortLabels && tab.page == 0 -> "Live"
+                            else -> tab.label
+                        },
                         12,
                         active,
                         if (active) cream else textSecondary,
@@ -331,7 +336,7 @@ fun Main.Lantern() {
                 }
                 val savedScreens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 val wide = maxWidth >= 880.dp && maxWidth > maxHeight
-            val useTopPill = maxWidth >= 900.dp && maxHeight >= 500.dp && maxWidth > maxHeight && fontScale <= 1.32f
+                val useTopPill = maxWidth >= 900.dp && maxHeight >= 500.dp && maxWidth > maxHeight && fontScale <= 1.32f
                 val stacked = !useTopPill
                 if (searchOpen) Finder { searchOpen = false }
                 trailerItem?.let { (movie, address) ->
@@ -366,7 +371,7 @@ fun Main.Lantern() {
                     page == HOME_PAGE ||
                         (page == 1 && detail != null) ||
                         (page == 2 && (loadingEpisodes || hasActiveSeries))
-                val topInset = (74f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+                val topInset = (84f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
                 val overlayTopInset = if (useTopPill) topInset else 20.dp
 
                 Box(Modifier.fillMaxSize()) {
@@ -1051,6 +1056,7 @@ fun Main.Live(wide: Boolean) {
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     fun playerStage(mod: Modifier) {
+        val shortStage = !wide && LocalConfiguration.current.screenHeightDp < 900
         val chCleaned = cleanedChannel(current)
         val stageBadges =
             (chCleaned.qualityBadges + listOfNotNull(chCleaned.regionBadge.takeIf { it.isNotBlank() }))
@@ -1081,16 +1087,18 @@ fun Main.Live(wide: Boolean) {
                 }
             }
 
-            // Sleek Now / Next Dark-Glass Bar
+            // Keep the controls from measuring the video down to a sliver on small phones.
             GlassCard(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().then(if (shortStage) Modifier.heightIn(max = 148.dp) else Modifier),
                 shape = roundLg,
                 backgroundColor = Color(0xFF0C111B),
                 hairline = true,
             ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(if (wide) 14.dp else 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    Modifier.fillMaxWidth()
+                        .then(if (shortStage) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                        .padding(if (shortStage) 8.dp else if (wide) 14.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (shortStage) 6.dp else 10.dp),
                 ) {
                     Row(
                         Modifier.fillMaxWidth(),
@@ -1156,6 +1164,7 @@ fun Main.Live(wide: Boolean) {
                     val nextTitle = if (next == "—") "Schedule unavailable" else next
                     val compactActions = !wide || fontScale > 1.15f
                     if (compactActions) {
+                        if (shortStage) H(Modifier.fillMaxWidth()) { stageActions() }
                         Row(
                             Modifier.fillMaxWidth()
                                 .clip(round)
@@ -1171,7 +1180,7 @@ fun Main.Live(wide: Boolean) {
                                 T("Prev: ${prevClean.displayTitle}", 12, true, textSecondary, lines = 1)
                             }
                         }
-                        if (LocalConfiguration.current.screenWidthDp >= 560 && fontScale <= 1.2f) {
+                        if (!shortStage && LocalConfiguration.current.screenWidthDp >= 560 && fontScale <= 1.2f) {
                             FlowRow(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1179,7 +1188,7 @@ fun Main.Live(wide: Boolean) {
                             ) {
                                 stageActions()
                             }
-                        } else {
+                        } else if (!shortStage) {
                             H(Modifier.fillMaxWidth()) {
                                 stageActions()
                             }
@@ -1786,7 +1795,7 @@ fun Main.Hero(
 
                     val heroRatio = p.ratio(m)
                     if (!series && !previewSeries && heroRatio.isFinite() && heroRatio > 0f) {
-                        val pct = (heroRatio * 100f).toInt().coerceIn(1, 99)
+                        val pct = (heroRatio * 100f).toInt().coerceIn(1, 100)
                         Row(
                             Modifier.fillMaxWidth().padding(top = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -2076,6 +2085,16 @@ internal fun filterAndSortLibraryItems(
     return sorted.distinctBy { it.id }
 }
 
+// Construct row keys and the prefetch lookup alongside filtering on a library worker.
+internal class LibraryGrid(val titles: List<Item>, columns: Int) {
+    val rows = titles.chunked(columns)
+    val rowIndex = rows.withIndex().associate { (index, row) -> "lib-row-${row.first().id}" to index }
+
+    companion object {
+        val Empty = LibraryGrid(emptyList(), 1)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
@@ -2181,16 +2200,17 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
     val query = q
     val genreFilter = genre
     val sortMode = sort
-    val results = if (genreSource.isEmpty()) emptyList() else
-        libraryResult(LibraryKey(genreSource), query, genreFilter, sortMode, series,
+    val columns = if (wide && LocalConfiguration.current.screenWidthDp >= 1160) 6 else if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
+    val results = if (genreSource.isEmpty()) LibraryGrid.Empty else
+        libraryResult(LibraryKey(genreSource), query, genreFilter, sortMode, series, columns,
             delayMs = if (query.isBlank()) 0L else 160L) {
-            filterAndSortLibraryItems(genreSource, query, genreFilter, sortMode, series)
+            LibraryGrid(filterAndSortLibraryItems(genreSource, query, genreFilter, sortMode, series), columns)
         }
     val preparing = (!indexReady && source.size > 200) || results == null
-    val visible = results.orEmpty()
+    val grid = results ?: LibraryGrid.Empty
+    val visible = grid.titles
     val selected = detail
     val movieInfo = if (selected != null && !series) titleDetails(selected, false) else null
-    val columns = if (wide && LocalConfiguration.current.screenWidthDp >= 1160) 6 else if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
     val browseScroll = rememberLazyListState()
     val detailScroll = rememberLazyListState()
     val scroll = if (selected == null) browseScroll else detailScroll
@@ -2201,13 +2221,8 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         if (lastFilter != filter) scroll.scrollToItem(0)
         lastFilter = filter
     }
-    val visibleChunks = remember(LibraryKey(visible), columns) { visible.chunked(columns) }
-    val chunkIndexByKey =
-        remember(LibraryKey(visibleChunks)) {
-            visibleChunks.withIndex().associate { (idx, chunk) ->
-                "lib-row-${chunk.firstOrNull()?.id ?: ""}" to idx
-            }
-        }
+    val visibleChunks = grid.rows
+    val chunkIndexByKey = grid.rowIndex
     LaunchedEffect(browseScroll, LibraryKey(visibleChunks), selected) {
         if (selected != null || visibleChunks.isEmpty()) return@LaunchedEffect
         snapshotFlow {
@@ -2253,8 +2268,15 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             }
         }
         else {
-            if (q.isBlank() && genre == "All" && activeCategory == null && visible.isNotEmpty()) {
+            if (q.isBlank() && genre == "All" && activeCategory == null && (preparing || visible.isNotEmpty())) {
                 item(key = "lib-browse-hero", contentType = "hero") {
+                    if (visible.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().height(if (LocalConfiguration.current.screenWidthDp >= 600) 196.dp else 186.dp)
+                            .clip(roundLg).background(surfaceElevated), contentAlignment = Alignment.Center) {
+                            T("Loading titles…", 16, false, textSecondary)
+                        }
+                        return@item
+                    }
                     val featured = remember(LibraryKey(visible), series, p.revision) {
                         val last = p.text("movie")
                         visible.firstOrNull { it.id == last && p.progress(it) > 0 } ?: visible.first()
@@ -2457,10 +2479,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                             if (series || isWatched) 0f
                             else {
                                 val prog = (prefsSnapshot["p" + m.id] as? Long) ?: 0L
-                                if (prog > 0L) {
-                                    val dur = (prefsSnapshot["d" + m.id] as? Long) ?: 48000L
-                                    if (dur > 0L) (prog.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
-                                } else 0f
+                                m.watchedFraction(prog, (prefsSnapshot["d" + m.id] as? Long) ?: 0L)
                             }
                         Column(
                             Modifier.weight(1f),
@@ -2664,10 +2683,7 @@ fun Main.Series(wide: Boolean, overlayTopInset: Dp = 76.dp) {
                         if (epWatched) 1f
                         else {
                             val prog = (prefsSnapshot["p" + e.id] as? Long) ?: 0L
-                            if (prog > 0L) {
-                                val dur = (prefsSnapshot["d" + e.id] as? Long) ?: 48000L
-                                if (dur > 0L) (prog.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
-                            } else 0f
+                            e.watchedFraction(prog, (prefsSnapshot["d" + e.id] as? Long) ?: 0L)
                         }
                     GlassCard(
                         Modifier.weight(1f),

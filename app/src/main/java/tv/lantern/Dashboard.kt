@@ -737,7 +737,7 @@ fun Main.EventRow(label: String, entries: List<Airing>) {
         T(label, 22, true, cream)
         val distinctEntries =
             remember(entries) {
-                entries.distinctBy { it.program.label to it.program.start }.take(60)
+                entries.asSequence().distinctBy { it.program.label to it.program.start }.take(60).toList()
             }
         LazyRow(
             contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),

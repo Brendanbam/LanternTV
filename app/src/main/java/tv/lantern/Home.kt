@@ -32,6 +32,9 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +102,39 @@ internal fun buildHomeShelves(catalog: List<Item>): HomeShelves {
     return HomeShelves(movies.take(14), shows.take(14), buildSmartRows(movies, shows))
 }
 
+internal class HomeGuide(
+    val current: List<Airing>,
+    val later: List<Airing>,
+    val tonight: List<Airing>,
+    val liveSpecials: List<Airing>,
+    val futureSpecials: List<Airing>,
+)
+
+internal fun splitHomeGuide(
+    listings: List<Airing>,
+    time: Long,
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+): HomeGuide {
+    val current = ArrayList<Airing>()
+    val later = ArrayList<Airing>()
+    val tonight = ArrayList<Airing>()
+    val liveSpecials = ArrayList<Airing>()
+    val futureSpecials = ArrayList<Airing>()
+    for (entry in listings) {
+        val show = entry.program
+        if (show.start > time) {
+            later.add(entry)
+            if (java.time.Instant.ofEpochMilli(show.start).atZone(zone).hour >= 18) tonight.add(entry)
+            if (show.special) futureSpecials.add(entry)
+        } else if (show.stop > time) {
+            current.add(entry)
+            if (show.special) liveSpecials.add(entry)
+        }
+    }
+    return HomeGuide(current, later, tonight, liveSpecials, futureSpecials)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp) {
     val account = provider?.account
@@ -131,8 +167,12 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
             ).distinctBy { it.id }.take(4)
         }
     var heroSlideIdx by remember(heroSlides) { mutableIntStateOf(0) }
-    LaunchedEffect(heroSlides) {
-        if (heroSlides.size > 1) {
+    var openCollection by remember { mutableStateOf<Pair<String, List<Item>>?>(null) }
+    val openCollectionVisible = openCollection != null
+    val homeScroll = rememberLazyListState()
+    val heroVisible by remember(homeScroll) { derivedStateOf { homeScroll.firstVisibleItemIndex == 0 } }
+    LaunchedEffect(heroSlides, heroVisible, p.foreground, searchOpen, sheet, openCollectionVisible) {
+        if (heroSlides.size > 1 && heroVisible && p.foreground && !searchOpen && sheet.isBlank() && !openCollectionVisible) {
             while (isActive) {
                 delay(9000)
                 heroSlideIdx = (heroSlideIdx + 1) % heroSlides.size
@@ -147,7 +187,6 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         moreLikeThese((movies + shows), continuing + saved)
     }
     val smartRows = shelves?.smart.orEmpty()
-    var openCollection by remember { mutableStateOf<Pair<String, List<Item>>?>(null) }
     openCollection?.let { (cTitle, cItems) ->
         Dialog(onDismissRequest = { openCollection = null }) {
             GlassCard(
@@ -209,41 +248,33 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
     val board = if (savedOnly) emptyList() else scoreFeed()
     val guideSnapshot = programs
     val time = clock
-    val listings = if (savedOnly) emptyList() else libraryResult(liveKey, LibraryKey(guideSnapshot), time / 60000) {
-        events(live, guideSnapshot, time)
-    }.orEmpty()
-    val now =
-        remember(listings, clock) {
-            listings.filter { it.program.start <= clock && it.program.stop > clock }
-        }
+    val guideRows = if (savedOnly) null else libraryResult(liveKey, LibraryKey(guideSnapshot), time / 60000) {
+        splitHomeGuide(events(live, guideSnapshot, time), time)
+    }
+    val now = guideRows?.current.orEmpty()
+    val later = guideRows?.later.orEmpty()
+    val tonight = guideRows?.tonight.orEmpty()
     val sports = libraryResult(now, board) {
         val games = now.asSequence().filter { it.sport }.distinctBy { it.program.name }.take(100)
         val (liveGames, rest) = games.partition { a -> board.any { it.live && verified(it, a) } }
         liveGames + rest
     }.orEmpty()
     val favIds = remember(favorites) { favorites.map { it.id }.toSet() }
-    val specials = remember(now, favIds) { highlights(now.filter { it.program.special }, favIds) }
+    val featured = if (guideRows == null) null else libraryResult(guideRows, favIds) {
+        highlights(guideRows.liveSpecials, favIds) to highlights(guideRows.futureSpecials, favIds)
+    }
+    val specials = featured?.first.orEmpty()
+    val upcomingSpecials = featured?.second.orEmpty()
     val recent =
         if (savedOnly) emptyList() else libraryResult(liveKey, p.text("recentChannels")) { recentChannels(prefsSnapshot["recentChannels"] as? String ?: "", live) }.orEmpty()
     val favoriteGame =
         remember(board, p.revision) {
             board.firstOrNull { g -> g.live && g.sides.any { p.flag("team:" + it.name) } }
         }
-    val gameSpot =
-        remember(now, favoriteGame) {
-            favoriteGame?.let { m -> now.firstOrNull { verified(m, it) } }
-        }
-    val later = remember(listings, clock) { listings.filter { it.program.start > clock } }
-    val tonight =
-        remember(later) {
-            later.filter {
-                java.time.Instant.ofEpochMilli(it.program.start)
-                    .atZone(java.time.ZoneId.systemDefault())
-                    .hour >= 18
-            }
-        }
-    val upcomingSpecials =
-        remember(later, favIds) { highlights(later.filter { it.program.special }, favIds) }
+    val gameSpot = if (favoriteGame == null || guideRows == null) null else
+        libraryResult(guideRows, favoriteGame) {
+            now.asSequence().filter { verified(favoriteGame, it) }.take(1).toList()
+        }?.firstOrNull()
     val todayFeaturedEvents =
         remember(specials, upcomingSpecials) {
             (specials + upcomingSpecials)
@@ -263,6 +294,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
 
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = homeScroll,
         verticalArrangement = Arrangement.spacedBy(20.dp),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
@@ -319,7 +351,8 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     Box(
                                         Modifier.align(Alignment.TopStart)
                                             .padding(8.dp)
-                                            .size(28.dp)
+                                            .size(48.dp)
+                                            .semantics { contentDescription = "Remove ${clean.title} from My List" }
                                             .cinemaFocusable(
                                                 shape = androidx.compose.foundation.shape.CircleShape,
                                                 showIdleBorder = true,
@@ -328,7 +361,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                             ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        CinemaIcon("close", cream, 12.dp)
+                                        CinemaIcon("close", cream, 18.dp)
                                     }
                                     if (qualityBadge != null) {
                                         Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
@@ -389,7 +422,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                         Box(Modifier.width(260.dp)) {
                             GlowingProgressBar(spotProgress, height = 5.dp)
                         }
-                        H {
+                        FlowRow(
+                            horizontalArrangement = gap,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             HeroPrimaryButton("▶  Watch Live") { tune(spot.channel) }
                             if (continuing.isNotEmpty()) {
                                 val contScrub = scrubbed(continuing.first())
@@ -518,7 +554,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     }
                                 }
                                 Spacer(Modifier.height(2.dp))
-                                H {
+                                FlowRow(
+                                    horizontalArrangement = gap,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     val playable = slideItem.url.isNotBlank() && slideItem.show.isBlank()
                                     HeroPrimaryButton(
                                         when {
@@ -639,11 +678,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                             val progMs = (prefsSnapshot["p" + m.id] as? Long) ?: 0L
                             val durationMs = (prefsSnapshot["d" + m.id] as? Long) ?: 0L
                             val isDone = (prefsSnapshot["done" + m.id] as? Boolean) == true
-                            val totalMs = if (durationMs > 0L) durationMs else 48000L
-                            val ratio =
-                                if (isDone) 1f
-                                else if (totalMs > 0L) (progMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
-                                else 0f
+                            val ratio = if (isDone) 1f else m.watchedFraction(progMs, durationMs)
                             val leftMs = durationMs - progMs
                             val timeBadge =
                                 when {
@@ -657,11 +692,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                 if (m.show.isNotBlank()) {
                                     "S${m.season} · E${m.episode} — ${clean.title}"
                                 } else {
-                                    listOfNotNull(
-                                        clean.subtitle.ifBlank { m.genre }.takeIf { it.isNotBlank() },
-                                        if (leftMs > 0L) "${(leftMs + 59999L) / 60000L}m left"
-                                        else "${(ratio * 100f).toInt().coerceIn(1, 99)}% watched",
-                                    ).joinToString(" · ")
+                                    clean.subtitle.ifBlank { m.genre }
                                 }
                             Box(
                                 Modifier.width(tile)
@@ -728,9 +759,10 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                                     verticalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     T(titleText, 16, true, cream, lines = 1)
-                                    T(subtitleText, 13, false, cream.copy(alpha = 0.78f), lines = 1)
-                                    Spacer(Modifier.height(1.dp))
-                                    GlowingProgressBar(ratio, height = 5.dp)
+                                    if (subtitleText.isNotBlank()) {
+                                        T(subtitleText, 13, false, cream.copy(alpha = 0.78f), lines = 1)
+                                    }
+                                    if (ratio > 0f) GlowingProgressBar(ratio, height = 5.dp)
                                 }
                             }
                         }
@@ -1167,9 +1199,9 @@ private fun Main.HomeShelf(
 }
 
 @Composable
-private fun HeroBackdropScrim(portrait: Boolean, wide: Boolean) {
+private fun BoxScope.HeroBackdropScrim(portrait: Boolean, wide: Boolean) {
     Box(
-        Modifier.fillMaxSize()
+        Modifier.matchParentSize()
             .background(
                 Brush.horizontalGradient(
                     0.0f to Color(0xF505070B),
@@ -1181,7 +1213,7 @@ private fun HeroBackdropScrim(portrait: Boolean, wide: Boolean) {
             )
     )
     Box(
-        Modifier.fillMaxSize()
+        Modifier.matchParentSize()
             .background(
                 Brush.verticalGradient(
                     0.0f to obsidian.copy(alpha = 0.72f),
@@ -1283,7 +1315,11 @@ private fun HeroCarouselDots(count: Int, activeIndex: Int, onSelect: (Int) -> Un
                     label = "HeroDotWidth",
                 )
             Box(
-                Modifier.size(width = if (active) 30.dp else 18.dp, height = 22.dp)
+                Modifier.size(48.dp)
+                    .semantics {
+                        contentDescription = "Featured title ${idx + 1} of $count"
+                        selected = active
+                    }
                     .cinemaFocusable(shape = CircleShape, onClick = { onSelect(idx) }),
                 contentAlignment = Alignment.Center,
             ) {

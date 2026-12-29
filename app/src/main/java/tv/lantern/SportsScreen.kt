@@ -407,12 +407,14 @@ private fun Main.MatchStage(
             }
         }
         if (a != null && b != null) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val separateNames = !wide && LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 380f
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 @Composable fun RowScope.teamSide(side: Side) {
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         TeamBadge(side.logo, side.short, side.name, if (wide) 84.dp else 56.dp, league = m.league)
-                        Text(side.name, color = cream, fontSize = (if (wide) 19 else 15).sp,
+                        if (!separateNames) Text(side.name, color = cream, fontSize = (if (wide) 19 else 15).sp,
                             fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -432,6 +434,14 @@ private fun Main.MatchStage(
                     }
                 }
                 teamSide(b)
+            }
+            if (separateNames) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf(a, b).forEach { side ->
+                        Text(side.name, Modifier.weight(1f), color = cream, fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         } else T(m.name, 22, true)
         H {

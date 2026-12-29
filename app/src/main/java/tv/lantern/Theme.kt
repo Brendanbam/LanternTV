@@ -11,7 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -206,7 +208,7 @@ fun Modifier.cinemaFocusable(
             if (onClick != null) {
                 Modifier.clickable(
                     interactionSource = null,
-                    indication = null,
+                    indication = ripple(color = if (backgroundColor == amber || backgroundColor == activePillBg) obsidian else cream),
                     onClick = onClick,
                 )
             } else Modifier.focusable()
@@ -332,12 +334,12 @@ fun CinemaSearchBar(
                 singleLine = true,
                 textStyle = TextStyle(color = cream, fontSize = 15.sp, fontWeight = FontWeight.Normal),
                 cursorBrush = SolidColor(amber),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder }.onFocusChanged { focused = it.isFocused },
             )
         }
         if (value.isNotEmpty()) {
             Box(
-                Modifier.size(34.dp)
+                Modifier.size(48.dp).semantics { contentDescription = "Clear search" }
                     .cinemaFocusable(
                         shape = CircleShape,
                         backgroundColor = Color(0x22FFFFFF),
@@ -392,7 +394,7 @@ fun CinemaTextField(
                 visualTransformation = visualTransformation,
                 textStyle = TextStyle(color = cream, fontSize = 15.sp, fontWeight = FontWeight.Normal),
                 cursorBrush = SolidColor(amber),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }.onFocusChanged { focused = it.isFocused },
             )
         }
     }

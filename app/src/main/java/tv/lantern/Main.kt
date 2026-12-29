@@ -568,23 +568,16 @@ class Main : ComponentActivity() {
             val skipVod = demo || p.flag("demoVod")
             val (live, vod) =
                 withContext(Dispatchers.IO) {
-                    val live =
-                        if (skipLive) null
-                        else {
-                            val playlistFile = file("playlist")
-                            if (playlistFile.exists()) {
-                                runCatching { playlist(playlistFile.inputStream()) }.getOrNull()
-                            } else null
-                        }
-                    val vod =
-                        if (skipVod) null
-                        else {
-                            val catalogFile = file("catalog")
-                            if (catalogFile.exists()) {
-                                runCatching { FileCatalog(catalogFile).titles() }.getOrNull()
-                            } else null
-                        }
-                    live to vod
+                    // Playlist and VOD files are independent. Keep their fallback paths separate.
+                    val live = async {
+                        if (skipLive) null else runCatching {
+                            file("playlist").takeIf { it.exists() }?.inputStream()?.use { playlist(it) }
+                        }.getOrNull()
+                    }
+                    val vod = if (skipVod) null else runCatching {
+                        file("catalog").takeIf { it.exists() }?.let { FileCatalog(it).titles() }
+                    }.getOrNull()
+                    live.await() to vod
                 }
             channels = live ?: Demo.channels
             p.catalog = vod ?: Demo.titles()

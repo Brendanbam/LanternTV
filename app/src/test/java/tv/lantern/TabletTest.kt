@@ -271,3 +271,14 @@ class LargeTextTest : Capture() {
         runTablet("Large")
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w360dp-h800dp-port-mdpi")
+class CompactLargeTextTest : Capture() {
+    @Test
+    fun compactLargeText() {
+        RuntimeEnvironment.setFontScale(1.35f)
+        runTablet("Compact")
+    }
+}

@@ -379,14 +379,17 @@ fun highlights(rows: List<Airing>, favorite: Set<String>): List<Airing> =
     rows
         .groupBy { it.program.label.lowercase() }
         .values
-        .sortedByDescending { group ->
-            val p = group.first().program
-            (if (group.any { it.channel.id in favorite }) 100 else 0) +
-                (if (p.special) 20 else 0) +
-                (if (p.image != null) 5 else 0) +
-                group.map { it.channel.channel }.distinct().size.coerceAtMost(12)
+        .map { group ->
+            val first = group.first()
+            val preferred = group.firstOrNull { it.channel.id in favorite }
+            val score = (if (preferred != null) 100 else 0) +
+                (if (first.program.special) 20 else 0) +
+                (if (first.program.image != null) 5 else 0) +
+                group.asSequence().map { it.channel.channel }.distinct().take(12).count()
+            score to (preferred ?: first)
         }
-        .map { g -> g.firstOrNull { it.channel.id in favorite } ?: g.first() }
+        .sortedByDescending { it.first }
+        .map { it.second }
 
 val liveQuickCategories =
     listOf(

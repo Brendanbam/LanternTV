@@ -184,7 +184,9 @@ internal object ArtworkCache {
                     }
                     val fetched =
                         runCatching {
-                                val bytes = networkBytesFetcher?.invoke(url) ?: fetchHttpBytes(url)
+                                // A configured client can deliberately reject a dead URL or host.
+                                val fetch = networkBytesFetcher ?: ::fetchHttpBytes
+                                val bytes = fetch(url)
                                 val bmp = bytes?.let { decodeSampledBitmap(it, maxDim) }?.takeIf { !it.isRecycled }
                                 if (bmp != null) writeToDisk(diskKey, bmp)
                                 bmp

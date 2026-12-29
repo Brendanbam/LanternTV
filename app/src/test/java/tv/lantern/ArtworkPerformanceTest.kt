@@ -57,6 +57,34 @@ class ArtworkPerformanceTest {
     }
 
     @Test
+    fun rejectedPosterDoesNotRetryOutsideConfiguredClient() = runBlocking {
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            val bypasses = AtomicInteger()
+            val attempts = AtomicInteger()
+            val listener = kotlin.concurrent.thread(isDaemon = true) {
+                try {
+                    server.accept().use { socket ->
+                        bypasses.incrementAndGet()
+                        socket.getOutputStream().write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                    }
+                } catch (_: java.net.SocketException) {
+                    // Closing the unused listener interrupts accept().
+                }
+            }
+            try {
+                ArtworkCache.networkBytesFetcher = { attempts.incrementAndGet(); null }
+                val url = "http://127.0.0.1:${server.localPort}/unavailable.jpg"
+                repeat(2) { assertNull(ArtworkCache.load(url, 360)) }
+                assertEquals(1, attempts.get())
+                assertEquals(0, bypasses.get())
+            } finally {
+                server.close()
+                listener.join(1000)
+            }
+        }
+    }
+
+    @Test
     fun downsamples4kPosterToTargetMaxDimAndRgb565() = runBlocking {
         val jpeg4k = encodeJpeg(3840, 2160)
         val url = "https://example.invalid/posters/4k-movie.jpg"
