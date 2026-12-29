@@ -51,7 +51,7 @@ import kotlinx.coroutines.withContext
 
 internal object ArtworkCache {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private val dispatcher = Dispatchers.IO.limitedParallelism(8)
+    private val dispatcher = Dispatchers.IO.limitedParallelism(3)
     private val images =
         object :
             LruCache<String, Bitmap>(

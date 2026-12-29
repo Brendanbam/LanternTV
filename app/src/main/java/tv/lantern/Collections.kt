@@ -1,5 +1,6 @@
 package tv.lantern
 
+private val franchiseSeparator = Regex("""[^a-z0-9]+""")
 private val sequelSuffixRegex =
     Regex("""(?:\s*(?::|-)\s*.+|\s+(?:II|III|IV|V|VI|VII|VIII|IX|X|\d{1,2})|\s+Part\s+(?:\d+|I+V?|V?I+))\s*$""", RegexOption.IGNORE_CASE)
 
@@ -22,7 +23,7 @@ fun buildFranchiseCollections(
                 .trim()
                 .trimEnd(':', '-', ' ')
         if (root.length < 4) continue
-        val key = root.lowercase().replace(Regex("""[^a-z0-9]+"""), " ").trim()
+        val key = root.lowercase().replace(franchiseSeparator, " ").trim()
         if (key.length < 4) continue
         buckets.getOrPut(key) { mutableListOf() }.add(m)
         displayNames.putIfAbsent(key, root)

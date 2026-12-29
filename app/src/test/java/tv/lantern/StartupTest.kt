@@ -13,6 +13,31 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class StartupTest {
     @Test
+    fun largeHomeRefreshLeavesCallerFreeAndLimitsRows() = runBlocking {
+        val caller = Thread.currentThread()
+        val gate = CountDownLatch(1)
+        val started = CompletableDeferred<Unit>()
+        val rows = async {
+            computeLibraryResult {
+                assertNotSame(caller, Thread.currentThread())
+                started.complete(Unit)
+                assertTrue(gate.await(5, TimeUnit.SECONDS))
+                val movies = (1..500).map { Item("Film number $it", "movie/$it", 0, addedAt = it.toLong()) }
+                val show = Item("Episode", "series", 0, show = "Test series")
+                buildHomeShelves(movies + movies + show + Item("News", "live", 0, live = true))
+            }
+        }
+        try {
+            withTimeout(5000) { started.await() }
+        } finally {
+            gate.countDown()
+        }
+        val result = rows.await()
+        assertEquals((500L downTo 487L).toList(), result.movies.map { it.addedAt })
+        assertEquals(listOf("Test series"), result.shows.map { it.show })
+    }
+
+    @Test
     fun blockedSavedGuideDoesNotHoldUpOtherStartupResults() = runBlocking {
         val gate = CountDownLatch(1)
         try {

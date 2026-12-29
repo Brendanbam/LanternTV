@@ -68,37 +68,59 @@ fun Main.SaveToList(item: Item) {
     }
 }
 
+// Limit expensive concurrent transformations on lower-memory tablets. Replacing
+// the snapshot immediately detaches its old state so stale results cannot reappear.
+@OptIn(ExperimentalCoroutinesApi::class)
+private val libraryWorkers = Dispatchers.Default.limitedParallelism(2)
+
+internal suspend fun <T> computeLibraryResult(build: () -> T): T =
+    withContext(libraryWorkers) { build() }
+
+@Composable
+internal fun <T : Any> libraryResult(vararg keys: Any?, delayMs: Long = 0L, build: () -> T): T? {
+    val result = remember(*keys) { mutableStateOf<T?>(null, referentialEqualityPolicy()) }
+    LaunchedEffect(result) {
+        if (delayMs > 0) delay(delayMs)
+        result.value = computeLibraryResult(build)
+    }
+    return result.value
+}
+
+// Keep only the small display rows, never a second sorted copy of the whole library.
+internal class HomeShelves(
+    val movies: List<Item>,
+    val shows: List<Item>,
+    val smart: List<Pair<String, List<Item>>>,
+)
+
+internal fun buildHomeShelves(catalog: List<Item>): HomeShelves {
+    val movies = filterAndSortLibraryItems(catalog.filter { it.show.isBlank() && !it.live }, "", "All", 3, false)
+    val shows = filterAndSortLibraryItems(catalog.filter { it.show.isNotBlank() }, "", "All", 3, true)
+    return HomeShelves(movies.take(14), shows.take(14), buildSmartRows(movies, shows))
+}
+
 @Composable
 fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp) {
     val account = provider?.account
     val catalog = p.catalog
-    val continuing = remember(catalog, account, p.revision) { libraryState.continuing(catalog, account).distinctBy { it.id } }
-    val saved = remember(catalog, account, p.revision) { libraryState.bookmarks(catalog, account).distinctBy { it.id } }
+    val source = LibraryKey(catalog)
+    val live = channels
+    val liveKey = LibraryKey(live)
     val prefsSnapshot = remember(p.revision) { p.prefs.all }
-    val movies =
-        remember(catalog) {
-            filterAndSortLibraryItems(
-                catalog.filter { it.show.isBlank() && !it.live },
-                query = "",
-                genre = "All",
-                sort = 3,
-                series = false,
-            ).take(14)
-        }
-    val shows =
-        remember(catalog) {
-            filterAndSortLibraryItems(
-                catalog.filter { it.show.isNotBlank() },
-                query = "",
-                genre = "All",
-                sort = 3,
-                series = true,
-            ).take(14)
-        }
-    val favorites =
-        remember(channels, p.revision) {
-            channels.asSequence().filter { p.flag("star" + it.id) }.take(12).toList()
-        }
+    val clean = p.flag("cleanTitles", true)
+    val state = libraryState
+    val personal = libraryResult(source, account, p.revision, savedOnly) {
+        val history = if (savedOnly) emptyList() else state.continuing(catalog, account).distinctBy { it.id }
+        history to state.bookmarks(catalog, account).distinctBy { it.id }
+    }
+    val continuing = personal?.first.orEmpty()
+    val saved = personal?.second.orEmpty()
+    val shelves = if (savedOnly) null else libraryResult(source) { buildHomeShelves(catalog) }
+    val movies = shelves?.movies.orEmpty()
+    val shows = shelves?.shows.orEmpty()
+    val favorites = if (savedOnly) emptyList() else libraryResult(liveKey, p.revision) {
+        live.asSequence().filter { prefsSnapshot["star" + it.id] == true }.take(12).toList()
+    }.orEmpty()
     val heroSlides =
         remember(continuing, movies, shows) {
             listOfNotNull(
@@ -118,33 +140,13 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
         }
     }
     val feature = heroSlides.getOrNull(heroSlideIdx) ?: heroSlides.firstOrNull()
-    val collections =
-        remember(catalog, p.revision) {
-            buildFranchiseCollections(catalog, p.flag("cleanTitles", true))
-        }
+    val collections = if (savedOnly) emptyList() else libraryResult(source, clean) {
+        buildFranchiseCollections(catalog, clean)
+    }.orEmpty()
     val recommendations = remember(movies, shows, continuing, saved) {
         moreLikeThese((movies + shows), continuing + saved)
     }
-    val smartRows =
-        remember(catalog) {
-            val allMovies =
-                filterAndSortLibraryItems(
-                    catalog.filter { it.show.isBlank() && !it.live },
-                    query = "",
-                    genre = "All",
-                    sort = 3,
-                    series = false,
-                )
-            val allShows =
-                filterAndSortLibraryItems(
-                    catalog.filter { it.show.isNotBlank() },
-                    query = "",
-                    genre = "All",
-                    sort = 3,
-                    series = true,
-                )
-            buildSmartRows(allMovies, allShows)
-        }
+    val smartRows = shelves?.smart.orEmpty()
     var openCollection by remember { mutableStateOf<Pair<String, List<Item>>?>(null) }
     openCollection?.let { (cTitle, cItems) ->
         Dialog(onDismissRequest = { openCollection = null }) {
@@ -205,22 +207,24 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
     }
 
     val board = if (savedOnly) emptyList() else scoreFeed()
-    val listings by
-        produceState(emptyList<Airing>(), channels, programs, clock / 60000) {
-            val list = channels
-            val guide = programs
-            val time = clock
-            value = withContext(Dispatchers.Default) { events(list, guide, time) }
-        }
+    val guideSnapshot = programs
+    val time = clock
+    val listings = if (savedOnly) emptyList() else libraryResult(liveKey, LibraryKey(guideSnapshot), time / 60000) {
+        events(live, guideSnapshot, time)
+    }.orEmpty()
     val now =
         remember(listings, clock) {
             listings.filter { it.program.start <= clock && it.program.stop > clock }
         }
-    val sports = remember(now) { now.filter { it.sport } }
+    val sports = libraryResult(now, board) {
+        val games = now.asSequence().filter { it.sport }.distinctBy { it.program.name }.take(100)
+        val (liveGames, rest) = games.partition { a -> board.any { it.live && verified(it, a) } }
+        liveGames + rest
+    }.orEmpty()
     val favIds = remember(favorites) { favorites.map { it.id }.toSet() }
     val specials = remember(now, favIds) { highlights(now.filter { it.program.special }, favIds) }
     val recent =
-        remember(channels, p.revision) { recentChannels(p.text("recentChannels"), channels) }
+        if (savedOnly) emptyList() else libraryResult(liveKey, p.text("recentChannels")) { recentChannels(prefsSnapshot["recentChannels"] as? String ?: "", live) }.orEmpty()
     val favoriteGame =
         remember(board, p.revision) {
             board.firstOrNull { g -> g.live && g.sides.any { p.flag("team:" + it.name) } }
@@ -251,7 +255,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
     val columns = if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
     val savedChunks = remember(saved, columns) { saved.chunked(columns) }
     val picks =
-        remember(favorites, recent, channels) {
+        remember(favorites, recent, liveKey) {
             favorites.ifEmpty { recent.ifEmpty { channels.take(8) } }.distinctBy { it.id }
         }
     val uniqueCollections = remember(collections) { collections.distinctBy { it.first } }
@@ -276,7 +280,9 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                     if (!wide) B("‹  Home") { go(HOME_PAGE) }
                 }
             }
-            if (saved.isEmpty()) {
+            if (personal == null) {
+                item { T("Loading saved titles…", 16, false, muted) }
+            } else if (saved.isEmpty()) {
                 item(key = "mylist-empty", contentType = "empty") {
                     GlassCard(Modifier.fillMaxWidth(), hairline = true) {
                         Column(Modifier.padding(24.dp)) {
@@ -1015,12 +1021,7 @@ fun Main.OpenHome(savedOnly: Boolean, wide: Boolean, overlayTopInset: Dp = 74.dp
                 Box(Modifier.padding(horizontal = hPad)) {
                     EventRow(
                         "Trending Sports",
-                        remember(sports, board) {
-                            sports
-                                .distinctBy { it.program.name }
-                                .take(100)
-                                .sortedByDescending { a -> board.any { it.live && verified(it, a) } }
-                        },
+                        sports,
                     )
                 }
             }

@@ -836,25 +836,14 @@ fun Main.Live(wide: Boolean) {
     var showGuideGrid by remember { mutableStateOf(false) }
     var managingLiveCats by remember { mutableStateOf(false) }
     var liveCatSearch by remember(pickingLiveCategory) { mutableStateOf("") }
-    val syncOrderedChannels =
-        remember(channels, p.revision) {
-            if (channels.size <= 200) healthSweeper.filterAndOrderChannels(channels, p.mirrorHealth)
-            else null
-        }
-    val asyncOrderedChannels by
-        produceState(
-            initialValue = channels,
-            channels,
-            p.revision,
-        ) {
-            if (channels.size > 200) {
-                value =
-                    withContext(Dispatchers.Default) {
-                        healthSweeper.filterAndOrderChannels(channels, p.mirrorHealth)
-                    }
-            }
-        }
-    val orderedChannels = syncOrderedChannels ?: asyncOrderedChannels
+    val liveSnapshot = channels
+    val liveKey = LibraryKey(liveSnapshot)
+    val health = healthSweeper
+    val mirrors = p.mirrorHealth
+    val ordered = libraryResult(liveKey, health, mirrors) {
+        health.filterAndOrderChannels(liveSnapshot, mirrors).distinctBy { it.id }
+    }
+    val orderedChannels = ordered.orEmpty()
     if (showGuideGrid) TvGuideGrid(orderedChannels) { showGuideGrid = false }
     if (managingLiveCats) {
         CategoryManagerDialog("live", "Live TV", liveQuickCategories) { managingLiveCats = false }
@@ -864,21 +853,6 @@ fun Main.Live(wide: Boolean) {
     val current = p.current
     val cleanOn = p.flag("cleanTitles", true)
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    val liveCategories =
-        remember(channels) {
-            channels
-                .mapNotNull { it.genre.trim().takeIf { g -> g.isNotEmpty() && !isNonEnglishLiveCategory(g) } }
-                .groupingBy { it }
-                .eachCount()
-                .entries
-                .sortedWith(
-                    compareBy<Map.Entry<String, Int>> { liveCategorySortRank(it.key) }
-                        .thenByDescending { it.value }
-                        .thenBy { it.key.lowercase() }
-                )
-                .map { it.key to it.value }
-        }
-
     fun channelMonogram(title: String): String {
         val words =
             title
@@ -960,15 +934,21 @@ fun Main.Live(wide: Boolean) {
     }
 
     if (pickingLiveCategory) {
-        val genreChoices =
-            remember(channels, liveCatSearch) {
-                val q = liveCatSearch.trim()
-                liveQuickCategories
-                    .drop(1)
-                    .filter { q.isEmpty() || it.contains(q, true) }
-                    .map { cat -> cat to channels.count { matchesLiveCategory(it, cat) } }
-                    .sortedByDescending { it.second > 0 }
-            }
+        val liveCategories = libraryResult(liveKey) {
+            liveSnapshot.groupingBy { it.genre.trim() }.eachCount().entries
+                .filter { it.key.isNotEmpty() && !isNonEnglishLiveCategory(it.key) }
+                .sortedWith(compareBy<Map.Entry<String, Int>> { liveCategorySortRank(it.key) }
+                    .thenByDescending { it.value }.thenBy { it.key.lowercase() })
+                .map { it.key to it.value }
+        }.orEmpty()
+        val categoryCounts = libraryResult(liveKey) {
+            liveQuickCategories.drop(1)
+                .map { cat -> cat to liveSnapshot.count { matchesLiveCategory(it, cat) } }
+                .sortedByDescending { it.second > 0 }
+        }.orEmpty()
+        val genreChoices = remember(categoryCounts, liveCatSearch) {
+            categoryCounts.filter { it.first.contains(liveCatSearch.trim(), true) }
+        }
         val providerChoices =
             remember(liveCategories, liveCatSearch, cleanOn) {
                 val q = liveCatSearch.trim()
@@ -1276,20 +1256,27 @@ fun Main.Live(wide: Boolean) {
             ) {
                 val category = providerCategory.ifBlank { filter.takeUnless { it == "All" }.orEmpty() }
                 val prefsSnapshot = remember(p.revision) { p.prefs.all }
-                val rows =
-                    remember(orderedChannels, fav, channelSearch, filter, providerCategory, prefsSnapshot, cleanOn) {
-                        val q = channelSearch.trim()
+                val q = channelSearch.trim()
+                val favoritesOnly = fav
+                val providerFilter = providerCategory
+                val quickFilter = filter
+                val filteredRows = when {
+                    ordered == null -> null
+                    !favoritesOnly && category.isBlank() && q.isEmpty() -> orderedChannels
+                    else -> libraryResult(LibraryKey(orderedChannels), favoritesOnly, q, quickFilter,
+                        providerFilter, if (favoritesOnly) p.revision else 0, cleanOn,
+                        delayMs = if (q.isBlank()) 0L else 160L) {
                         orderedChannels.filter {
-                            (!fav || (prefsSnapshot["star" + it.id] as? Boolean) == true) &&
-                                (q.isEmpty() ||
-                                    cleanedChannel(it).displayTitle.contains(q, true) ||
-                                    it.title.contains(q, true) ||
-                                    it.genre.contains(q, true) ||
-                                    it.now.contains(q, true)) &&
-                                (if (providerCategory.isNotEmpty()) it.genre.equals(providerCategory, true)
-                                else matchesLiveCategory(it, filter))
-                        }.distinctBy { it.id }
+                            (!favoritesOnly || prefsSnapshot["star" + it.id] == true) &&
+                                (if (providerFilter.isNotEmpty()) it.genre.equals(providerFilter, true)
+                                 else matchesLiveCategory(it, quickFilter)) &&
+                                (q.isEmpty() || it.title.contains(q, true) || it.genre.contains(q, true) ||
+                                    it.now.contains(q, true) ||
+                                    (cleanOn && ChannelCleaner.cleanChannel(it).displayTitle.contains(q, true)))
+                        }
                     }
+                }
+                val rows = filteredRows.orEmpty()
 
                 Row(
                     Modifier.fillMaxWidth(),
@@ -1408,7 +1395,8 @@ fun Main.Live(wide: Boolean) {
                     if (rows.isEmpty()) {
                         T(
                             when {
-                                fav && channels.none { p.flag("star" + it.id) } ->
+                                filteredRows == null -> "Loading channels…"
+                                fav && q.isBlank() && category.isBlank() ->
                                     "Tap All, then star a channel to add a favorite."
                                 else -> "No matches. Tap All to clear filters."
                             },
@@ -1425,7 +1413,7 @@ fun Main.Live(wide: Boolean) {
                     ) {
                         items(rows, key = { it.id }, contentType = { "channelRow" }) { m ->
                             val active = current.id == m.id
-                            val nowNext = remember(m.id, programs, clock / 60000) { nowAndNext(m) }
+                            val nowNext = remember(m.id, LibraryKey(programs), clock / 60000) { nowAndNext(m) }
                             val now = nowNext.nowTitle
                             val next = nowNext.upNextTitle
                             val rowProgFrac = if (nowNext.isLiveProgram) nowNext.progressFraction else null
@@ -2044,22 +2032,19 @@ internal fun filterAndSortLibraryItems(
                         (if (series) it.displayShow else it.displayTitle).contains(qTrimmed, true))
             }
         }
-    val deduped =
-        matches
-            .groupBy { item ->
-                val raw = if (series) item.show.ifBlank { item.title } else item.title
-                val clean = scrubTitle(raw, enabled = true, fallbackYear = item.releaseYear).title.lowercase(java.util.Locale.ROOT)
-                "$clean|${item.releaseYear}"
-            }
-            .values
-            .map { group ->
-                if (group.size == 1) group.first()
-                else group.maxWith(
-                    compareBy<Item> { vodQualityPriority(it, series) }
-                        .thenBy { it.rating.trim().toDoubleOrNull() ?: 0.0 }
-                        .thenBy { it.addedAt }
-                )
-            }
+    // One winner per normalized title, retaining insertion order on ties.
+    val winners = LinkedHashMap<String, Item>()
+    val ranking = compareBy<Item> { vodQualityPriority(it, series) }
+        .thenBy { it.rating.trim().toDoubleOrNull() ?: 0.0 }
+        .thenBy { it.addedAt }
+    for (item in matches) {
+        val raw = if (series) item.show.ifBlank { item.title } else item.title
+        val clean = scrubTitle(raw, enabled = true, fallbackYear = item.releaseYear).title.lowercase(java.util.Locale.ROOT)
+        val key = "$clean|${item.releaseYear}"
+        val old = winners[key]
+        if (old == null || ranking.compare(item, old) > 0) winners[key] = item
+    }
+    val deduped = winners.values.toList()
     val sorted =
         when (sort) {
             4 ->
@@ -2068,12 +2053,17 @@ internal fun filterAndSortLibraryItems(
                         .thenByDescending { it.releaseYear }
                         .thenByDescending { it.addedAt }
                 )
-            3 ->
-                deduped.sortedWith(
-                    compareBy<Item> { isSubbedOrCamVodTitle(if (series) it.show.ifBlank { it.title } else it.title) }
-                        .thenBy { isOldAnimeDump(it) }
-                        .thenByDescending { it.addedAt }
-                )
+            3 -> {
+                // Evaluate expensive flags once per title, not on every sort comparison.
+                val buckets = Array(4) { ArrayList<Item>() }
+                for (item in deduped) {
+                    val raw = if (series) item.show.ifBlank { item.title } else item.title
+                    val rank = (if (isSubbedOrCamVodTitle(raw)) 2 else 0) + (if (isOldAnimeDump(item)) 1 else 0)
+                    buckets[rank].add(item)
+                }
+                buckets.forEach { it.sortByDescending(Item::addedAt) }
+                buckets.flatMap { it }
+            }
             2 -> deduped.sortedByDescending { it.releaseYear }
             1 ->
                 deduped.sortedBy {
@@ -2170,50 +2160,34 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         androidx.compose.runtime.saveable.rememberSaveable(series, activeCategory) {
             mutableStateOf("All")
         }
-    val indexReady = indexedCatalog === p.catalog
-    val list =
-        remember(p.catalog, catalogIndex, indexReady, series) {
-            if (indexReady) {
-                if (series) catalogIndex.shows else catalogIndex.movies
-            } else {
-                p.catalog
-                    .filter { it.show.isNotBlank() == series }
-                    .let { if (series) it.distinctBy { m -> m.seriesKey } else it }
-                    .distinctBy { it.id }
-            }
+    val source = p.catalog
+    val index = catalogIndex
+    val indexReady = indexedCatalog === source
+    val list = when {
+        indexReady -> if (series) index.shows else index.movies
+        source.size > 200 -> emptyList() // The background index is already in progress.
+        else -> remember(LibraryKey(source), series) {
+            source.filter { it.show.isNotBlank() == series }
+                .let { if (series) it.distinctBy(Item::seriesKey) else it }.distinctBy(Item::id)
         }
+    }
     var sort by androidx.compose.runtime.saveable.rememberSaveable(series) { mutableIntStateOf(3) }
-    val genreSource =
-        remember(list, catalogIndex, indexReady, genre, series) {
-            if (genre == "All") list
-            else if (indexReady) {
-                if (series) catalogIndex.showsForGenre(genre) else catalogIndex.moviesForGenre(genre)
-            } else {
-                list.filter { it.genre == genre }
-            }
+    val genreSource = remember(LibraryKey(list), indexReady, genre, series) {
+        if (genre == "All") list
+        else if (indexReady) {
+            if (series) index.showsForGenre(genre) else index.moviesForGenre(genre)
+        } else list.filter { it.genre == genre }
+    }
+    val query = q
+    val genreFilter = genre
+    val sortMode = sort
+    val results = if (genreSource.isEmpty()) emptyList() else
+        libraryResult(LibraryKey(genreSource), query, genreFilter, sortMode, series,
+            delayMs = if (query.isBlank()) 0L else 160L) {
+            filterAndSortLibraryItems(genreSource, query, genreFilter, sortMode, series)
         }
-    val syncVisible =
-        remember(genreSource, q, genre, sort, series) {
-            if (genreSource.size <= 200) filterAndSortLibraryItems(genreSource, q, genre, sort, series)
-            else null
-        }
-    val asyncVisible by
-        produceState(
-            initialValue = emptyList<Item>(),
-            genreSource,
-            q,
-            genre,
-            sort,
-            series,
-        ) {
-            if (genreSource.size > 200) {
-                value =
-                    withContext(Dispatchers.Default) {
-                        filterAndSortLibraryItems(genreSource, q, genre, sort, series)
-                    }
-            }
-        }
-    val visible = syncVisible ?: asyncVisible
+    val preparing = (!indexReady && source.size > 200) || results == null
+    val visible = results.orEmpty()
     val selected = detail
     val movieInfo = if (selected != null && !series) titleDetails(selected, false) else null
     val columns = if (wide && LocalConfiguration.current.screenWidthDp >= 1160) 6 else if (wide) 5 else if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
@@ -2227,14 +2201,14 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         if (lastFilter != filter) scroll.scrollToItem(0)
         lastFilter = filter
     }
-    val visibleChunks = remember(visible, columns) { visible.chunked(columns) }
+    val visibleChunks = remember(LibraryKey(visible), columns) { visible.chunked(columns) }
     val chunkIndexByKey =
-        remember(visibleChunks) {
+        remember(LibraryKey(visibleChunks)) {
             visibleChunks.withIndex().associate { (idx, chunk) ->
                 "lib-row-${chunk.firstOrNull()?.id ?: ""}" to idx
             }
         }
-    LaunchedEffect(browseScroll, visibleChunks, selected) {
+    LaunchedEffect(browseScroll, LibraryKey(visibleChunks), selected) {
         if (selected != null || visibleChunks.isEmpty()) return@LaunchedEffect
         snapshotFlow {
                 browseScroll.layoutInfo.visibleItemsInfo
@@ -2281,7 +2255,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
         else {
             if (q.isBlank() && genre == "All" && activeCategory == null && visible.isNotEmpty()) {
                 item(key = "lib-browse-hero", contentType = "hero") {
-                    val featured = remember(visible, series, p.revision) {
+                    val featured = remember(LibraryKey(visible), series, p.revision) {
                         val last = p.text("movie")
                         visible.firstOrNull { it.id == last && p.progress(it) > 0 } ?: visible.first()
                     }
@@ -2350,7 +2324,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                         }
                     }
                     val genres =
-                        remember(list, catalogIndex, indexReady, series) {
+                        remember(LibraryKey(list), catalogIndex, indexReady, series) {
                             if (indexReady) {
                                 if (series) catalogIndex.showGenres else catalogIndex.movieGenres
                             } else {
@@ -2374,7 +2348,8 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
             }
             item(key = "lib-heading", contentType = "heading") {
                 val heading =
-                    if (list.isEmpty()) {
+                    if (preparing) "Loading titles…"
+                    else if (list.isEmpty()) {
                         val load = vodLoads[kind]
                         when {
                             kind in sectionsLoading || connecting || refreshingCatalog == kind ->
@@ -2410,7 +2385,7 @@ fun Main.Library(series: Boolean, wide: Boolean, overlayTopInset: Dp = 76.dp) {
                     T("Showing titles from the categories Lantern could load.", 16, false, muted)
                 }
             if (
-                list.isEmpty() &&
+                !preparing && list.isEmpty() &&
                     account != null &&
                     kind !in sectionsLoading &&
                     !connecting &&

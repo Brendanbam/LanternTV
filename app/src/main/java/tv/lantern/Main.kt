@@ -116,9 +116,9 @@ class Main : ComponentActivity() {
         runCatching {
                 packageManager.getPackageInfo(packageName, 0).versionName
                     ?.takeIf { it.isNotBlank() }
-                    ?: "2.52"
+                    ?: "2.53"
             }
-            .getOrDefault("2.52")
+            .getOrDefault("2.53")
     }
 
     fun checkUpdates(manual: Boolean = false) {
@@ -239,7 +239,6 @@ class Main : ComponentActivity() {
             val paths = leagues.keys.toList()
             val limit = kotlinx.coroutines.sync.Semaphore(3)
             scoreNote = "Checking scores…"
-            syncSportsHubEngine()
             val cache = mutableMapOf<String, List<Match>>()
             var cycle = 0
             val unavailable = mutableSetOf<String>()
@@ -282,14 +281,12 @@ class Main : ComponentActivity() {
                                         unavailable.remove(l)
                                         cache[l] = results
                                         liveMatches = cache.values.flatten()
-                                        syncSportsHubEngine()
                                     } catch (e: kotlinx.coroutines.CancellationException) {
                                         throw e
                                     } catch (_: Exception) {
                                         unavailable.add(l)
                                         cache.remove(l)
                                         liveMatches = cache.values.flatten()
-                                        syncSportsHubEngine()
                                     } finally {
                                         limit.release()
                                     }
@@ -305,7 +302,6 @@ class Main : ComponentActivity() {
                                 if (unavailable.isNotEmpty()) " · Partial results" else ""
                 } finally {
                     sportsHubEngine.setRefreshing(false)
-                    syncSportsHubEngine()
                 }
                 cycle++
                 val waitMs = (30000 - (System.currentTimeMillis() - cycleStart)).coerceAtLeast(5000)
@@ -765,11 +761,6 @@ class Main : ComponentActivity() {
         setContent {
             val snapshotChannels = channels
             val snapshotCatalog = p.catalog
-            val snapshotLiveMatches = liveMatches
-            val snapshotPrograms = programs
-            val snapshotClockMinute = clock / 60_000L
-            val snapshotRevision = p.revision
-            val snapshotScoreNote = scoreNote
             LaunchedEffect(LibraryKey(snapshotChannels), LibraryKey(snapshotCatalog)) {
                 // Coalesce consecutive cache and provider updates before indexing.
                 delay(120)
@@ -779,16 +770,6 @@ class Main : ComponentActivity() {
                 catalogIndex = built
 
                 // Only actual playback should consume provider stream slots and update health.
-            }
-            LaunchedEffect(
-                snapshotLiveMatches,
-                LibraryKey(snapshotChannels),
-                LibraryKey(snapshotPrograms),
-                snapshotClockMinute,
-                snapshotRevision,
-                snapshotScoreNote,
-            ) {
-                syncSportsHubEngine()
             }
             Lantern()
         }
@@ -859,6 +840,12 @@ class Main : ComponentActivity() {
                 !p.finished
         )
             p.prepare()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Let visible composables retain their bitmaps, release cached references.
+        if (level >= 10) ArtworkCache.clearMemoryCache()
     }
 
     override fun onDestroy() {
