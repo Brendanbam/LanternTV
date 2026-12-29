@@ -272,7 +272,8 @@ class FastStartupTest {
 
         try {
             ctrl.setup()
-            assertTrue("Background auth should start", authStarted.await(5, TimeUnit.SECONDS))
+            // Let the main looper deliver cache results while the network gate stays closed.
+            idleUntil { authStarted.count == 0L }
             idleUntil { a.initialized }
 
             // Home is initialized with local cache while network authenticate() is still blocked.

@@ -74,8 +74,8 @@ class ReleaseConfigAuditTest {
         assertTrue(buildGradle.contains("minSdk 26"))
         assertTrue(buildGradle.contains("targetSdk 35"))
         assertTrue(buildGradle.contains("compileSdk 35"))
-        assertTrue(buildGradle.contains("versionCode 62"))
-        assertTrue(buildGradle.contains("versionName \"2.51\""))
+        assertTrue(buildGradle.contains("versionCode 63"))
+        assertTrue(buildGradle.contains("versionName \"2.52\""))
         assertTrue(buildGradle.contains("minifyEnabled true"))
         assertTrue(buildGradle.contains("shrinkResources true"))
         assertTrue(buildGradle.contains("'proguard-rules.pro'"))
@@ -111,9 +111,9 @@ class ReleaseConfigAuditTest {
             }
 
         assertEquals("tv.lantern.us", pkgInfo.packageName)
-        assertEquals("2.51", pkgInfo.versionName)
+        assertEquals("2.52", pkgInfo.versionName)
         @Suppress("DEPRECATION")
-        assertEquals(62, pkgInfo.versionCode)
+        assertEquals(63, pkgInfo.versionCode)
 
         val appInfo = checkNotNull(pkgInfo.applicationInfo)
         val castProviderName =
